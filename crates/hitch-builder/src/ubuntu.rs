@@ -77,12 +77,32 @@ fn s(p: &Path) -> String {
 /// Commands that undo what the build set up, run newest first.
 #[derive(Debug, Default)]
 struct Undo {
-    actions: Vec<Cmd>,
+    actions: Vec<Action>,
 }
 
+#[derive(Debug)]
+struct Action {
+    cmd: Cmd,
+    /// Run if `cmd` still fails after retries: a lazy unmount, only for API filesystems
+    /// (proc, sys, dev, run, the ISO bind) that are not part of the image.
+    fallback: Option<Cmd>,
+}
+
+const UNDO_TRIES: usize = 3;
+
 impl Undo {
-    fn push(&mut self, c: Cmd) {
-        self.actions.push(c);
+    fn push(&mut self, cmd: Cmd) {
+        self.actions.push(Action {
+            cmd,
+            fallback: None,
+        });
+    }
+
+    fn push_with_fallback(&mut self, cmd: Cmd, fallback: Cmd) {
+        self.actions.push(Action {
+            cmd,
+            fallback: Some(fallback),
+        });
     }
 
     fn mark(&self) -> usize {
@@ -99,8 +119,22 @@ impl Undo {
     ) -> Result<()> {
         let mut first_err = None;
         while self.actions.len() > mark {
-            let c = self.actions.pop().expect("len > mark");
-            if let Err(e) = host.run(&c) {
+            let a = self.actions.pop().expect("len > mark");
+            let mut result = host.run(&a.cmd);
+            for _ in 1..UNDO_TRIES {
+                if result.is_ok() {
+                    break;
+                }
+                let _ = host.run(&Cmd::new("sleep").arg("1"));
+                result = host.run(&a.cmd);
+            }
+            if let (Err(e), Some(f)) = (&result, &a.fallback) {
+                emit(BuildEvent::Log {
+                    line: format!("cleanup: {e:#}; detaching it lazily"),
+                });
+                result = host.run(f);
+            }
+            if let Err(e) = result {
                 emit(BuildEvent::Log {
                     line: format!("cleanup: {e:#}"),
                 }); // keep going: later actions still need to run
@@ -149,6 +183,47 @@ impl Ctx<'_> {
         self.undo.push(Cmd::new("umount").arg(s(target)));
         Ok(())
     }
+
+    /// Mount an API filesystem into the chroot; if it stays busy, it is detached lazily.
+    fn mount_api(&mut self, args: &[&str], target: &Path) -> Result<()> {
+        self.host.create_dir_all(target)?;
+        self.run(Cmd::new("mount").args(args).arg(s(target)))?;
+        self.undo.push_with_fallback(
+            Cmd::new("umount").arg(s(target)),
+            Cmd::new("umount").arg("--lazy").arg(s(target)),
+        );
+        Ok(())
+    }
+}
+
+/// Stop anything package scripts left running inside the chroot (it keeps mounts busy).
+fn stop_chroot_processes(host: &mut dyn Host, emit: &mut dyn FnMut(BuildEvent), root: &Path) {
+    let root = s(root);
+    let Ok(pids) = host.read_dir(Path::new("/proc")) else {
+        return;
+    };
+    for pid in pids
+        .iter()
+        .filter(|p| p.chars().all(|c| c.is_ascii_digit()))
+    {
+        let Ok(Some(r)) = host.read_link(&PathBuf::from(format!("/proc/{pid}/root"))) else {
+            continue;
+        };
+        if r == root || r.starts_with(&format!("{root}/")) {
+            let name = host
+                .read_to_string(&PathBuf::from(format!("/proc/{pid}/comm")))
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            emit(BuildEvent::Log {
+                line: format!(
+                    "stopping {} (pid {pid}) left running in the chroot",
+                    name.trim()
+                ),
+            });
+            let _ = host.run(&Cmd::new("kill").args(["-KILL", pid]));
+        }
+    }
 }
 
 fn chroot(root: &Path, args: &[&str]) -> Cmd {
@@ -178,6 +253,7 @@ pub fn build(
             let Ctx {
                 host, emit, undo, ..
             } = &mut cx;
+            stop_chroot_processes(*host, *emit, &join(&req.work, "root"));
             undo.unwind_to(0, *host, *emit, false)?;
             host.remove_file(&req.out)?;
             Err(e)
@@ -301,11 +377,11 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     cx.mount(&[&root_dev], &root)?;
     cx.run(Cmd::new("cp").args(["-a", &format!("{}/.", s(&system_dir)), &s(&root)]))?;
     cx.mount(&[&esp_dev], &join(&root, "boot/efi"))?;
-    cx.mount(&["--bind", "/dev"], &join(&root, "dev"))?;
-    cx.mount(&["--bind", "/dev/pts"], &join(&root, "dev/pts"))?;
-    cx.mount(&["-t", "proc", "proc"], &join(&root, "proc"))?;
-    cx.mount(&["-t", "sysfs", "sysfs"], &join(&root, "sys"))?;
-    cx.mount(&["-t", "tmpfs", "tmpfs"], &join(&root, "run"))?;
+    cx.mount_api(&["--bind", "/dev"], &join(&root, "dev"))?;
+    cx.mount_api(&["--bind", "/dev/pts"], &join(&root, "dev/pts"))?;
+    cx.mount_api(&["-t", "proc", "proc"], &join(&root, "proc"))?;
+    cx.mount_api(&["-t", "sysfs", "sysfs"], &join(&root, "sys"))?;
+    cx.mount_api(&["-t", "tmpfs", "tmpfs"], &join(&root, "run"))?;
     cx.host.write_file(
         &join(&root, "usr/sbin/policy-rc.d"),
         togo::policy_rc_d(),
@@ -449,6 +525,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     let Ctx {
         host, emit, undo, ..
     } = cx;
+    stop_chroot_processes(*host, *emit, &root);
     undo.unwind_to(loop_mark, *host, *emit, true)
         .context("unmounting the image")?;
     let c = Cmd::new("e2fsck").args(["-fn", &root_dev]);
@@ -536,7 +613,7 @@ fn install_from_iso(
         .into_iter()
         .filter(|c| !c.contains('.') && c != "Release" && c != "InRelease")
         .collect();
-    cx.mount(&["--bind", &s(iso)], &join(root, ISO_IN_CHROOT))?;
+    cx.mount_api(&["--bind", &s(iso)], &join(root, ISO_IN_CHROOT))?;
     cx.host.write_file(
         &join(root, ISO_APT_LIST),
         &togo::iso_apt_source(ISO_IN_CHROOT, &suite, &components),
@@ -834,6 +911,47 @@ mod tests {
             h.ran.is_empty(),
             "nothing runs before the arguments are checked"
         );
+    }
+
+    #[test]
+    fn busy_api_mounts_are_retried_then_detached_lazily() {
+        let mut h = host();
+        h.fail_on = Some("umount /w/root/sys".into());
+        let (r, events) = run(&mut h);
+        r.unwrap();
+        let tries = h.ran.iter().filter(|l| *l == "umount /w/root/sys").count();
+        assert_eq!(tries, UNDO_TRIES);
+        assert!(h.ran.contains(&"umount --lazy /w/root/sys".into()));
+        assert!(events.iter().any(
+            |e| matches!(e, BuildEvent::Log { line } if line.contains("detaching it lazily"))
+        ));
+    }
+
+    #[test]
+    fn image_partitions_are_never_detached_lazily() {
+        let mut h = host();
+        h.fail_on = Some("umount /w/root/boot/efi".into());
+        assert!(run(&mut h).0.is_err());
+        assert!(!h.ran.iter().any(|l| l.contains("--lazy /w/root/boot/efi")));
+    }
+
+    #[test]
+    fn stops_processes_left_in_the_chroot() {
+        let mut h = host();
+        h.dir("/proc", &["1", "4242", "self"]);
+        h.links.insert("/proc/1/root".into(), "/".into());
+        h.links.insert("/proc/4242/root".into(), "/w/root".into());
+        h.file("/proc/4242/comm", "gpg-agent\n");
+        let (r, events) = run(&mut h);
+        r.unwrap();
+        let kill = h
+            .position("kill -KILL 4242")
+            .expect("chroot process stopped");
+        assert!(kill < h.position("umount /w/root/run").unwrap());
+        assert!(!h.ran.contains(&"kill -KILL 1".into()));
+        assert!(events.iter().any(
+            |e| matches!(e, BuildEvent::Log { line } if line.contains("stopping gpg-agent (pid 4242)"))
+        ));
     }
 
     #[test]

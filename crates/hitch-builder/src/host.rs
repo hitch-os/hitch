@@ -80,6 +80,8 @@ pub trait Host {
     /// Create a symlink at `link` pointing to `target` (replacing any old one).
     fn symlink(&mut self, target: &str, link: &Path) -> Result<()>;
     fn exists(&mut self, path: &Path) -> bool;
+    /// Where a symlink points, or `None` when `path` is not a readable symlink.
+    fn read_link(&mut self, path: &Path) -> Result<Option<String>>;
 }
 
 /// The real machine.
@@ -189,6 +191,12 @@ impl Host for System {
     fn exists(&mut self, path: &Path) -> bool {
         path.exists()
     }
+
+    fn read_link(&mut self, path: &Path) -> Result<Option<String>> {
+        Ok(std::fs::read_link(path)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned()))
+    }
 }
 
 #[cfg(test)]
@@ -277,6 +285,9 @@ pub mod fake {
         fn exists(&mut self, path: &Path) -> bool {
             let k = key(path);
             self.files.contains_key(&k) || self.dirs.contains_key(&k)
+        }
+        fn read_link(&mut self, path: &Path) -> Result<Option<String>> {
+            Ok(self.links.get(&key(path)).cloned())
         }
     }
 }

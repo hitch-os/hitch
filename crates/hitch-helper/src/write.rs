@@ -12,12 +12,15 @@ const REPORT_EVERY: Duration = Duration::from_millis(500);
 
 /// Copy `image` onto `target` byte for byte, then optionally read it back and compare.
 /// `emit` receives progress events (the binary prints them as JSON lines).
+///
+/// Returns the target still open, so the after-write steps run before anything (udev, an
+/// automounter) reacts to the drive being closed.
 pub fn write_image(
     image: &Path,
     target: &Path,
     verify: bool,
     emit: &mut dyn FnMut(HelperEvent),
-) -> Result<()> {
+) -> Result<File> {
     let tname = target.display().to_string();
     let mut src =
         File::open(image).with_context(|| format!("opening image {}", image.display()))?;
@@ -53,7 +56,7 @@ pub fn write_image(
         target: tname,
         verified: verify,
     });
-    Ok(())
+    Ok(dst)
 }
 
 fn copy_with_progress(

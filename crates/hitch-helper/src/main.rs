@@ -3,18 +3,26 @@
 //! Usage (prints one JSON event per line):
 //!   hitch-helper list
 //!   hitch-helper write --image os.img --target /dev/sdb [--target /dev/sdc] [--verify]
+//!                [--firstboot /dev/sdb=lab-1.conf ...]
+//!   hitch-helper personalize --image-file os.img [--firstboot lab-1.conf]
+//!
+//! Every written drive gets its own GPT GUIDs, and its firstboot.conf if one is given.
 //!
 //! Linux: run elevated for now (e.g. via pkexec). Windows support is planned.
 
 #[cfg(target_os = "linux")]
 mod linux;
+mod personalize;
 mod write;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
+use hitch_core::firstboot::FirstbootConf;
 use hitch_core::protocol::HelperEvent;
 use hitch_core::{Drive, MIN_TARGET_BYTES};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -42,6 +50,17 @@ enum Cmd {
         /// Read every drive back and compare it with the image.
         #[arg(long)]
         verify: bool,
+        /// DRIVE=FILE: put FILE on that drive as hitch/firstboot.conf. Repeat per drive.
+        #[arg(long = "firstboot")]
+        firstboot: Vec<String>,
+    },
+    /// Do the after-write steps (new GUIDs, firstboot.conf) on an image file, as if it were
+    /// a freshly written drive. For testing; refuses anything but a regular file.
+    Personalize {
+        #[arg(long)]
+        image_file: PathBuf,
+        #[arg(long)]
+        firstboot: Option<PathBuf>,
     },
 }
 
@@ -74,22 +93,103 @@ fn run(cli: Cli) -> Result<()> {
             image,
             targets,
             verify,
+            firstboot,
         } => {
             let drives = list_drives()?;
             let image_len = std::fs::metadata(&image)?.len();
-            // Check every target before touching any of them.
+            // Check every target and every config before touching any drive.
             let chosen: Vec<&Drive> = targets
                 .iter()
                 .map(|t| check_target(&drives, t, image_len))
                 .collect::<Result<_>>()?;
+            let confs = parse_firstboot_args(&firstboot, &targets)?;
 
             // Drives are written one after another for now; parallel writes come with the batch scheduler.
             for d in chosen {
                 prepare(d)?;
-                write::write_image(&image, std::path::Path::new(&d.id.0), verify, &mut emit)?;
+                let path = Path::new(&d.id.0);
+                let mut dev = write::write_image(&image, path, verify, &mut emit)?;
+                let p = personalize::personalize(&mut dev, confs.get(&d.id.0))
+                    .with_context(|| format!("personalizing {}", d.id.0))?;
+                dev.sync_all()?;
+                drop(dev);
+                reread_partitions(d);
+                emit_personalized(&d.id.0, p);
             }
             Ok(())
         }
+        Cmd::Personalize {
+            image_file,
+            firstboot,
+        } => {
+            let meta = std::fs::metadata(&image_file)?;
+            if !meta.file_type().is_file() {
+                bail!(
+                    "{} is not a regular file; drives are personalized by `write`",
+                    image_file.display()
+                );
+            }
+            let conf = firstboot.as_deref().map(read_conf).transpose()?;
+            let mut f = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&image_file)?;
+            let p = personalize::personalize(&mut f, conf.as_ref())?;
+            f.sync_all()?;
+            emit_personalized(&image_file.display().to_string(), p);
+            Ok(())
+        }
+    }
+}
+
+fn emit_personalized(target: &str, p: personalize::Personalized) {
+    emit(HelperEvent::Personalized {
+        target: target.to_string(),
+        disk_guid: p.disk_guid,
+        firstboot_conf: p.firstboot_conf,
+    });
+}
+
+/// Read and strictly check a firstboot.conf (the GUI's rendering is not trusted).
+fn read_conf(path: &Path) -> Result<FirstbootConf> {
+    let meta = std::fs::metadata(path).with_context(|| format!("reading {}", path.display()))?;
+    if meta.len() > 4096 {
+        bail!("{} is larger than 4 KiB", path.display());
+    }
+    let text = std::fs::read_to_string(path)?;
+    FirstbootConf::parse(&text).map_err(|e| anyhow!("{}: {e}", path.display()))
+}
+
+/// `DRIVE=FILE` pairs: each drive must be a target, at most once.
+fn parse_firstboot_args(
+    args: &[String],
+    targets: &[String],
+) -> Result<HashMap<String, FirstbootConf>> {
+    let mut out = HashMap::new();
+    for a in args {
+        let Some((drive, file)) = a.split_once('=') else {
+            bail!("--firstboot takes DRIVE=FILE, got {a:?}");
+        };
+        if !targets.iter().any(|t| t == drive) {
+            bail!("--firstboot names {drive}, which is not a --target");
+        }
+        if out
+            .insert(drive.to_string(), read_conf(Path::new(file))?)
+            .is_some()
+        {
+            bail!("--firstboot names {drive} twice");
+        }
+    }
+    Ok(out)
+}
+
+/// Tell the OS the partition table changed (new GUIDs). Best effort.
+fn reread_partitions(_d: &Drive) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("blockdev")
+            .args(["--rereadpt", &_d.id.0])
+            .status();
     }
 }
 
@@ -152,6 +252,27 @@ mod tests {
             mountpoints: vec![],
             warnings: vec![],
         }
+    }
+
+    #[test]
+    fn firstboot_args_must_match_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = dir.path().join("good.conf");
+        std::fs::write(&good, "hostname=lab-1\n").unwrap();
+        let bad = dir.path().join("bad.conf");
+        std::fs::write(&bad, "evil=$(reboot)\n").unwrap();
+        let targets = vec!["/dev/sdb".to_string()];
+        let arg = |drive: &str, f: &Path| format!("{drive}={}", f.display());
+
+        let m = parse_firstboot_args(&[arg("/dev/sdb", &good)], &targets).unwrap();
+        assert_eq!(m["/dev/sdb"].hostname.as_deref(), Some("lab-1"));
+        assert!(parse_firstboot_args(&[arg("/dev/sdc", &good)], &targets).is_err());
+        assert!(parse_firstboot_args(&[arg("/dev/sdb", &bad)], &targets).is_err());
+        assert!(
+            parse_firstboot_args(&[arg("/dev/sdb", &good), arg("/dev/sdb", &good)], &targets)
+                .is_err()
+        );
+        assert!(parse_firstboot_args(&["/dev/sdb".into()], &targets).is_err());
     }
 
     #[test]

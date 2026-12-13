@@ -28,19 +28,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf gdisk dosfstools mtools e2fsprogs openssl
+            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs openssl
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build hitch-build
-        run: cargo build --release -p hitch-builder
+      - name: Build hitch-build and hitch-helper
+        run: cargo build --release -p hitch-builder -p hitch-helper
       - name: Build and boot
         env:
           WORK: ${{ runner.temp }}/boot-test
-        run: ci/boot-test.sh target/release/hitch-build "${{ inputs.release }}" "${{ inputs.flavour }}"
+        run: >-
+          ci/boot-test.sh target/release/hitch-build target/release/hitch-helper
+          "${{ inputs.release }}" "${{ inputs.flavour }}"
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4

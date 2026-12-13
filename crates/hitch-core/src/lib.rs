@@ -6,6 +6,7 @@
 pub mod catalog;
 pub mod drive;
 pub mod firstboot;
+pub mod gpt;
 pub mod plan;
 pub mod protocol;
 

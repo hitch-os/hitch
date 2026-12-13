@@ -23,6 +23,12 @@ pub enum HelperEvent {
     },
     /// Target finished writing and (if asked) verifying.
     Finished { target: String, verified: bool },
+    /// Target got its own GPT GUIDs and, if given, its firstboot.conf.
+    Personalized {
+        target: String,
+        disk_guid: String,
+        firstboot_conf: bool,
+    },
     /// Something went wrong; the helper exits non-zero after this.
     Error {
         target: Option<String>,

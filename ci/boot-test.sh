@@ -2,18 +2,19 @@
 # Build a Hitch image from an official Ubuntu ISO, treat it the way the writer treats a
 # drive, and boot it in QEMU with UEFI firmware and Secure Boot on.
 #
-#   ci/boot-test.sh <hitch-build binary> [release] [flavour]
-#   e.g. ci/boot-test.sh target/release/hitch-build 24.04 live-server
+#   ci/boot-test.sh <hitch-build> <hitch-helper> [release] [flavour]
+#   e.g. ci/boot-test.sh target/release/hitch-build target/release/hitch-helper 24.04 live-server
 #
-# Needs: root (via sudo) for the build, KVM, qemu-system-x86, ovmf, gdisk, mtools, openssl.
+# Needs: root (via sudo) for the build, KVM, qemu-system-x86, ovmf, openssl.
 # Passes when the first boot logs that it set the hostname, pinned fstab, grew the root
 # partition and created the account, with Secure Boot enabled.
 
 set -euo pipefail
 
 build_bin=$(realpath "$1")
-release=${2:-24.04}
-flavour=${3:-live-server}
+helper_bin=$(realpath "$2")
+release=${3:-24.04}
+flavour=${4:-live-server}
 work=${WORK:-$PWD/boot-test}
 timeout_s=${BOOT_TIMEOUT:-900}
 
@@ -38,17 +39,15 @@ sudo "$build_bin" ubuntu --iso "$iso" --out os.img --force --kernel-arg console=
 grep -q '"event":"done"' build.log
 sudo chown "$(id -u):$(id -g)" os.img
 
-# --- 3. What the writer does to each drive ----------------------------------------------
-say "New GPT GUIDs, a bigger drive, and a first-boot config"
-sgdisk -G os.img >/dev/null
-truncate -s +2G os.img
+# --- 3. What the writer does to each drive, with the helper's own code -----------------
+say "New GPT GUIDs and a first-boot config (hitch-helper personalize), a bigger drive"
 hash=$(openssl passwd -6 'hitch-ci-password')
 printf '%s\n' "hostname=hitch-ci" "username=ci" "password_hash=$hash" "admin=yes" \
     "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
-export MTOOLS_SKIP_CHECK=1
-esp="os.img@@1M"
-mmd -i "$esp" ::hitch
-mcopy -i "$esp" firstboot.conf ::hitch/firstboot.conf
+"$helper_bin" personalize --image-file os.img --firstboot firstboot.conf | tee personalize.log
+grep -q '"event":"personalized"' personalize.log
+# The drive is bigger than the image: the backup GPT is no longer at the end.
+truncate -s +2G os.img
 
 # --- 4. Boot from the removable path, as a USB stick, Secure Boot on --------------------
 say "Booting"

@@ -87,6 +87,8 @@ fn run(cli: Cli) -> Result<()> {
                 None => std::env::temp_dir().join(format!("hitch-build-{}", std::process::id())),
             };
             std::fs::create_dir_all(&work)?;
+            // Real path, so processes left in the chroot can be matched by /proc/<pid>/root.
+            let work = std::fs::canonicalize(&work)?;
             let req = UbuntuBuild {
                 iso,
                 out,

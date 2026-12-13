@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 hitch-core.workspace = true
+fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
@@ -16,4 +17,5 @@ clap.workspace = true
 winresource = "0.1"
 
 [dev-dependencies]
+hitch-core = { workspace = true, features = ["test-util"] }
 tempfile = "3"

@@ -44,6 +44,8 @@ pub enum FirstbootError {
     EmptyPassword,
     #[error("could not hash the password: {0}")]
     Hashing(String),
+    #[error("firstboot.conf: {0}")]
+    Malformed(String),
 }
 
 /// Hash a password with SHA-512-crypt and a random salt (`$6$...`), which every target
@@ -115,6 +117,73 @@ impl FirstbootConf {
             .unwrap();
         }
         Ok(out)
+    }
+}
+
+impl FirstbootConf {
+    /// Parse a rendered file strictly: unknown keys, bad values, a username without a
+    /// hash (or the other way round) and files over 4 KiB are all refused.
+    pub fn parse(text: &str) -> Result<FirstbootConf, FirstbootError> {
+        if text.len() > 4096 {
+            return Err(FirstbootError::Malformed(
+                "file is larger than 4 KiB".into(),
+            ));
+        }
+        let mut conf = FirstbootConf::default();
+        let (mut user, mut hash, mut name) = (None, None, None);
+        let (mut admin, mut force) = (false, false);
+        for line in text.lines() {
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                return Err(FirstbootError::Malformed(format!(
+                    "line without '=': {line}"
+                )));
+            };
+            match k {
+                "hostname" if valid_hostname(v) => conf.hostname = Some(v.to_string()),
+                "hostname" => return Err(FirstbootError::Hostname(v.to_string())),
+                "username" if valid_username(v) => user = Some(v.to_string()),
+                "username" => return Err(FirstbootError::Username(v.to_string())),
+                "password_hash" if valid_hash(v) => hash = Some(v.to_string()),
+                "password_hash" => return Err(FirstbootError::Hash),
+                "full_name" if !v.contains([':', ',']) => name = Some(v.to_string()),
+                "full_name" => return Err(FirstbootError::FullName),
+                "admin" => admin = parse_yes_no(k, v)?,
+                "force_password_change" => force = parse_yes_no(k, v)?,
+                _ => return Err(FirstbootError::Malformed(format!("unknown key '{k}'"))),
+            }
+        }
+        match (user, hash) {
+            (Some(username), Some(password_hash)) => {
+                conf.account = Some(Account {
+                    username,
+                    full_name: name,
+                    password_hash,
+                    admin,
+                    force_password_change: force,
+                })
+            }
+            (None, None) => {}
+            _ => {
+                return Err(FirstbootError::Malformed(
+                    "username and password_hash must be given together".into(),
+                ));
+            }
+        }
+        Ok(conf)
+    }
+}
+
+fn parse_yes_no(key: &str, v: &str) -> Result<bool, FirstbootError> {
+    match v {
+        "yes" => Ok(true),
+        "no" => Ok(false),
+        _ => Err(FirstbootError::Malformed(format!(
+            "{key} must be yes or no"
+        ))),
     }
 }
 
@@ -197,5 +266,41 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&out.stdout)
         );
+    }
+
+    #[test]
+    fn parse_round_trips_and_is_strict() {
+        let conf = FirstbootConf {
+            hostname: Some("lab-3".into()),
+            account: Some(Account {
+                username: "student".into(),
+                full_name: Some("Student Three".into()),
+                password_hash: "$6$salt$hash".into(),
+                admin: true,
+                force_password_change: false,
+            }),
+        };
+        let text = conf.render().unwrap();
+        assert_eq!(FirstbootConf::parse(&text).unwrap(), conf);
+        assert_eq!(
+            FirstbootConf::parse(&text.replace('\n', "\r\n")).unwrap(),
+            conf
+        );
+        assert_eq!(FirstbootConf::parse("").unwrap(), FirstbootConf::default());
+
+        let bad = [
+            "evil=$(reboot)\n",
+            "hostname=-bad\n",
+            "username=Root\npassword_hash=$6$a$b\n",
+            "username=student\n",
+            "password_hash=$6$a$b\n",
+            "username=student\npassword_hash=plain\n",
+            "username=student\npassword_hash=$6$a$b\nadmin=maybe\n",
+            "no equals sign\n",
+        ];
+        for b in bad {
+            assert!(FirstbootConf::parse(b).is_err(), "accepted: {b:?}");
+        }
+        assert!(FirstbootConf::parse(&"#".repeat(5000)).is_err());
     }
 }
