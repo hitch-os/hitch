@@ -37,6 +37,11 @@ cd "$work"
 
 say() { printf '\n== %s\n' "$*"; }
 
+# Optional: build in another language (HITCH_LANG=de_DE, HITCH_KEYBOARD=de).
+lang_args=()
+[[ -n ${HITCH_LANG:-} ]] && lang_args+=(--lang "$HITCH_LANG")
+[[ -n ${HITCH_KEYBOARD:-} ]] && lang_args+=(--keyboard "$HITCH_KEYBOARD")
+
 # Newest version directory listed in an index page, e.g. "22.3/".
 newest_dir() {
     curl -fsSL "$1" | grep -oE 'href="[0-9][0-9.]*/"' | grep -oE '[0-9][0-9.]*[0-9]|[0-9]+' | sort -V | tail -n1
@@ -111,12 +116,12 @@ if [[ ${BUILDER:-native} == vm ]]; then
     echo "$alpine_sum  $alpine_iso" | sha256sum -c -
     say "Building os.img from $iso in the builder VM"
     "$build_bin" vm --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
-        --out os.img --force --kernel-arg console=ttyS0,115200 | tee build.log
+        --out os.img --force --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
 else
     say "Building os.img from $iso"
     sudo "$build_bin" ubuntu --iso "$iso" --out os.img --force \
-        --kernel-arg console=ttyS0,115200 | tee build.log
+        --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
     sudo chown "$(id -u):$(id -g)" os.img
 fi
@@ -183,6 +188,10 @@ expect 'hitch-firstboot: growing ' "root partition grown"
 expect 'hitch-firstboot: creating user ci' "account created"
 expect 'hitch-firstboot: removing .*firstboot.conf' "config with the hash removed"
 expect 'hitch-firstboot: (keeping the machine-id|creating a new machine-id)' "machine-id handled"
+if [[ -n ${HITCH_LANG:-} ]]; then
+    expect "hitch-firstboot: language ${HITCH_LANG}.UTF-8, keyboard ${HITCH_KEYBOARD:-}" \
+        "language ${HITCH_LANG}, keyboard ${HITCH_KEYBOARD:-}"
+fi
 if grep -q "cannot remove '/etc/machine-id'" serial.log; then
     echo "FAIL: machine-id could not be replaced"
     fail=1

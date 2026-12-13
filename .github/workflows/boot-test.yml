@@ -17,6 +17,12 @@ on:
       builder:
         description: native (root on the runner) or vm (QEMU + Alpine, as on Windows)
         default: native
+      lang:
+        description: Language as a locale, e.g. de_DE (empty for English)
+        default: ""
+      keyboard:
+        description: Keyboard layouts, e.g. de (empty to keep the ISO's)
+        default: ""
 
 permissions:
   contents: read
@@ -57,6 +63,8 @@ jobs:
         env:
           WORK: ${{ runner.temp }}/boot-test
           BUILDER: ${{ inputs.builder }}
+          HITCH_LANG: ${{ inputs.lang }}
+          HITCH_KEYBOARD: ${{ inputs.keyboard }}
           GUEST: target/x86_64-unknown-linux-musl/release/hitch-build
         run: >-
           ci/boot-test.sh target/release/hitch-build target/release/hitch-helper
