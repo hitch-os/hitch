@@ -76,7 +76,16 @@ case $distro in
 esac
 say "Fetching $distro $release $flavour"
 [[ -n $iso ]] || { echo "no $flavour ISO listed for $distro $release"; exit 1; }
-[[ -f $iso ]] || curl -fL --retry 3 -o "$iso" "$base/$iso"
+if [[ ! -f $iso ]]; then
+    # Mirrors drop connections now and then: retry, carrying on from where it stopped.
+    for try in 1 2 3 4 5; do
+        curl -fL --http1.1 --retry 5 --retry-all-errors -C - -o "$iso.part" "$base/$iso" && break
+        echo "download attempt $try failed"
+        [[ $try == 5 ]] && exit 1
+        sleep 20
+    done
+    mv "$iso.part" "$iso"
+fi
 grep -E " \*?$iso\$" SUMS | sha256sum -c -
 
 # --- 2. Build ----------------------------------------------------------------------------
