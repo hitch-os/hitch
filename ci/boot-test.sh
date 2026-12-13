@@ -50,6 +50,16 @@ case $distro in
         curl -fsSL "$base/SHA256SUMS" -o SUMS
         iso=$(grep -oE "ubuntu-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
         ;;
+    kubuntu | xubuntu | lubuntu | ubuntu-mate | ubuntu-budgie | ubuntustudio | ubuntu-unity | \
+        ubuntucinnamon | edubuntu | ubuntukylin)
+        # Ubuntu's official flavours: same ISO layout, on cdimage.ubuntu.com.
+        default=26.04
+        [[ $distro == ubuntu-mate ]] && default=24.04 # MATE has no 26.04
+        release=${release:-$default} flavour=${flavour:-desktop}
+        base="https://cdimage.ubuntu.com/$distro/releases/$release/release"
+        curl -fsSL "$base/SHA256SUMS" -o SUMS
+        iso=$(grep -oE "$distro-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+        ;;
     mint)
         root=https://mirrors.kernel.org/linuxmint/stable
         release=${release:-$(newest_dir "$root/")} flavour=${flavour:-cinnamon}
