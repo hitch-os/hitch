@@ -123,14 +123,12 @@ impl App {
                     Source::Iso(p) => p.clone(),
                     Source::Download => None,
                 });
-                return Task::perform(
-                    async {
-                        rfd::AsyncFileDialog::new()
+                return dialog(
+                    || {
+                        rfd::FileDialog::new()
                             .set_title("Choose an ISO")
                             .add_filter("Disc image", &["iso"])
                             .pick_file()
-                            .await
-                            .map(|f| f.path().to_path_buf())
                     },
                     Message::IsoChosen,
                 );
@@ -170,15 +168,16 @@ impl App {
             Message::GeneratePasswords => w.generate_passwords(),
             Message::ShowPasswords(b) => w.show_passwords = b,
             Message::ImportCsv => {
-                return Task::perform(
-                    async {
-                        let f = rfd::AsyncFileDialog::new()
+                return dialog(
+                    || {
+                        let f = rfd::FileDialog::new()
                             .set_title("Import accounts")
                             .add_filter("CSV", &["csv", "txt"])
-                            .pick_file()
-                            .await?;
-                        Some(String::from_utf8(f.read().await).map_err(|_| {
-                            "The file isn't plain text (save it as CSV UTF-8).".to_string()
+                            .pick_file()?;
+                        Some(std::fs::read(&f).map_err(|e| e.to_string()).and_then(|b| {
+                            String::from_utf8(b).map_err(|_| {
+                                "The file isn't plain text (save it as CSV UTF-8).".to_string()
+                            })
                         }))
                     },
                     Message::CsvChosen,
@@ -195,17 +194,15 @@ impl App {
             }
             Message::SaveAccounts => {
                 let csv = w.accounts_csv();
-                return Task::perform(
-                    async move {
-                        let f = rfd::AsyncFileDialog::new()
+                return dialog(
+                    move || {
+                        let f = rfd::FileDialog::new()
                             .set_title("Save the account list")
                             .set_file_name("hitch-accounts.csv")
-                            .save_file()
-                            .await?;
+                            .save_file()?;
                         Some(
-                            f.write(csv.as_bytes())
-                                .await
-                                .map(|_| f.path().to_path_buf())
+                            std::fs::write(&f, csv)
+                                .map(|_| f)
                                 .map_err(|e| e.to_string()),
                         )
                     },
@@ -322,6 +319,18 @@ impl App {
             drops
         }
     }
+}
+
+/// Run a native file dialog on a worker thread (the blocking dialogs close reliably on
+/// Windows; the async ones could stay on screen after a pick).
+fn dialog<T: Send + 'static>(
+    f: impl FnOnce() -> Option<T> + Send + 'static,
+    to_msg: impl Fn(Option<T>) -> Message + Send + 'static,
+) -> Task<Message> {
+    Task::perform(
+        async move { tokio::task::spawn_blocking(f).await.ok().flatten() },
+        to_msg,
+    )
 }
 
 fn is_iso(p: &std::path::Path) -> bool {
