@@ -91,9 +91,22 @@ jobs:
             -NoNewWindow -PassThru
           if (-not $p.WaitForExit(60000)) {
             $p.Refresh()
-            Write-Host "QEMU did not finish within a minute; its window says: '$($p.MainWindowTitle)'"
+            Write-Host "QEMU did not finish within a minute; its window: '$($p.MainWindowTitle)'"
+            # Read the dialog's text.
+            Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+            $el = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+            $el.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+              [System.Windows.Automation.Condition]::TrueCondition) |
+              ForEach-Object { Write-Host "  dialog: $($_.Current.Name)" }
             Get-Content qemu-out.txt, qemu-err.txt -ErrorAction SilentlyContinue | Write-Host
             $p.Kill()
+            # For comparison: the same with MSYS2 on the PATH.
+            $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
+            $q = Start-Process -FilePath "$dir\qemu-system-x86_64.exe" -ArgumentList "--version" `
+              -RedirectStandardOutput qemu-out2.txt -NoNewWindow -PassThru
+            if ($q.WaitForExit(60000)) {
+              Write-Host "with MSYS2 on the PATH it works:"; Get-Content qemu-out2.txt | Write-Host
+            } else { Write-Host "with MSYS2 on the PATH it hangs too"; $q.Kill() }
             exit 1
           }
           $code = $p.ExitCode
