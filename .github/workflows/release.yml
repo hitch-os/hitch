@@ -68,6 +68,14 @@ jobs:
               echo "round $round, copying:$copy"
               for name in $copy; do cp "/ucrt64/bin/$name" "$dir/"; done
           done
+          # What is found nowhere: neither MSYS2 nor Windows has it (API sets are virtual).
+          (cd "$dir" && PATH=/usr/bin ./hitch-ntldd.exe -R ./qemu-system-x86_64.exe) |
+              awk -F' => ' '$2 ~ /not found/ { gsub(/^[ \t]+/, "", $1); print $1 }' | sort -u |
+              grep -viE '^(api|ext)-ms-' | while read -r name; do
+                  if [ ! -f "/c/Windows/System32/$name" ]; then echo "found nowhere: $name"; fi
+              done
+          echo "direct imports:"
+          (cd "$dir" && PATH=/usr/bin ./hitch-ntldd.exe ./qemu-system-x86_64.exe) || true
           rm "$dir/hitch-ntldd.exe"
           du -sh "$dir"
       - name: Check that the bundled QEMU starts on its own
