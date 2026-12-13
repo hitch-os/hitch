@@ -22,6 +22,10 @@ set -euo pipefail
 
 build_bin=$(realpath "$1")
 helper_bin=$(realpath "$2")
+guest_bin=
+if [[ ${BUILDER:-native} == vm ]]; then
+    guest_bin=$(realpath "${GUEST:?BUILDER=vm needs GUEST, a static hitch-build}")
+fi
 distro=${3:-ubuntu}
 release=${4:-}
 flavour=${5:-}
@@ -87,7 +91,7 @@ if [[ ${BUILDER:-native} == vm ]]; then
     [[ -f $alpine_iso ]] || curl -fL --retry 3 -o "$alpine_iso" "$alpine/$alpine_iso"
     echo "$alpine_sum  $alpine_iso" | sha256sum -c -
     say "Building os.img from $iso in the builder VM"
-    "$build_bin" vm --alpine-iso "$alpine_iso" --guest "$(realpath "$GUEST")" --iso "$iso" \
+    "$build_bin" vm --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
         --out os.img --force --kernel-arg console=ttyS0,115200 | tee build.log
     grep -q '"event":"done"' build.log
 else
