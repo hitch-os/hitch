@@ -30,6 +30,7 @@ const STEPS: &[&str] = &[
     "Copying the system",
     "Removing the live session",
     "Setting up for any PC",
+    "Installing packages from the ISO",
     "Building the initramfs",
     "Installing the bootloader",
     "Adding the first-boot service",
@@ -47,6 +48,8 @@ pub struct UbuntuBuild {
     pub source: Option<String>,
     /// Language whose layers are added, e.g. "en".
     pub lang: String,
+    /// Extra kernel command-line arguments, e.g. `console=ttyS0` for a test VM.
+    pub kernel_args: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +186,11 @@ pub fn build(
 }
 
 fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
+    for a in &req.kernel_args {
+        if !togo::valid_kernel_arg(a) {
+            bail!("kernel argument {a:?} has characters Hitch does not pass to GRUB");
+        }
+    }
     let work = &req.work;
     let iso = join(work, "iso");
     let root = join(work, "root");
@@ -349,7 +357,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     )?;
     h.write_file(
         &join(&root, "etc/default/grub.d/hitch.cfg"),
-        togo::grub_default(),
+        &togo::grub_default(&req.kernel_args),
         0o644,
     )?;
     h.write_file(
@@ -359,17 +367,28 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     )?;
     cx.run(chroot(&root, &["debconf-set-selections"]).stdin(togo::debconf_selections()))?;
 
-    // 7. Initramfs with generic drivers, for every installed kernel.
+    // 7. Kernel and boot packages the squashfs lacks, offline from the ISO's own pool
+    //    (Ubuntu's installer adds them the same way).
     cx.step();
     let boot = join(&root, "boot");
-    let kernels: Vec<String> = cx
-        .host
-        .read_dir(&boot)?
-        .into_iter()
-        .filter_map(|f| f.strip_prefix("vmlinuz-").map(str::to_string))
+    let no_kernel = kernels_in(cx.host, &boot)?.is_empty();
+    let installed = installed_packages(cx, &root)?;
+    let missing: Vec<&str> = BOOT_PACKAGES
+        .iter()
+        .copied()
+        .filter(|p| !installed.contains(*p))
         .collect();
+    if no_kernel || !missing.is_empty() {
+        install_from_iso(cx, &iso, &root, &missing, no_kernel)?;
+    } else {
+        cx.log("kernel and boot packages are already installed");
+    }
+
+    // 8. Initramfs with generic drivers, for every installed kernel.
+    cx.step();
+    let kernels = kernels_in(cx.host, &boot)?;
     if kernels.is_empty() {
-        bail!("the system in this ISO has no kernel in /boot");
+        bail!("the system in this ISO has no kernel in /boot, and none could be installed");
     }
     for k in &kernels {
         cx.host
@@ -377,17 +396,8 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         cx.run(chroot(&root, &["update-initramfs", "-c", "-k", k]))?;
     }
 
-    // 8. Bootloader: signed shim + GRUB on the removable path, from the ISO's own pool.
+    // 9. Bootloader: signed shim + GRUB on the removable path, never in NVRAM.
     cx.step();
-    let installed = installed_packages(cx, &root)?;
-    let missing: Vec<&str> = BOOT_PACKAGES
-        .iter()
-        .copied()
-        .filter(|p| !installed.contains(*p))
-        .collect();
-    if !missing.is_empty() {
-        install_from_iso(cx, &iso, &root, &missing)?;
-    }
     for extra in [&["--bootloader-id=ubuntu"][..], &["--removable"][..]] {
         let mut args = vec![
             "grub-install",
@@ -414,7 +424,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         bail!("update-grub did not pick up Hitch's GRUB settings; the drive would not boot");
     }
 
-    // 9. First-boot service.
+    // 10. First-boot service.
     cx.step();
     let h = &mut *cx.host;
     h.write_file(
@@ -432,7 +442,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         ),
     )?;
 
-    // 10. Clean up, unmount, check the filesystem.
+    // 11. Clean up, unmount, check the filesystem.
     cx.step();
     cx.host.remove_file(&join(&root, "usr/sbin/policy-rc.d"))?;
     cx.run(chroot(&root, &["apt-get", "clean"]))?;
@@ -471,6 +481,15 @@ fn find_casper_dir(host: &mut dyn Host, iso: &Path) -> Result<PathBuf> {
     bail!("this ISO has no casper folder; it is not an Ubuntu-style live ISO")
 }
 
+/// Kernel versions with a `vmlinuz-<version>` in /boot.
+fn kernels_in(host: &mut dyn Host, boot: &Path) -> Result<Vec<String>> {
+    Ok(host
+        .read_dir(boot)?
+        .into_iter()
+        .filter_map(|f| f.strip_prefix("vmlinuz-").map(str::to_string))
+        .collect())
+}
+
 fn installed_packages(cx: &mut Ctx, root: &Path) -> Result<BTreeSet<String>> {
     let out = cx.run(chroot(
         root,
@@ -489,13 +508,24 @@ fn installed_packages(cx: &mut Ctx, root: &Path) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-/// Install packages offline from the ISO's signed package pool.
-fn install_from_iso(cx: &mut Ctx, iso: &Path, root: &Path, pkgs: &[&str]) -> Result<()> {
+/// Install packages offline from the ISO's signed package pool, plus a kernel when
+/// `kernel` is set (the ISO's own choice: an HWE kernel if it has one).
+fn install_from_iso(
+    cx: &mut Ctx,
+    iso: &Path,
+    root: &Path,
+    pkgs: &[&str],
+    kernel: bool,
+) -> Result<()> {
     let dists = join(iso, "dists");
     if !cx.host.exists(&dists) || !cx.host.exists(&join(iso, "pool")) {
+        let mut lacks: Vec<&str> = pkgs.to_vec();
+        if kernel {
+            lacks.push("a kernel");
+        }
         bail!(
             "the system lacks {} and the ISO has no package pool to install them from",
-            pkgs.join(", ")
+            lacks.join(", ")
         );
     }
     let suites = cx.host.read_dir(&dists)?;
@@ -513,9 +543,9 @@ fn install_from_iso(cx: &mut Ctx, iso: &Path, root: &Path, pkgs: &[&str]) -> Res
         0o644,
     )?;
     let list = format!("Dir::Etc::SourceList=/{ISO_APT_LIST}");
-    let apt = |verb: &[&str]| {
+    let apt = |tool: &'static str, verb: &[&str]| {
         let mut a = vec![
-            "apt-get",
+            tool,
             "-o",
             list.as_str(),
             "-o",
@@ -526,10 +556,19 @@ fn install_from_iso(cx: &mut Ctx, iso: &Path, root: &Path, pkgs: &[&str]) -> Res
         a.extend_from_slice(verb);
         chroot(root, &a)
     };
-    cx.run(apt(&["update"]))?;
-    let mut install = vec!["install", "-y", "--no-install-recommends"];
-    install.extend_from_slice(pkgs);
-    cx.run(apt(&install))?;
+    cx.run(apt("apt-get", &["update"]))?;
+    let mut install: Vec<String> = pkgs.iter().map(|p| p.to_string()).collect();
+    if kernel {
+        let names = cx.run(apt("apt-cache", &["pkgnames", "linux-generic"]))?;
+        let names: Vec<String> = names.lines().map(|l| l.trim().to_string()).collect();
+        let k = togo::pick_kernel_package(&names)
+            .ok_or_else(|| anyhow!("the ISO's package pool has no generic kernel"))?;
+        cx.log(format!("installing kernel {k}"));
+        install.push(k);
+    }
+    let mut args = vec!["install", "-y", "--no-install-recommends"];
+    args.extend(install.iter().map(String::as_str));
+    cx.run(apt("apt-get", &args))?;
 
     cx.host.remove_file(&join(root, ISO_APT_LIST))?;
     let lists = join(root, "var/lib/apt/lists");
@@ -557,6 +596,7 @@ mod tests {
             work: "/w".into(),
             source: None,
             lang: "en".into(),
+            kernel_args: vec![],
         }
     }
 
@@ -757,6 +797,43 @@ mod tests {
         let err = run(&mut h).0.unwrap_err().to_string();
         assert!(err.contains("would not boot"), "{err}");
         mounts_balanced(&h);
+    }
+
+    #[test]
+    fn installs_a_kernel_from_the_pool_when_the_squashfs_has_none() {
+        let mut h = host();
+        h.dir("/w/root/boot", &["grub"]);
+        h.answer(
+            "chroot /w/root apt-cache",
+            "linux-generic\nlinux-generic-hwe-24.04\n",
+        );
+        let err = run(&mut h).0.unwrap_err().to_string();
+        // The fake's /boot never gains a kernel, so the build stops after the install.
+        assert!(err.contains("none could be installed"), "{err}");
+        assert!(h.ran.contains(
+            &"chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames linux-generic".into()
+        ));
+        assert!(h.ran.iter().any(|l| l.contains("apt-get")
+            && l.ends_with("install -y --no-install-recommends grub-efi-amd64-signed shim-signed linux-generic-hwe-24.04")));
+        mounts_balanced(&h);
+    }
+
+    #[test]
+    fn kernel_args_go_into_grub_and_bad_ones_are_refused() {
+        let mut h = host();
+        let mut r = req();
+        r.kernel_args = vec!["console=ttyS0,115200".into()];
+        build(&r, &mut h, &mut |_| {}).unwrap();
+        assert!(h.files["/w/root/etc/default/grub.d/hitch.cfg"].contains("console=ttyS0,115200"));
+
+        let mut h = host();
+        r.kernel_args = vec!["quiet\"; reboot; \"".into()];
+        let err = build(&r, &mut h, &mut |_| {}).unwrap_err().to_string();
+        assert!(err.contains("kernel argument"), "{err}");
+        assert!(
+            h.ran.is_empty(),
+            "nothing runs before the arguments are checked"
+        );
     }
 
     #[test]

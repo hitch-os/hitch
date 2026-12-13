@@ -43,14 +43,43 @@ pub fn initramfs_conf() -> &'static str {
      MODULES=most\n"
 }
 
-/// `/etc/default/grub.d/hitch.cfg`, sourced by `update-grub`.
-pub fn grub_default() -> &'static str {
+/// `/etc/default/grub.d/hitch.cfg`, sourced by `update-grub`. `extra` are kernel arguments
+/// already checked with [`valid_kernel_arg`].
+pub fn grub_default(extra: &[String]) -> String {
+    let mut args = String::new();
+    for a in extra {
+        args.push(' ');
+        args.push_str(a);
+    }
     // `\${hitch_root}` stays literal in grub.cfg; GRUB expands it at boot, like `$vt_handoff`.
-    "# Written by Hitch: a drive that boots on any PC.\n\
-     # Never list or probe the host PC's other disks.\n\
-     GRUB_DISABLE_OS_PROBER=true\n\
-     # Boot the root partition of the drive GRUB started from (see /etc/grub.d/01_hitch).\n\
-     GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX \\${hitch_root}\"\n"
+    format!(
+        "# Written by Hitch: a drive that boots on any PC.\n\
+         # Never list or probe the host PC's other disks.\n\
+         GRUB_DISABLE_OS_PROBER=true\n\
+         # Boot the root partition of the drive GRUB started from (see /etc/grub.d/01_hitch).\n\
+         GRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX{args} \\${{hitch_root}}\"\n"
+    )
+}
+
+/// A kernel argument that is safe inside a shell-sourced GRUB setting: no quotes, `$`,
+/// backslashes or spaces.
+pub fn valid_kernel_arg(a: &str) -> bool {
+    !a.is_empty()
+        && a.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "=._,:/-+".contains(c))
+}
+
+/// The kernel to install from an ISO's pool: the newest HWE kernel if there is one (what
+/// Ubuntu's own installer picks), else the plain generic kernel.
+pub fn pick_kernel_package(names: &[String]) -> Option<String> {
+    let mut hwe: Vec<&String> = names
+        .iter()
+        .filter(|n| n.starts_with("linux-generic-hwe-") && !n.ends_with("-edge"))
+        .collect();
+    hwe.sort();
+    hwe.last()
+        .map(|s| s.to_string())
+        .or_else(|| names.iter().find(|n| *n == "linux-generic").cloned())
 }
 
 /// `/etc/grub.d/01_hitch`: a generator whose output goes near the top of grub.cfg.
@@ -78,7 +107,10 @@ pub fn policy_rc_d() -> &'static str {
 
 /// An apt source for the ISO's own package pool, mounted at `mount` inside the chroot.
 pub fn iso_apt_source(mount: &str, suite: &str, components: &[String]) -> String {
-    format!("deb file:{mount} {suite} {}\n", components.join(" "))
+    format!(
+        "deb [check-date=no] file:{mount} {suite} {}\n",
+        components.join(" ")
+    )
 }
 
 /// The suite in the ISO's `dists/`, skipping the `stable`/`unstable` alias links.
@@ -117,14 +149,44 @@ mod tests {
     #[test]
     fn grub_files_keep_the_variable_literal() {
         assert!(
-            grub_default().contains(r#"GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX \${hitch_root}""#)
+            grub_default(&[])
+                .contains(r#"GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX \${hitch_root}""#)
         );
+        assert!(grub_default(&["console=ttyS0,115200".into()]).contains(
+            r#"GRUB_CMDLINE_LINUX="$GRUB_CMDLINE_LINUX console=ttyS0,115200 \${hitch_root}""#
+        ));
         let s = grub_d_script();
         assert!(s.starts_with("#!/bin/sh\n"));
         assert!(s.contains("cat <<'EOF'\n"));
         assert!(s.contains(r#"probe --set=hitch_partuuid --part-uuid "($root)""#));
         assert!(s.contains("  set hitch_root=\"root=PARTUUID=$hitch_partuuid\"\n"));
         assert!(s.ends_with("EOF\n"));
+    }
+
+    #[test]
+    fn kernel_args_and_kernel_choice() {
+        assert!(valid_kernel_arg("console=ttyS0,115200"));
+        assert!(!valid_kernel_arg("quiet\" x=\"$(reboot)"));
+        assert!(!valid_kernel_arg("a b"));
+        assert!(!valid_kernel_arg(""));
+        let names: Vec<String> = [
+            "linux-generic",
+            "linux-generic-hwe-24.04",
+            "linux-generic-hwe-24.04-edge",
+            "linux-generic-hwe-22.04",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        assert_eq!(
+            pick_kernel_package(&names).as_deref(),
+            Some("linux-generic-hwe-24.04")
+        );
+        assert_eq!(
+            pick_kernel_package(&names[..1]).as_deref(),
+            Some("linux-generic")
+        );
+        assert_eq!(pick_kernel_package(&[]), None);
     }
 
     #[test]
@@ -144,7 +206,7 @@ mod tests {
                 "noble",
                 &["main".into(), "restricted".into()]
             ),
-            "deb file:/media/hitch-iso noble main restricted\n"
+            "deb [check-date=no] file:/media/hitch-iso noble main restricted\n"
         );
     }
 }

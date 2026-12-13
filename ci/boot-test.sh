@@ -1,0 +1,101 @@
+#!/bin/bash
+# Build a Hitch image from an official Ubuntu ISO, treat it the way the writer treats a
+# drive, and boot it in QEMU with UEFI firmware and Secure Boot on.
+#
+#   ci/boot-test.sh <hitch-build binary> [release] [flavour]
+#   e.g. ci/boot-test.sh target/release/hitch-build 24.04 live-server
+#
+# Needs: root (via sudo) for the build, KVM, qemu-system-x86, ovmf, gdisk, mtools, openssl.
+# Passes when the first boot logs that it set the hostname, pinned fstab, grew the root
+# partition and created the account, with Secure Boot enabled.
+
+set -euo pipefail
+
+build_bin=$(realpath "$1")
+release=${2:-24.04}
+flavour=${3:-live-server}
+work=${WORK:-$PWD/boot-test}
+timeout_s=${BOOT_TIMEOUT:-900}
+
+mkdir -p "$work"
+cd "$work"
+
+say() { printf '\n== %s\n' "$*"; }
+
+# --- 1. The official ISO, checked against Ubuntu's published checksums -------------------
+say "Fetching Ubuntu $release $flavour"
+base="https://releases.ubuntu.com/$release"
+curl -fsSL "$base/SHA256SUMS" -o SHA256SUMS
+iso=$(grep -oE "ubuntu-$release(\.[0-9]+)?-$flavour-amd64\.iso" SHA256SUMS | sort -V | tail -n1)
+[[ -n $iso ]] || { echo "no $flavour ISO listed for $release"; exit 1; }
+[[ -f $iso ]] || curl -fL --retry 3 -o "$iso" "$base/$iso"
+grep -E " \*?$iso\$" SHA256SUMS | sha256sum -c -
+
+# --- 2. Build ----------------------------------------------------------------------------
+say "Building os.img from $iso"
+sudo "$build_bin" ubuntu --iso "$iso" --out os.img --force --kernel-arg console=ttyS0,115200 |
+    tee build.log
+grep -q '"event":"done"' build.log
+sudo chown "$(id -u):$(id -g)" os.img
+
+# --- 3. What the writer does to each drive ----------------------------------------------
+say "New GPT GUIDs, a bigger drive, and a first-boot config"
+sgdisk -G os.img >/dev/null
+truncate -s +2G os.img
+hash=$(openssl passwd -6 'hitch-ci-password')
+printf '%s\n' "hostname=hitch-ci" "username=ci" "password_hash=$hash" "admin=yes" \
+    "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
+export MTOOLS_SKIP_CHECK=1
+esp="os.img@@1M"
+mmd -i "$esp" ::hitch
+mcopy -i "$esp" firstboot.conf ::hitch/firstboot.conf
+
+# --- 4. Boot from the removable path, as a USB stick, Secure Boot on --------------------
+say "Booting"
+code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
+: > serial.log
+qemu-system-x86_64 \
+    -machine q35,smm=on -accel kvm -cpu host -m 3072 -smp 2 \
+    -global driver=cfi.pflash01,property=secure,value=on \
+    -drive if=pflash,format=raw,unit=0,readonly=on,file="$code" \
+    -drive if=pflash,format=raw,unit=1,file=vars.fd \
+    -device qemu-xhci \
+    -drive if=none,id=stick,format=raw,file=os.img \
+    -device usb-storage,drive=stick,removable=on \
+    -nic user,model=virtio-net-pci \
+    -display none -monitor none -serial file:serial.log &
+qemu=$!
+trap 'kill "$qemu" 2>/dev/null || true' EXIT
+
+result=timeout
+for ((i = 0; i < timeout_s; i += 5)); do
+    sleep 5
+    if grep -q 'hitch-firstboot: done' serial.log; then result=finished; break; fi
+    if grep -qE 'Kernel panic|error: (no such|file .* not found)|Security Violation' serial.log; then
+        result=failed
+        break
+    fi
+    kill -0 "$qemu" 2>/dev/null || { result=exited; break; }
+done
+sleep 5
+kill "$qemu" 2>/dev/null || true
+
+# --- 5. Verdict --------------------------------------------------------------------------
+say "Result: $result"
+fail=0
+expect() {
+    if grep -qE "$1" serial.log; then echo "ok:   $2"; else echo "FAIL: $2"; fail=1; fi
+}
+expect 'Secure boot enabled' "Secure Boot was on"
+expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
+expect "hitch-firstboot: fstab now uses this drive's PARTUUIDs" "fstab pinned to the new GUIDs"
+expect 'hitch-firstboot: growing ' "root partition grown"
+expect 'hitch-firstboot: creating user ci' "account created"
+expect 'hitch-firstboot: removing .*firstboot.conf' "config with the hash removed"
+[[ $result == finished ]] || fail=1
+if [[ $fail -ne 0 ]]; then
+    say "Last 80 lines of the serial console"
+    tail -n 80 serial.log
+fi
+exit $fail

@@ -40,6 +40,9 @@ enum Cmd {
         /// Folder for mount points (default: a new one in the temp folder).
         #[arg(long)]
         work: Option<PathBuf>,
+        /// Extra kernel argument, e.g. console=ttyS0,115200. Repeat for several.
+        #[arg(long = "kernel-arg")]
+        kernel_args: Vec<String>,
     },
 }
 
@@ -68,6 +71,7 @@ fn run(cli: Cli) -> Result<()> {
             source,
             lang,
             work,
+            kernel_args,
         } => {
             preflight()?;
             if !iso.is_file() {
@@ -89,6 +93,7 @@ fn run(cli: Cli) -> Result<()> {
                 work: work.clone(),
                 source,
                 lang,
+                kernel_args,
             };
             let mut host = hitch_builder::host::System;
             let result = ubuntu::build(&req, &mut host, &mut emit);
