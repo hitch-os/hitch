@@ -265,16 +265,43 @@ pub fn job_file(args: &[String]) -> Result<String> {
 
 /// A file of the given length that takes no space until written (QEMU writes only the image).
 pub fn create_sparse(path: &Path, len: u64) -> Result<()> {
-    let f = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(path)
-        .with_context(|| format!("creating {}", path.display()))?;
+    let f = create_file(path)?;
     #[cfg(windows)]
     set_sparse(&f).with_context(|| format!("marking {} sparse", path.display()))?;
     f.set_len(len)?;
     Ok(())
+}
+
+fn create_file(path: &Path) -> Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("creating {}", path.display()))
+}
+
+/// The output disk, sparse. Without sparse files (exFAT, FAT32) Windows would write zeros
+/// through all of it, which takes far too long: such a work folder is refused at once.
+pub fn create_out_disk(path: &Path) -> Result<()> {
+    #[cfg(windows)]
+    {
+        let f = create_file(path)?;
+        if set_sparse(&f).is_err() {
+            drop(f);
+            let _ = std::fs::remove_file(path);
+            let dir = path.parent().unwrap_or(Path::new("."));
+            anyhow::bail!(
+                "{} is on a drive without sparse files (exFAT or FAT32 drives have none): \
+                 choose a work folder on an NTFS drive",
+                dir.display()
+            );
+        }
+        f.set_len(OUT_DISK_BYTES)?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    create_sparse(path, OUT_DISK_BYTES)
 }
 
 /// If this process ends (the app cancels the build, or is closed), Windows ends QEMU too.
@@ -369,7 +396,7 @@ pub fn run(b: &VmBuild, emit: &mut dyn FnMut(BuildEvent)) -> Result<u64> {
         line: "preparing the builder VM".into(),
     });
     write_config_disk(b, &config)?;
-    create_sparse(&b.out, OUT_DISK_BYTES)?;
+    create_out_disk(&b.out)?;
 
     let args = qemu_args(b, &config, &console, &events);
     emit(BuildEvent::Log {
