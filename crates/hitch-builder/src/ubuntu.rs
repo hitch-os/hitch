@@ -65,6 +65,9 @@ pub struct UbuntuBuild {
     pub lang: String,
     /// Extra kernel command-line arguments, e.g. `console=ttyS0` for a test VM.
     pub kernel_args: Vec<String>,
+    /// `out` is a block device at least as big as the image (the builder VM's output disk):
+    /// the image is written into its first `size_bytes`, through a size-limited loop device.
+    pub out_device: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -437,9 +440,34 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     // 3. Create the image: GPT with an EFI partition and a root partition.
     cx.step();
     let out = s(&req.out);
-    cx.host.remove_file(&req.out)?;
-    cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &out]))?;
-    cx.run(
+    let size_s = size.to_string();
+    // A device is used through a loop device cut to the image's size, so the GPT's backup
+    // header lands at the image's end, not the device's.
+    let limit: &[&str] = if req.out_device {
+        &["--sizelimit", &size_s]
+    } else {
+        &[]
+    };
+    let table_target = if req.out_device {
+        let l = cx
+            .run(
+                Cmd::new("losetup")
+                    .args(["--find", "--show"])
+                    .args(limit)
+                    .arg(&out),
+            )?
+            .trim()
+            .to_string();
+        if !l.starts_with("/dev/loop") {
+            bail!("losetup returned {l:?}, not a loop device");
+        }
+        l
+    } else {
+        cx.host.remove_file(&req.out)?;
+        cx.run(Cmd::new("truncate").args(["-s", &size_s, &out]))?;
+        out.clone()
+    };
+    let table = cx.run(
         Cmd::new("sgdisk")
             .arg("--clear")
             .arg(format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB))
@@ -448,10 +476,19 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
             .arg("--new=2:0:0")
             .arg("--typecode=2:8304")
             .arg(format!("--change-name=2:{}", togo::ROOT_LABEL))
-            .arg(&out),
-    )?;
+            .arg(&table_target),
+    );
+    if req.out_device {
+        cx.run(Cmd::new("losetup").args(["-d", &table_target]))?;
+    }
+    table?;
     let loopdev = cx
-        .run(Cmd::new("losetup").args(["--find", "--show", "--partscan", &out]))?
+        .run(
+            Cmd::new("losetup")
+                .args(["--find", "--show", "--partscan"])
+                .args(limit)
+                .arg(&out),
+        )?
         .trim()
         .to_string();
     if !loopdev.starts_with("/dev/loop") {
@@ -846,6 +883,7 @@ mod tests {
             source: None,
             lang: "en".into(),
             kernel_args: vec![],
+            out_device: false,
         }
     }
 
@@ -1178,6 +1216,33 @@ mod tests {
             h.ran
                 .contains(&"chroot /w/root apt-get purge -y casper".into())
         );
+    }
+
+    #[test]
+    fn a_device_output_gets_a_size_limited_loop() {
+        let mut h = host();
+        let size = togo::image_size_bytes(9663676416).to_string();
+        // Ahead of host()'s catch-all `losetup --find` answer.
+        h.outputs.insert(
+            0,
+            (
+                format!("losetup --find --show --sizelimit {size} /out/os.img"),
+                "/dev/loop6\n".into(),
+            ),
+        );
+        let mut r = req();
+        r.out_device = true;
+        let mut events = Vec::new();
+        build(&r, &mut h, &mut |e| events.push(e)).unwrap();
+        let sg = h.position("sgdisk").expect("partitioned");
+        assert!(h.ran[sg].ends_with(" /dev/loop6"), "{}", h.ran[sg]);
+        assert!(h.position("losetup -d /dev/loop6").unwrap() > sg);
+        assert!(
+            h.ran.iter().any(|l| l
+                == &format!("losetup --find --show --partscan --sizelimit {size} /out/os.img"))
+        );
+        assert!(!h.ran.iter().any(|l| l.starts_with("truncate")));
+        mounts_balanced(&h);
     }
 
     #[test]

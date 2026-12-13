@@ -14,13 +14,16 @@ on:
       flavour:
         description: Flavour (empty for the default; see ci/boot-test.sh)
         default: ""
+      builder:
+        description: native (root on the runner) or vm (QEMU + Alpine, as on Windows)
+        default: native
 
 permissions:
   contents: read
 
 jobs:
   ubuntu:
-    name: ${{ inputs.distro }} ${{ inputs.release }} ${{ inputs.flavour }}
+    name: ${{ inputs.distro }} ${{ inputs.release }} ${{ inputs.flavour }} (${{ inputs.builder }})
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -44,9 +47,17 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build hitch-build and hitch-helper
         run: cargo build --release -p hitch-builder -p hitch-helper
+      - name: Build the static hitch-build for the builder VM
+        if: inputs.builder == 'vm'
+        run: |
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release -p hitch-builder --target x86_64-unknown-linux-musl
       - name: Build and boot
         env:
           WORK: ${{ runner.temp }}/boot-test
+          BUILDER: ${{ inputs.builder }}
+          GUEST: target/x86_64-unknown-linux-musl/release/hitch-build
         run: >-
           ci/boot-test.sh target/release/hitch-build target/release/hitch-helper
           "${{ inputs.distro }}" "${{ inputs.release }}" "${{ inputs.flavour }}"
@@ -58,4 +69,5 @@ jobs:
           path: |
             ${{ runner.temp }}/boot-test/build.log
             ${{ runner.temp }}/boot-test/serial.log
+            ${{ runner.temp }}/boot-test/os.vm/
           if-no-files-found: ignore

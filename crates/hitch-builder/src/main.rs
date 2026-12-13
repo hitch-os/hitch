@@ -44,10 +44,52 @@ enum Cmd {
         #[arg(long = "kernel-arg")]
         kernel_args: Vec<String>,
     },
+    /// Build in the builder VM (QEMU + Alpine Linux): for Windows, or Linux without root.
+    Vm {
+        /// Alpine's virt ISO (alpine-virt-<version>-x86_64.iso), from alpinelinux.org.
+        #[arg(long)]
+        alpine_iso: PathBuf,
+        /// The static (musl) Linux hitch-build to run inside (default: hitch-build-linux next
+        /// to this program).
+        #[arg(long)]
+        guest: Option<PathBuf>,
+        /// QEMU (default: qemu/ next to this program, then the usual places).
+        #[arg(long)]
+        qemu: Option<PathBuf>,
+        #[arg(long)]
+        iso: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        source: Option<String>,
+        #[arg(long, default_value = "en")]
+        lang: String,
+        /// Folder for the VM's config disk and logs (default: next to --out).
+        #[arg(long)]
+        work: Option<PathBuf>,
+        #[arg(long = "kernel-arg")]
+        kernel_args: Vec<String>,
+        /// Memory for the VM, in MiB.
+        #[arg(long, default_value_t = 4096)]
+        memory: u32,
+    },
 }
 
 fn emit(e: BuildEvent) {
     println!("{}", e.to_line());
+}
+
+#[cfg(unix)]
+fn is_block_device(p: &std::path::Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    std::fs::metadata(p).is_ok_and(|m| m.file_type().is_block_device())
+}
+
+#[cfg(not(unix))]
+fn is_block_device(_: &std::path::Path) -> bool {
+    false
 }
 
 fn main() -> ExitCode {
@@ -64,6 +106,81 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.cmd {
+        Cmd::Vm {
+            alpine_iso,
+            guest,
+            qemu,
+            iso,
+            out,
+            force,
+            source,
+            lang,
+            work,
+            kernel_args,
+            memory,
+        } => {
+            use hitch_builder::vm;
+            if !iso.is_file() {
+                bail!("{} is not a file", iso.display());
+            }
+            if out.exists() && !force {
+                bail!("{} exists; pass --force to replace it", out.display());
+            }
+            let name = alpine_iso
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            let alpine_branch = vm::alpine_branch(name).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "{name} is not Alpine's virt ISO (alpine-virt-<version>-x86_64.iso)"
+                )
+            })?;
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|p| p.to_path_buf()));
+            let guest = match guest {
+                Some(g) => g,
+                None => {
+                    let beside = exe_dir.as_ref().map(|d| d.join("hitch-build-linux"));
+                    match beside {
+                        Some(b) if b.is_file() => b,
+                        // Alpine is musl-based: the guest must be a static (musl) build.
+                        _ => bail!("no static Linux hitch-build for the VM: pass --guest"),
+                    }
+                }
+            };
+            let out = absolute(&out)?;
+            let work = match work {
+                Some(w) => absolute(&w)?,
+                None => out.with_extension("vm"),
+            };
+            let mut args = vec!["--lang".to_string(), lang];
+            if let Some(s) = source {
+                args.extend(["--source".to_string(), s]);
+            }
+            for k in kernel_args {
+                args.extend(["--kernel-arg".to_string(), k]);
+            }
+            let cpus = std::thread::available_parallelism()
+                .map(|n| n.get() as u32)
+                .unwrap_or(2)
+                .clamp(1, 4);
+            let b = vm::VmBuild {
+                qemu: qemu.unwrap_or_else(|| vm::find_qemu(exe_dir.as_deref())),
+                alpine_iso: plain(std::fs::canonicalize(&alpine_iso)?),
+                alpine_branch,
+                guest,
+                iso: plain(std::fs::canonicalize(&iso)?),
+                out,
+                work: work.clone(),
+                args,
+                memory_mib: memory,
+                cpus,
+            };
+            vm::run(&b, &mut emit)?;
+            let _ = std::fs::remove_dir_all(&work);
+            Ok(())
+        }
         Cmd::Ubuntu {
             iso,
             out,
@@ -74,9 +191,11 @@ fn run(cli: Cli) -> Result<()> {
             kernel_args,
         } => {
             preflight()?;
-            if !iso.is_file() {
+            // Block devices are allowed for the builder VM, whose ISO and output are disks.
+            if !iso.is_file() && !is_block_device(&iso) {
                 bail!("{} is not a file", iso.display());
             }
+            let out_device = is_block_device(&out);
             if out.exists() && !force {
                 bail!("{} exists; pass --force to replace it", out.display());
             }
@@ -96,6 +215,7 @@ fn run(cli: Cli) -> Result<()> {
                 source,
                 lang,
                 kernel_args,
+                out_device,
             };
             let mut host = hitch_builder::host::System;
             let result = ubuntu::build(&req, &mut host, &mut emit);
@@ -107,6 +227,14 @@ fn run(cli: Cli) -> Result<()> {
             });
             Ok(())
         }
+    }
+}
+
+/// Windows' canonical paths start with `\\?\`, which QEMU does not take.
+fn plain(p: PathBuf) -> PathBuf {
+    match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
+        _ => p,
     }
 }
 

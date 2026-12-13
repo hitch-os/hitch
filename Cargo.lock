@@ -1733,7 +1733,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "fatfs",
+ "flate2",
  "hitch-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

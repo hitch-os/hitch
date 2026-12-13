@@ -11,7 +11,10 @@
 #   zorin    18, ...                   Core | Lite | Education
 #   pop      24.04, 22.04              intel | nvidia
 #
-# Needs: root (via sudo) for the build, KVM, qemu-system-x86, ovmf, openssl, curl, jq.
+# BUILDER=vm builds in the builder VM (QEMU + Alpine, as on Windows) instead of natively;
+# GUEST must then name a static (musl) hitch-build for inside the VM.
+#
+# Needs: root (via sudo) for the native build, KVM, qemu-system-x86, ovmf, openssl, curl, jq.
 # Passes when the first boot logs that it set the hostname, pinned fstab, grew the root
 # partition and created the account, with Secure Boot enabled.
 
@@ -73,11 +76,27 @@ say "Fetching $distro $release $flavour"
 grep -E " \*?$iso\$" SUMS | sha256sum -c -
 
 # --- 2. Build ----------------------------------------------------------------------------
-say "Building os.img from $iso"
-sudo "$build_bin" ubuntu --iso "$iso" --out os.img --force --kernel-arg console=ttyS0,115200 |
-    tee build.log
-grep -q '"event":"done"' build.log
-sudo chown "$(id -u):$(id -g)" os.img
+if [[ ${BUILDER:-native} == vm ]]; then
+    say "Fetching Alpine's virt ISO for the builder VM"
+    alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64
+    curl -fsSL "$alpine/latest-releases.yaml" -o alpine.yaml
+    read -r alpine_iso alpine_sum < <(awk '
+        /flavor:/ { virt = ($2 == "alpine-virt") }
+        virt && /file:/ { f = $2 }
+        virt && /sha256:/ { print f, $2; exit }' alpine.yaml)
+    [[ -f $alpine_iso ]] || curl -fL --retry 3 -o "$alpine_iso" "$alpine/$alpine_iso"
+    echo "$alpine_sum  $alpine_iso" | sha256sum -c -
+    say "Building os.img from $iso in the builder VM"
+    "$build_bin" vm --alpine-iso "$alpine_iso" --guest "$(realpath "$GUEST")" --iso "$iso" \
+        --out os.img --force --kernel-arg console=ttyS0,115200 | tee build.log
+    grep -q '"event":"done"' build.log
+else
+    say "Building os.img from $iso"
+    sudo "$build_bin" ubuntu --iso "$iso" --out os.img --force \
+        --kernel-arg console=ttyS0,115200 | tee build.log
+    grep -q '"event":"done"' build.log
+    sudo chown "$(id -u):$(id -g)" os.img
+fi
 
 # --- 3. What the writer does to each drive, with the helper's own code -----------------
 say "New GPT GUIDs and a first-boot config (hitch-helper personalize), a bigger drive"
