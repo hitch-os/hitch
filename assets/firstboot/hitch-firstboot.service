@@ -2,7 +2,9 @@
 Description=Hitch first boot: new identity, grow root, create account
 # Before the login screen and the distro's own setup wizards.
 DefaultDependencies=no
-After=local-fs.target systemd-remount-fs.service
+# The EFI partition is `nofail` in fstab, so local-fs.target does not wait for it; order
+# after its mount explicitly (it holds hitch/firstboot.conf).
+After=local-fs.target systemd-remount-fs.service boot-efi.mount efi.mount
 Before=display-manager.service systemd-user-sessions.service sshd.service ssh.service initial-setup.service
 ConditionPathExists=!/var/lib/hitch/firstboot-done
 

@@ -86,12 +86,17 @@ fail=0
 expect() {
     if grep -qE "$1" serial.log; then echo "ok:   $2"; else echo "FAIL: $2"; fail=1; fi
 }
-expect 'Secure boot enabled' "Secure Boot was on"
+expect 'hitch-firstboot: Secure Boot is on' "Secure Boot was on"
 expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
 expect "hitch-firstboot: fstab now uses this drive's PARTUUIDs" "fstab pinned to the new GUIDs"
 expect 'hitch-firstboot: growing ' "root partition grown"
 expect 'hitch-firstboot: creating user ci' "account created"
 expect 'hitch-firstboot: removing .*firstboot.conf' "config with the hash removed"
+expect 'hitch-firstboot: (keeping the machine-id|creating a new machine-id)' "machine-id handled"
+if grep -q "cannot remove '/etc/machine-id'" serial.log; then
+    echo "FAIL: machine-id could not be replaced"
+    fail=1
+fi
 [[ $result == finished ]] || fail=1
 if [[ $fail -ne 0 ]]; then
     say "Last 80 lines of the serial console"

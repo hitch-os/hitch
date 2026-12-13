@@ -137,6 +137,25 @@ fn to_drive(d: Dev) -> Drive {
     }
 }
 
+/// Hitch's images use 512-byte sectors; a drive that reports another logical sector size
+/// would not read the image's partition table. Checked before anything is written.
+pub fn check_sector_size(drive: &Drive) -> Result<()> {
+    let name = drive
+        .id
+        .0
+        .strip_prefix("/dev/")
+        .ok_or_else(|| anyhow::anyhow!("{} is not a /dev path", drive.id.0))?;
+    let path = format!("/sys/block/{name}/queue/logical_block_size");
+    let size = std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?;
+    match size.trim() {
+        "512" => Ok(()),
+        other => bail!(
+            "{} uses {other}-byte sectors; Hitch can only write drives with 512-byte sectors",
+            drive.id.0
+        ),
+    }
+}
+
 /// Unmount every mounted partition of `disk` before writing.
 pub fn unmount_all(drive: &Drive) -> Result<()> {
     for m in &drive.mountpoints {

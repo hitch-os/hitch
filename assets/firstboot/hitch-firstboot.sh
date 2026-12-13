@@ -53,12 +53,19 @@ valid_partuuid() { [[ $1 =~ ^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$
 # --- steps ------------------------------------------------------------------
 
 new_identity() {
-    log "creating a new machine-id"
-    rm -f /etc/machine-id /var/lib/dbus/machine-id
-    if command -v systemd-machine-id-setup >/dev/null; then
-        systemd-machine-id-setup >/dev/null
+    if mountpoint -q /etc/machine-id 2>/dev/null; then
+        # The image ships an empty machine-id, so systemd made a fresh one for this boot and
+        # mounted it over the file. It is already this drive's own: keep it.
+        log "keeping the machine-id systemd created for this drive"
+        systemd-machine-id-setup --commit >/dev/null 2>&1 || true
     else
-        tr -d '-' < /proc/sys/kernel/random/uuid > /etc/machine-id
+        log "creating a new machine-id"
+        rm -f /etc/machine-id /var/lib/dbus/machine-id
+        if command -v systemd-machine-id-setup >/dev/null; then
+            systemd-machine-id-setup >/dev/null
+        else
+            tr -d '-' < /proc/sys/kernel/random/uuid > /etc/machine-id
+        fi
     fi
     [[ -d /var/lib/dbus ]] && ln -sf /etc/machine-id /var/lib/dbus/machine-id
 
@@ -196,14 +203,51 @@ cleanup() {
     systemctl disable hitch-firstboot.service >/dev/null 2>&1 || true
 }
 
+# The first boot's log says whether the firmware has Secure Boot on (helps when a PC won't boot
+# a drive later).
+log_secure_boot() {
+    local var=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c state
+    if [[ ! -d /sys/firmware/efi ]]; then
+        log "booted without UEFI"
+    elif [[ -r $var ]]; then
+        state=$(od -An -t u1 -j 4 -N 1 "$var" 2>/dev/null | tr -d ' ')
+        if [[ $state == 1 ]]; then log "Secure Boot is on"; else log "Secure Boot is off"; fi
+    fi
+}
+
+# The EFI partition's fstab entry is `nofail`, so it may not be mounted yet. If no config is
+# visible, mount this drive's own hitch-esp partition at /boot/efi.
+mount_own_esp() {
+    findmnt -rn /boot/efi >/dev/null 2>&1 && return 0
+    local src dev disk esp
+    src=$(findmnt -no SOURCE /) || return 0
+    dev=$(readlink -f "$src")
+    disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
+    esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
+    [[ -n $esp ]] || return 0
+    mkdir -p /boot/efi
+    if mount "$esp" /boot/efi; then
+        log "mounted $esp at /boot/efi"
+    else
+        log "could not mount $esp"
+    fi
+}
+
+find_conf() {
+    local c
+    for c in "${CONF_CANDIDATES[@]}"; do
+        [[ -f $c ]] && { echo "$c"; return 0; }
+    done
+    return 1
+}
+
 main() {
     [[ $EUID -eq 0 ]] || { echo "hitch-firstboot must run as root" >&2; exit 1; }
     [[ -e $DONE_MARK ]] && { log "already done"; exit 0; }
 
-    local conf=""
-    for c in "${CONF_CANDIDATES[@]}"; do
-        [[ -f $c ]] && { conf=$c; break; }
-    done
+    log_secure_boot
+    local conf
+    conf=$(find_conf) || { mount_own_esp; conf=$(find_conf) || conf=""; }
     [[ -n $conf ]] && read_conf "$conf"
 
     new_identity

@@ -102,6 +102,9 @@ fn run(cli: Cli) -> Result<()> {
                 .iter()
                 .map(|t| check_target(&drives, t, image_len))
                 .collect::<Result<_>>()?;
+            for d in &chosen {
+                check_sector_size(d)?;
+            }
             let confs = parse_firstboot_args(&firstboot, &targets)?;
 
             // Drives are written one after another for now; parallel writes come with the batch scheduler.
@@ -219,6 +222,16 @@ fn check_target<'a>(drives: &'a [Drive], target: &str, image_len: u64) -> Result
 #[cfg(target_os = "linux")]
 fn list_drives() -> Result<Vec<Drive>> {
     linux::list_drives()
+}
+
+#[cfg(target_os = "linux")]
+fn check_sector_size(d: &Drive) -> Result<()> {
+    linux::check_sector_size(d)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn check_sector_size(_d: &Drive) -> Result<()> {
+    bail!("writing is not implemented on this platform yet")
 }
 
 #[cfg(target_os = "linux")]
