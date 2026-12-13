@@ -212,6 +212,8 @@ log_secure_boot() {
     elif [[ -r $var ]]; then
         state=$(od -An -t u1 -j 4 -N 1 "$var" 2>/dev/null | tr -d ' ')
         if [[ $state == 1 ]]; then log "Secure Boot is on"; else log "Secure Boot is off"; fi
+    else
+        log "Secure Boot is off (this firmware has no Secure Boot)"
     fi
 }
 
