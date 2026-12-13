@@ -148,13 +148,6 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         BuildEvent::from_line(line).ok().map(Event::Build)
     })
     .await?;
-    if !cfg!(target_os = "linux") {
-        return Err(format!(
-            "The image is built ({}). Writing drives from Windows comes next; for now, \
-             write it with a Linux PC.",
-            image.display()
-        ));
-    }
 
     let mut write = vec![
         "write".to_string(),
@@ -168,6 +161,9 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         write.extend(["--target".into(), target.clone()]);
         write.extend(["--firstboot".into(), format!("{target}={}", path.display())]);
     }
+    #[cfg(windows)]
+    let r = run_elevated_helper(&write, &job.work, tx).await;
+    #[cfg(not(windows))]
     let r = run_tool(&tool("hitch-helper"), &write, tx, |line| {
         HelperEvent::from_line(line).ok().map(Event::Helper)
     })
@@ -177,6 +173,63 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         let _ = std::fs::remove_file(job.work.join(format!("firstboot-{}.conf", i + 1)));
     }
     r
+}
+
+/// Windows: run the helper through the UAC prompt and follow the events it writes to a file.
+#[cfg(windows)]
+async fn run_elevated_helper(
+    args: &[String],
+    work: &Path,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<(), String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let events = work.join(format!("helper-events-{stamp}.jsonl"));
+    let mut full = vec!["--events".to_string(), events.display().to_string()];
+    full.extend(args.iter().cloned());
+    let _ = tx
+        .send(Event::Note(
+            "asking Windows for permission to write the drives".into(),
+        ))
+        .await;
+    let program = tool("hitch-helper");
+    let proc = tokio::task::spawn_blocking(move || crate::elevate::start(&program, &full))
+        .await
+        .map_err(|e| e.to_string())??;
+
+    let mut seen = 0u64;
+    let mut pending = String::new();
+    let mut reported = false;
+    loop {
+        let ended = proc.exit_code();
+        if let Ok(mut f) = std::fs::File::open(&events) {
+            let _ = f.seek(SeekFrom::Start(seen));
+            let mut chunk = String::new();
+            if let Ok(n) = f.read_to_string(&mut chunk) {
+                seen += n as u64;
+                pending.push_str(&chunk);
+            }
+        }
+        while let Some(nl) = pending.find('\n') {
+            let line: String = pending.drain(..=nl).collect();
+            if let Ok(ev) = HelperEvent::from_line(line.trim()) {
+                reported |= matches!(ev, HelperEvent::Error { .. });
+                let _ = tx.send(Event::Helper(ev)).await;
+            }
+        }
+        if let Some(code) = ended {
+            let _ = std::fs::remove_file(&events);
+            return match code {
+                0 => Ok(()),
+                _ if reported => Err(String::new()),
+                c => Err(format!("hitch-helper stopped (exit code {c})")),
+            };
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 fn client() -> Result<reqwest::Client, String> {

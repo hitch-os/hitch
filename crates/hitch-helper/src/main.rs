@@ -8,11 +8,16 @@
 //!
 //! Every written drive gets its own GPT GUIDs, and its firstboot.conf if one is given.
 //!
-//! Linux: run elevated for now (e.g. via pkexec). Windows support is planned.
+//! Linux: run elevated for now (e.g. via pkexec). Windows: run elevated (the app starts it
+//! through the UAC prompt and follows `--events FILE`, since an elevated process's output
+//! cannot be piped back).
 
 #[cfg(target_os = "linux")]
 mod linux;
 mod personalize;
+mod sectors;
+#[cfg(windows)]
+mod windows;
 mod write;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -32,6 +37,9 @@ use std::process::ExitCode;
     about = "Hitch's privileged drive helper"
 )]
 struct Cli {
+    /// Also append every event to this new file (it must not exist yet).
+    #[arg(long, global = true)]
+    events: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -64,12 +72,34 @@ enum Cmd {
     },
 }
 
+static EVENTS: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
 fn emit(e: HelperEvent) {
-    println!("{}", e.to_line());
+    let line = e.to_line();
+    println!("{line}");
+    if let Some(f) = EVENTS.lock().unwrap().as_mut() {
+        use std::io::Write;
+        let _ = writeln!(f, "{line}");
+        let _ = f.flush();
+    }
 }
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let cli = Cli::parse();
+    if let Some(path) = &cli.events {
+        // A new file only: an elevated helper must not overwrite something that exists.
+        match OpenOptions::new().write(true).create_new(true).open(path) {
+            Ok(f) => *EVENTS.lock().unwrap() = Some(f),
+            Err(e) => {
+                emit(HelperEvent::Error {
+                    target: None,
+                    message: format!("cannot create the events file {}: {e}", path.display()),
+                });
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             emit(HelperEvent::Error {
@@ -97,11 +127,15 @@ fn run(cli: Cli) -> Result<()> {
         } => {
             let drives = list_drives()?;
             let image_len = std::fs::metadata(&image)?.len();
+            let image_real = std::fs::canonicalize(&image)?;
             // Check every target and every config before touching any drive.
             let chosen: Vec<&Drive> = targets
                 .iter()
                 .map(|t| check_target(&drives, t, image_len))
                 .collect::<Result<_>>()?;
+            for d in &chosen {
+                check_not_holding(d, &image_real)?;
+            }
             for d in &chosen {
                 check_sector_size(d)?;
             }
@@ -109,13 +143,19 @@ fn run(cli: Cli) -> Result<()> {
 
             // Drives are written one after another for now; parallel writes come with the batch scheduler.
             for d in chosen {
-                prepare(d)?;
+                // Held until the drive is done (Windows keeps its volumes locked meanwhile).
+                let _prepared = prepare(d)?;
                 let path = Path::new(&d.id.0);
-                let mut dev = write::write_image(&image, path, verify, &mut emit)?;
-                let p = personalize::personalize(&mut dev, confs.get(&d.id.0))
+                let dev = write::write_image(&image, path, verify, &mut emit)?;
+                let len = disk_len(&dev)?;
+                // Whole sectors only: raw disks on Windows take nothing else.
+                let mut io = sectors::SectorIo::new(dev, len);
+                let p = personalize::personalize(&mut io, confs.get(&d.id.0))
                     .with_context(|| format!("personalizing {}", d.id.0))?;
+                let dev = io.into_inner();
                 dev.sync_all()?;
                 drop(dev);
+                drop(_prepared);
                 reread_partitions(d);
                 emit_personalized(&d.id.0, p);
             }
@@ -194,6 +234,45 @@ fn reread_partitions(_d: &Drive) {
             .args(["--rereadpt", &_d.id.0])
             .status();
     }
+    #[cfg(windows)]
+    windows::reread_partitions(&_d.id.0);
+}
+
+/// Refuse a target that holds the image being written (it would be overwritten mid-copy).
+/// The system disk is refused anyway, so its root mount is not looked at.
+fn check_not_holding(d: &Drive, image: &Path) -> Result<()> {
+    let image = image.to_string_lossy().replace('\\', "/").to_lowercase();
+    // Windows' canonical paths start with \\?\.
+    let image = image.trim_start_matches("//?/").to_string();
+    for m in &d.mountpoints {
+        let m = m.replace('\\', "/").to_lowercase();
+        if m == "/" || m == "[swap]" {
+            continue;
+        }
+        let m = if m.ends_with('/') { m } else { format!("{m}/") };
+        if image.starts_with(&m) {
+            bail!(
+                "{} holds the image being written ({}); keep the work folder on another drive",
+                d.id.0,
+                image
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The size of the open disk.
+fn disk_len(f: &std::fs::File) -> Result<u64> {
+    #[cfg(windows)]
+    {
+        windows::disk_len(f)
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Seek;
+        let mut f = f;
+        Ok(f.seek(std::io::SeekFrom::End(0))?)
+    }
 }
 
 /// The helper re-checks safety itself: the GUI's checks are not trusted.
@@ -229,24 +308,39 @@ fn check_sector_size(d: &Drive) -> Result<()> {
     linux::check_sector_size(d)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn check_sector_size(_d: &Drive) -> Result<()> {
-    bail!("writing is not implemented on this platform yet")
-}
-
 #[cfg(target_os = "linux")]
 fn prepare(d: &Drive) -> Result<()> {
     linux::unmount_all(d)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
 fn list_drives() -> Result<Vec<Drive>> {
-    bail!("drive listing is not implemented on this platform yet")
+    windows::list_drives()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn check_sector_size(d: &Drive) -> Result<()> {
+    windows::check_sector_size(d)
+}
+
+#[cfg(windows)]
+fn prepare(d: &Drive) -> Result<windows::Locked> {
+    windows::prepare(d)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn list_drives() -> Result<Vec<Drive>> {
+    bail!("drive listing is not implemented on this platform")
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn check_sector_size(_d: &Drive) -> Result<()> {
+    bail!("writing is not implemented on this platform")
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn prepare(_d: &Drive) -> Result<()> {
-    bail!("writing is not implemented on this platform yet")
+    bail!("writing is not implemented on this platform")
 }
 
 #[cfg(test)]
@@ -286,6 +380,18 @@ mod tests {
                 .is_err()
         );
         assert!(parse_firstboot_args(&["/dev/sdb".into()], &targets).is_err());
+    }
+
+    #[test]
+    fn a_drive_holding_the_image_is_refused() {
+        let mut stick = drive("/dev/sdb", false, 64_000_000_000);
+        stick.mountpoints = vec!["/media/me/STICK".into()];
+        assert!(check_not_holding(&stick, Path::new("/media/me/STICK/hitch/os.img")).is_err());
+        assert!(check_not_holding(&stick, Path::new("/media/me/STICK2/os.img")).is_ok());
+        let mut win = drive(r"\\.\PhysicalDrive1", false, 64_000_000_000);
+        win.mountpoints = vec!["H:\\".into()];
+        assert!(check_not_holding(&win, Path::new(r"\\?\H:\hitch\os.img")).is_err());
+        assert!(check_not_holding(&win, Path::new(r"C:\Temp\hitch\os.img")).is_ok());
     }
 
     #[test]

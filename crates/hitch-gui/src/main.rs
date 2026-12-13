@@ -1,12 +1,14 @@
 //! hitch: the desktop app. Six screens (System, Drives, Options, Review, Progress, Done) over
 //! the wizard model; the builder and the privileged helper do the actual work.
 //!
-//!   hitch-os            normal use (building and writing work on Linux for now)
+//!   hitch-os            normal use (Linux: native build; Windows: the builder VM)
 //!   hitch-os --demo     made-up drives and a simulated job, safe on any PC
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod anim;
+#[cfg(any(windows, test))]
+mod elevate;
 mod jobs;
 mod model;
 mod motion;
@@ -27,6 +29,8 @@ pub struct App {
     pub wizard: Wizard,
     pub demo: bool,
     pub drives_error: Option<String>,
+    /// A drive listing is under way (on Windows one takes seconds): don't start another.
+    pub listing: bool,
     pub progress: Option<Progress>,
     pub show_log: bool,
     pub keep_image: bool,
@@ -101,6 +105,7 @@ impl App {
             wizard: Wizard::new(catalog),
             demo,
             drives_error: None,
+            listing: true, // the first listing starts with the app
             progress: None,
             show_log: false,
             keep_image: true,
@@ -160,12 +165,21 @@ impl App {
                 w.source = Source::Iso(Some(p));
             }
             Message::IsoChosen(_) | Message::FileDropped(_) => {}
-            Message::RefreshDrives => return refresh(self.demo),
+            Message::RefreshDrives => {
+                if !self.listing {
+                    self.listing = true;
+                    return refresh(self.demo);
+                }
+            }
             Message::Drives(Ok(d)) => {
+                self.listing = false;
                 self.drives_error = None;
                 w.set_drives(d);
             }
-            Message::Drives(Err(e)) => self.drives_error = Some(e),
+            Message::Drives(Err(e)) => {
+                self.listing = false;
+                self.drives_error = Some(e);
+            }
             Message::WorkFree(f) => w.work_free = f,
             Message::ChooseWork => {
                 return dialog(
@@ -302,6 +316,10 @@ impl App {
                 self.wizard.backed_up = false;
                 self.wizard.selected.clear();
                 self.wizard.screen = Screen::Drives;
+                if self.listing {
+                    return Task::none();
+                }
+                self.listing = true;
                 return refresh(self.demo);
             }
         }

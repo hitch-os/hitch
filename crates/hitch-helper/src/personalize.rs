@@ -140,9 +140,14 @@ impl<D> Seek for Slice<'_, D> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use hitch_core::firstboot::Account;
+
+    /// The bytes of a test disk with a GPT and an empty FAT ESP (used by other tests).
+    pub fn image_bytes() -> Vec<u8> {
+        disk().into_inner()
+    }
     use hitch_core::gpt::testdisk;
 
     /// A test disk whose ESP holds an empty FAT filesystem.
