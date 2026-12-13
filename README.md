@@ -31,8 +31,9 @@ hitch/
 ├─ crates/
 │  ├─ hitch-core     # catalog, drives, install plans, safety checks, first-boot config
 │  ├─ hitch-helper   # privileged: list, write and verify drives (Linux for now)
-│  └─ hitch-builder  # builds a portable os.img (Ubuntu-style ISOs, Linux for now)
-│  (planned: hitch-gui, hitch-cli)
+│  ├─ hitch-builder  # builds a portable os.img (Ubuntu-style ISOs, Linux for now)
+│  └─ hitch-gui      # the app (hitch-os): choose a system, drives, options; watch it work
+│  (planned: hitch-cli)
 ├─ assets/brand/     # logo, icons and colours (see its README)
 ├─ assets/firstboot/ # first-boot service installed into every built system
 ├─ assets/linux/     # desktop entry
@@ -64,6 +65,15 @@ Build an image from an Ubuntu ISO (Linux, root for now; nothing is written to an
 cargo build -p hitch-builder
 sudo ./target/debug/hitch-build ubuntu --iso ubuntu-24.04-desktop-amd64.iso --out os.img
 ```
+
+Try the app. `--demo` shows made-up drives and a simulated install, so it is safe on any PC:
+
+```
+cargo run -p hitch-gui -- --demo
+```
+
+Without `--demo` it lists real drives through `hitch-helper` and, on Linux, builds and writes
+through `hitch-build` and `hitch-helper` (asking for permission with pkexec).
 
 Requires a recent stable Rust toolchain (edition 2024).
 
