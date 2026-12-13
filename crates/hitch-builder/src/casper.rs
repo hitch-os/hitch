@@ -233,6 +233,14 @@ pub fn parse_manifest_remove(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether a package from a remove list may go. The bootloader, shim and kernels stay even
+/// when the ISO's list names them: its installer removes them only to reinstall the right
+/// ones for the PC, and a Hitch drive needs them to boot anywhere.
+pub fn may_remove(pkg: &str) -> bool {
+    const KEEP_PREFIXES: &[&str] = &["grub", "shim", "linux-", "efibootmgr", "mokutil"];
+    !KEEP_PREFIXES.iter().any(|p| pkg.starts_with(p))
+}
+
 /// Packages that belong to the live session or its installer, removed when present.
 pub const LIVE_ONLY_PACKAGES: &[&str] = &[
     "casper",
@@ -381,6 +389,21 @@ mod tests {
             select_layout(&names(&["vmlinuz"]), None, None, "en"),
             Err(LayoutError::NoSquashfs)
         );
+    }
+
+    #[test]
+    fn boot_packages_are_never_removed() {
+        for p in [
+            "shim-signed",
+            "grub-efi-amd64-signed",
+            "grub-efi-amd64-bin",
+            "linux-generic",
+        ] {
+            assert!(!may_remove(p), "{p}");
+        }
+        for p in ["casper", "ubiquity", "language-pack-de", "gparted"] {
+            assert!(may_remove(p), "{p}");
+        }
     }
 
     #[test]

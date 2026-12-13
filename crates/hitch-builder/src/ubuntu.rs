@@ -200,6 +200,39 @@ impl Ctx<'_> {
     }
 }
 
+/// Purge packages in one go; if apt refuses (some list entry would take an essential package
+/// with it), purge them one at a time and leave the ones it refuses.
+fn purge(cx: &mut Ctx, root: &Path, pkgs: &[String]) -> Result<()> {
+    let purge = |pkgs: &[String]| {
+        let mut args = vec!["apt-get", "purge", "-y"];
+        args.extend(pkgs.iter().map(String::as_str));
+        chroot(root, &args)
+    };
+    let Err(e) = cx.run(purge(pkgs)) else {
+        return Ok(());
+    };
+    cx.log(format!(
+        "removing them together failed ({e:#}); trying one at a time"
+    ));
+    let installed = installed_packages(cx, root)?;
+    let mut kept = Vec::new();
+    for p in pkgs.iter().filter(|p| installed.contains(*p)) {
+        if cx.run(purge(std::slice::from_ref(p))).is_err() {
+            kept.push(p.as_str());
+        }
+    }
+    if !kept.is_empty() {
+        cx.log(format!(
+            "kept (apt would not remove them alone): {}",
+            kept.join(" ")
+        ));
+    }
+    if kept.len() == pkgs.len() {
+        bail!("none of the live-session packages could be removed: {e:#}");
+    }
+    Ok(())
+}
+
 /// After a failure, say how full the image and the work disk were (best effort).
 fn log_space(host: &mut dyn Host, emit: &mut dyn FnMut(BuildEvent), req: &UbuntuBuild) {
     let root = join(&req.work, "root");
@@ -446,13 +479,15 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     {
         remove.extend(casper::parse_manifest_remove(&text));
     }
-    let remove: Vec<String> = remove.intersection(&installed).cloned().collect();
+    let remove: Vec<String> = remove
+        .intersection(&installed)
+        .filter(|p| casper::may_remove(p))
+        .cloned()
+        .collect();
     if remove.is_empty() {
         cx.log("no live-session packages installed");
     } else {
-        let mut args = vec!["apt-get", "purge", "-y"];
-        args.extend(remove.iter().map(String::as_str));
-        cx.run(chroot(&root, &args))?;
+        purge(cx, &root, &remove)?;
     }
     cx.host.remove_file(&join(&root, "etc/casper.conf"))?;
 
@@ -1017,6 +1052,41 @@ mod tests {
         assert!(
             h.ran.is_empty(),
             "nothing runs before the arguments are checked"
+        );
+    }
+
+    #[test]
+    fn purge_falls_back_to_one_package_at_a_time() {
+        let mut h = host();
+        h.outputs.retain(|(p, _)| !p.contains("dpkg-query"));
+        h.answer(
+            "chroot /w/root dpkg-query",
+            "ii  bash\nii  casper\nii  ubiquity\nii  shim-signed\nii  grub-efi-amd64-signed\n",
+        );
+        h.file(
+            "/w/iso/casper/filesystem.manifest-remove",
+            "ubiquity\nshim-signed\n",
+        );
+        h.fail_on = Some("chroot /w/root apt-get purge -y casper ubiquity".into());
+        let (r, events) = run(&mut h);
+        r.unwrap();
+        assert!(
+            h.ran
+                .contains(&"chroot /w/root apt-get purge -y casper".into())
+        );
+        assert!(
+            h.ran
+                .contains(&"chroot /w/root apt-get purge -y ubiquity".into())
+        );
+        assert!(
+            !h.ran
+                .iter()
+                .any(|l| l.contains("purge") && l.contains("shim-signed"))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, BuildEvent::Log { line } if line.contains("one at a time")))
         );
     }
 
