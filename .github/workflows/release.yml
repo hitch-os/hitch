@@ -35,14 +35,44 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build
-        run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
           update: true
           install: >-
             mingw-w64-ucrt-x86_64-qemu mingw-w64-ucrt-x86_64-ntldd gawk coreutils
+      # First, so a QEMU problem shows in minutes rather than after the Rust build.
+      - name: Bundle QEMU
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          dir=dist/hitch-windows-x64/qemu
+          mkdir -p "$dir"
+          cp /ucrt64/bin/qemu-system-x86_64.exe "$dir/"
+          cp /ucrt64/share/qemu/*.bin /ucrt64/share/qemu/*.rom "$dir/"
+          # Copy what the bundled copy cannot find, from MSYS2, until it finds everything;
+          # Windows' own DLLs are always found. ntldd searches its own folder first, so a
+          # copy of it runs from QEMU's folder: it then looks where Windows will look.
+          cp /ucrt64/bin/ntldd.exe "$dir/hitch-ntldd.exe"
+          for round in 1 2 3 4 5 6 7 8 9 10; do
+              missing=$(cd "$dir" && PATH=/usr/bin ./hitch-ntldd.exe -R ./qemu-system-x86_64.exe |
+                  awk -F' => ' '$2 ~ /not found/ { gsub(/^[ \t]+/, "", $1); print $1 }' | sort -u)
+              [ -z "$missing" ] && break
+              echo "round $round, copying: $missing"
+              for name in $missing; do
+                  if [ -f "/ucrt64/bin/$name" ]; then
+                      cp "/ucrt64/bin/$name" "$dir/"
+                  else
+                      echo "::error::QEMU needs $name, which MSYS2 does not have in /ucrt64/bin"
+                      exit 1
+                  fi
+              done
+          done
+          rm "$dir/hitch-ntldd.exe"
+          (cd "$dir" && PATH=/usr/bin ./qemu-system-x86_64.exe --version) | tee qemu-version.txt
+          du -sh "$dir"
+      - name: Build
+        run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - uses: actions/download-artifact@v8
         with:
           name: guest
@@ -52,26 +82,10 @@ jobs:
         run: |
           set -euxo pipefail
           out=dist/hitch-windows-x64
-          mkdir -p "$out/qemu"
           cp target/release/{hitch-os,hitch-build,hitch-helper}.exe "$out/"
           cp guest/hitch-build "$out/hitch-build-linux"
           cp LICENSE NOTICE "$out/"
-          # QEMU, the DLLs it links (from MSYS2 only) and its BIOS files.
-          q=/ucrt64/bin/qemu-system-x86_64.exe
-          cp "$q" "$out/qemu/"
-          export PATH="/ucrt64/bin:$PATH"
-          # Every DLL QEMU needs, recursively, that MSYS2 provides (Windows' own are skipped).
-          ntldd -R "$q" | awk -F' => ' 'NF > 1 { gsub(/^[ \t]+/, "", $1); print $1 }' | sort -u |
-              while read -r name; do
-                  if [ -f "/ucrt64/bin/$name" ]; then cp -u "/ucrt64/bin/$name" "$out/qemu/"; fi
-              done
-          ls "$out/qemu"
-          for f in /ucrt64/share/qemu/*.bin /ucrt64/share/qemu/*.rom; do
-              cp "$f" "$out/qemu/"
-          done
-          # The bundled copy must start on its own, from its folder.
-          version=$(cd "$out/qemu" && PATH=/usr/bin ./qemu-system-x86_64.exe --version | head -n1)
-          echo "$version"
+          version=$(head -n1 qemu-version.txt)
           pkg=$(pacman -Q mingw-w64-ucrt-x86_64-qemu)
           cat > "$out/qemu/README-QEMU.txt" <<EOF
           This folder holds QEMU, which Hitch uses to run its builder VM on Windows.
