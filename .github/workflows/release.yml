@@ -1,0 +1,93 @@
+name: Release
+
+# Builds the Windows package: the app, the builder and helper, the static Linux builder for
+# the builder VM, and QEMU (from MSYS2) with the DLLs and BIOS files it needs. Started by
+# hand for now; downloadable as a workflow artifact.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guest:
+    name: Linux builder for the VM (static, musl)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - run: cargo build --release -p hitch-builder --target x86_64-unknown-linux-musl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest
+          path: target/x86_64-unknown-linux-musl/release/hitch-build
+          retention-days: 1
+
+  windows:
+    name: Windows package
+    needs: guest
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-qemu
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest
+          path: guest
+      - name: Assemble
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          out=dist/hitch-windows-x64
+          mkdir -p "$out/qemu"
+          cp target/release/{hitch-os,hitch-build,hitch-helper}.exe "$out/"
+          cp guest/hitch-build "$out/hitch-build-linux"
+          cp LICENSE NOTICE "$out/"
+          # QEMU, the DLLs it links (from MSYS2 only) and its BIOS files.
+          q=/ucrt64/bin/qemu-system-x86_64.exe
+          cp "$q" "$out/qemu/"
+          ldd "$q" | awk '$3 ~ /^\/ucrt64\// { print $3 }' | sort -u |
+              while read -r dll; do cp "$dll" "$out/qemu/"; done
+          for f in /ucrt64/share/qemu/*.bin /ucrt64/share/qemu/*.rom; do
+              cp "$f" "$out/qemu/"
+          done
+          version=$("$q" --version | head -n1)
+          pkg=$(pacman -Q mingw-w64-ucrt-x86_64-qemu)
+          cat > "$out/qemu/README-QEMU.txt" <<EOF
+          This folder holds QEMU, which Hitch uses to run its builder VM on Windows.
+
+          $version
+          Package: $pkg (MSYS2, https://packages.msys2.org/base/mingw-w64-qemu)
+
+          QEMU is free software under the GNU General Public License, version 2
+          (https://www.gnu.org/licenses/old-licenses/gpl-2.0.html); some parts are under
+          other free licences. Its source code: https://www.qemu.org/download/#source and
+          MSYS2's build recipe: https://github.com/msys2/MINGW-packages/tree/master/mingw-w64-qemu
+          The DLLs here come from MSYS2 packages; their sources are listed at
+          https://packages.msys2.org/.
+          EOF
+          du -sh "$out" "$out/qemu"
+      - name: Check that the bundled QEMU starts
+        shell: pwsh
+        run: |
+          & dist/hitch-windows-x64/qemu/qemu-system-x86_64.exe --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & dist/hitch-windows-x64/hitch-build.exe vm --help
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hitch-windows-x64
+          path: dist/hitch-windows-x64/
+          retention-days: 14

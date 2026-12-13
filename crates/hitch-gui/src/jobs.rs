@@ -28,6 +28,17 @@ pub struct Job {
 }
 
 /// A tool next to our own executable (that's how releases ship them).
+/// The tools are console programs: on Windows, start them without a console window flashing
+/// up (QEMU, started by the builder, shares that hidden console).
+fn no_window(cmd: &mut tokio::process::Command) {
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = cmd;
+}
+
 fn tool(name: &str) -> PathBuf {
     let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     std::env::current_exe()
@@ -41,7 +52,9 @@ pub async fn list_drives(demo: bool) -> Result<Vec<Drive>, String> {
     if demo {
         return Ok(demo_drives());
     }
-    let out = tokio::process::Command::new(tool("hitch-helper"))
+    let mut cmd = tokio::process::Command::new(tool("hitch-helper"));
+    no_window(&mut cmd);
+    let out = cmd
         .arg("list")
         .kill_on_drop(true)
         .output()
@@ -360,6 +373,7 @@ async fn run_tool(
     {
         cmd = tokio::process::Command::new(program);
     }
+    no_window(&mut cmd);
     let mut child = cmd
         .args(args)
         .stdout(std::process::Stdio::piped())

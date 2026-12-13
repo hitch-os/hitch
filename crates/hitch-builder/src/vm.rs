@@ -62,6 +62,8 @@ pub struct VmBuild {
     pub args: Vec<String>,
     pub memory_mib: u32,
     pub cpus: u32,
+    /// QEMU's firmware folder (`-L`), when QEMU is bundled with its BIOS files beside it.
+    pub firmware: Option<PathBuf>,
 }
 
 /// "alpine-virt-3.25.0-x86_64.iso" -> "v3.25".
@@ -104,6 +106,10 @@ pub fn qemu_args(b: &VmBuild, config_disk: &Path, console: &Path, events: &Path)
     ] {
         push(s);
     }
+    if let Some(dir) = &b.firmware {
+        push("-L");
+        push(&path_arg(dir));
+    }
     push("-m");
     push(&b.memory_mib.to_string());
     push("-smp");
@@ -130,7 +136,8 @@ pub fn qemu_args(b: &VmBuild, config_disk: &Path, console: &Path, events: &Path)
         "-netdev".into(),
         "user,id=net".into(),
         "-device".into(),
-        "virtio-net-pci,netdev=net".into(),
+        // No boot ROM: the VM boots from the CD, and a bundled QEMU may not ship the ROM.
+        "virtio-net-pci,netdev=net,romfile=".into(),
         "-serial".into(),
         format!("file:{}", path_arg(console)),
         "-serial".into(),
@@ -388,6 +395,17 @@ pub fn run(b: &VmBuild, emit: &mut dyn FnMut(BuildEvent)) -> Result<u64> {
     let result = follow(&mut child, &events, b, emit);
     let _ = child.kill();
     let _ = child.wait();
+    // QEMU's own messages (e.g. that hardware acceleration was unavailable) go to the log.
+    for line in std::fs::read_to_string(&qemu_log)
+        .unwrap_or_default()
+        .lines()
+    {
+        if !line.trim().is_empty() {
+            emit(BuildEvent::Log {
+                line: format!("qemu: {line}"),
+            });
+        }
+    }
     let _ = std::fs::remove_file(&config);
     match result {
         Ok(size) => {
@@ -589,6 +607,7 @@ mod tests {
             args: vec!["--lang".into(), "en".into()],
             memory_mib: 4096,
             cpus: 4,
+            firmware: Some("/q/share".into()),
         }
     }
 
@@ -619,6 +638,7 @@ mod tests {
         assert!(line.contains("virtio-blk-pci,drive=out,serial=hitch-out"));
         assert!(line.contains("-serial file:/w/console.log -serial file:/w/events.log"));
         assert!(line.contains("-cdrom /c/alpine-virt-3.25.0-x86_64.iso"));
+        assert!(line.contains("-L /q/share"));
     }
 
     #[test]

@@ -165,8 +165,15 @@ fn run(cli: Cli) -> Result<()> {
                 .map(|n| n.get() as u32)
                 .unwrap_or(2)
                 .clamp(1, 4);
+            let qemu = qemu.unwrap_or_else(|| vm::find_qemu(exe_dir.as_deref()));
+            // A bundled QEMU keeps its BIOS files beside it.
+            let firmware = qemu
+                .parent()
+                .filter(|d| d.join("bios-256k.bin").is_file())
+                .map(|d| d.to_path_buf());
             let b = vm::VmBuild {
-                qemu: qemu.unwrap_or_else(|| vm::find_qemu(exe_dir.as_deref())),
+                qemu,
+                firmware,
                 alpine_iso: plain(std::fs::canonicalize(&alpine_iso)?),
                 alpine_branch,
                 guest,
