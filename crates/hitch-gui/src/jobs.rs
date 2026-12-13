@@ -88,13 +88,6 @@ fn is_root() -> bool {
 }
 
 async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String> {
-    if !cfg!(target_os = "linux") {
-        return Err(
-            "Building and writing drives works on Linux for now; Windows support is next. \
-                    Start with --demo to try the screens."
-                .into(),
-        );
-    }
     if job.family != Family::Casper {
         return Err("Hitch can build Ubuntu, Linux Mint, Zorin OS and Pop!_OS so far.".into());
     }
@@ -112,14 +105,29 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
     };
     let image = job.work.join("os.img");
 
-    let build = vec![
-        "ubuntu".to_string(),
+    // On Linux the builder runs natively (as root); elsewhere in the builder VM.
+    let mut build = if cfg!(target_os = "linux") {
+        vec!["ubuntu".to_string()]
+    } else {
+        let _ = tx
+            .send(Event::Note(
+                "fetching Alpine Linux for the builder VM".into(),
+            ))
+            .await;
+        let alpine = alpine_iso(&job.work, tx).await?;
+        vec![
+            "vm".to_string(),
+            "--alpine-iso".into(),
+            alpine.display().to_string(),
+        ]
+    };
+    build.extend([
         "--iso".into(),
         iso.display().to_string(),
         "--out".into(),
         image.display().to_string(),
         "--force".into(),
-    ];
+    ]);
     let _ = tx
         .send(Event::Note(format!("building from {}", iso.display())))
         .await;
@@ -127,6 +135,13 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         BuildEvent::from_line(line).ok().map(Event::Build)
     })
     .await?;
+    if !cfg!(target_os = "linux") {
+        return Err(format!(
+            "The image is built ({}). Writing drives from Windows comes next; for now, \
+             write it with a Linux PC.",
+            image.display()
+        ));
+    }
 
     let mut write = vec![
         "write".to_string(),
@@ -167,9 +182,6 @@ async fn download(
     work: &Path,
     tx: &mut mpsc::Sender<Event>,
 ) -> Result<PathBuf, String> {
-    use sha2::{Digest, Sha256};
-    use tokio::io::AsyncWriteExt;
-
     let http = client()?;
     let index_url = spec.index_url().map_err(|e| e.to_string())?;
     let index = http
@@ -182,6 +194,36 @@ async fn download(
         .await
         .map_err(|e| e.to_string())?;
     let iso: IsoFile = spec.resolve(&index).map_err(|e| e.to_string())?;
+    fetch_checked(&http, &iso, work, tx).await
+}
+
+/// Alpine's virt ISO for the builder VM, from Alpine's own server, checked like a distro ISO.
+async fn alpine_iso(work: &Path, tx: &mut mpsc::Sender<Event>) -> Result<PathBuf, String> {
+    let http = client()?;
+    let url = hitch_core::download::ALPINE_RELEASES;
+    let yaml = http
+        .get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("could not reach {url}: {e}"))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let iso = hitch_core::download::alpine_virt(&yaml)
+        .ok_or("Alpine's release list names no virt ISO")?;
+    fetch_checked(&http, &iso, work, tx).await
+}
+
+/// Download `iso` into `work` (or reuse a matching earlier download), checking its SHA-256.
+async fn fetch_checked(
+    http: &reqwest::Client,
+    iso: &IsoFile,
+    work: &Path,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
     let path = work.join(&iso.name);
     let _ = tx
         .send(Event::Note(format!("ISO: {} from {}", iso.name, iso.url)))

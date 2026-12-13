@@ -270,6 +270,38 @@ pub fn create_sparse(path: &Path, len: u64) -> Result<()> {
     Ok(())
 }
 
+/// If this process ends (the app cancels the build, or is closed), Windows ends QEMU too.
+#[cfg(windows)]
+fn stop_with_us(child: &Child) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    // SAFETY: plain Win32 calls on handles we own; the job handle is left open on purpose and
+    // closes when this process exits, which is what ends QEMU.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        ) == 0
+            || AssignProcessToJobObject(job, child.as_raw_handle() as _) == 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn set_sparse(f: &std::fs::File) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
@@ -343,6 +375,12 @@ pub fn run(b: &VmBuild, emit: &mut dyn FnMut(BuildEvent)) -> Result<u64> {
         .stderr(std::fs::File::create(&qemu_log)?)
         .spawn()
         .with_context(|| format!("starting QEMU ({})", b.qemu.display()))?;
+    #[cfg(windows)]
+    if let Err(e) = stop_with_us(&child) {
+        emit(BuildEvent::Log {
+            line: format!("could not tie QEMU to this process: {e}"),
+        });
+    }
     emit(BuildEvent::Log {
         line: "starting the builder VM (Alpine Linux)".into(),
     });

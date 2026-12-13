@@ -160,9 +160,56 @@ pub fn pop_build(json: &str) -> Result<IsoFile, DownloadError> {
     })
 }
 
+/// Alpine's release list, for the builder VM's ISO (Windows hosts).
+pub const ALPINE_RELEASES: &str =
+    "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/latest-releases.yaml";
+
+/// The virt ISO in Alpine's `latest-releases.yaml`: its file name and SHA-256 (the ISO sits
+/// next to the list).
+pub fn alpine_virt(yaml: &str) -> Option<IsoFile> {
+    let base = ALPINE_RELEASES.rsplit_once('/')?.0;
+    let mut in_virt = false;
+    let mut file = None;
+    for line in yaml.lines() {
+        let line = line.trim().trim_start_matches("- ");
+        if let Some(v) = line.strip_prefix("flavor:") {
+            in_virt = v.trim() == "alpine-virt";
+            file = None;
+        } else if in_virt && let Some(v) = line.strip_prefix("file:") {
+            let v = v.trim();
+            if v.contains('/') || !v.ends_with(".iso") {
+                return None;
+            }
+            file = Some(v.to_string());
+        } else if in_virt && let Some(v) = line.strip_prefix("sha256:") {
+            let sha = v.trim().to_lowercase();
+            let name = file.take()?;
+            return is_sha256(&sha).then(|| IsoFile {
+                url: format!("{base}/{name}"),
+                name,
+                sha256: sha,
+            });
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn alpine_virt_iso_from_the_release_list() {
+        let yaml = "---\n-\n  title: \"Netboot\"\n  flavor: alpine-netboot\n  file: alpine-netboot-3.25.0-x86_64.tar.gz\n  sha256: 9ca4996d1626e902db1a842fe987daef68ffb4b88d3aecefe723e8072e479481\n-\n  flavor: alpine-virt\n  file: alpine-virt-3.25.0-x86_64.iso\n  iso: alpine-virt-3.25.0-x86_64.iso\n  sha256: 185C413AA9120A3A44CAA6A63F8591FD4780F20A551FD3F9A7C96851F3C83360\n";
+        let iso = alpine_virt(yaml).unwrap();
+        assert_eq!(iso.name, "alpine-virt-3.25.0-x86_64.iso");
+        assert_eq!(
+            iso.url,
+            "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/alpine-virt-3.25.0-x86_64.iso"
+        );
+        assert!(iso.sha256.starts_with("185c41"));
+        assert!(alpine_virt("flavor: alpine-virt\nfile: ../x.iso\nsha256: 00\n").is_none());
+    }
 
     const H1: &str = "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4";
     const H2: &str = "7609294da613b75eea89bb918292125e9f06418a368136fb190466e15bf8c373";
