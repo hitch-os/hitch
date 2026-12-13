@@ -1,0 +1,190 @@
+#!/bin/bash
+# hitch-firstboot: turns a freshly written Hitch drive into one person's own system.
+# Runs once, as root, from hitch-firstboot.service, then disables itself.
+#
+# 1. New identity: machine-id, SSH host keys, hostname.
+# 2. Grow the root partition and filesystem to fill the drive.
+# 3. Create the user account from the EFI partition's hitch/firstboot.conf, if any.
+# 4. Delete the config (it holds a password hash) and disable this service.
+#
+# firstboot.conf is plain `key=value` lines (no shell evaluation):
+#   hostname=lab-3
+#   username=student
+#   password_hash=$6$...        (crypt(3) hash, never a plain password)
+#   admin=yes|no
+#   force_password_change=yes|no
+#   full_name=Student Three
+
+set -uo pipefail
+
+LOG=/var/log/hitch-firstboot.log
+DONE_MARK=/var/lib/hitch/firstboot-done
+CONF_CANDIDATES=(/boot/efi/hitch/firstboot.conf /efi/hitch/firstboot.conf /boot/hitch/firstboot.conf)
+
+log() { printf '%s hitch-firstboot: %s\n' "$(date -Is)" "$*" | tee -a "$LOG" >&2; }
+
+# --- config -----------------------------------------------------------------
+
+declare -A CONF=()
+
+# Read key=value lines into CONF. Values are taken literally (a hash contains `$`).
+read_conf() {
+    local file=$1 line key value
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line%$'\r'}
+        [[ -z $line || $line == \#* ]] && continue
+        [[ $line == *=* ]] || continue
+        key=${line%%=*}
+        value=${line#*=}
+        case $key in
+            hostname|username|password_hash|admin|force_password_change|full_name) CONF[$key]=$value ;;
+            *) log "ignoring unknown key '$key'" ;;
+        esac
+    done < "$file"
+}
+
+valid_username() { [[ $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
+valid_hostname() { [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; }
+valid_hash() { [[ $1 =~ ^\$(6|5|y|2b)\$[^:[:space:]]+$ ]]; }
+valid_full_name() { [[ $1 != *[:,$'\n']* ]]; }
+
+# --- steps ------------------------------------------------------------------
+
+new_identity() {
+    log "creating a new machine-id"
+    rm -f /etc/machine-id /var/lib/dbus/machine-id
+    if command -v systemd-machine-id-setup >/dev/null; then
+        systemd-machine-id-setup >/dev/null
+    else
+        tr -d '-' < /proc/sys/kernel/random/uuid > /etc/machine-id
+    fi
+    [[ -d /var/lib/dbus ]] && ln -sf /etc/machine-id /var/lib/dbus/machine-id
+
+    if compgen -G '/etc/ssh/ssh_host_*' >/dev/null || [[ -d /etc/ssh ]]; then
+        log "creating new SSH host keys"
+        rm -f /etc/ssh/ssh_host_*
+        command -v ssh-keygen >/dev/null && ssh-keygen -A >/dev/null
+    fi
+}
+
+set_hostname() {
+    local name=${CONF[hostname]:-}
+    [[ -z $name ]] && return 0
+    if ! valid_hostname "$name"; then
+        log "invalid hostname '$name', keeping the default"
+        return 0
+    fi
+    log "setting hostname to $name"
+    if command -v hostnamectl >/dev/null && hostnamectl set-hostname "$name" 2>/dev/null; then
+        :
+    else
+        printf '%s\n' "$name" > /etc/hostname
+    fi
+    if [[ -f /etc/hosts ]] && grep -q '^127\.0\.1\.1' /etc/hosts; then
+        sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$name/" /etc/hosts
+    else
+        printf '127.0.1.1\t%s\n' "$name" >> /etc/hosts
+    fi
+}
+
+grow_root() {
+    local src dev disk partnum fstype
+    src=$(findmnt -no SOURCE /) || return 0
+    dev=$(readlink -f "$src")
+    fstype=$(findmnt -no FSTYPE /)
+    disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
+    partnum=$(cat "/sys/class/block/$(basename "$dev")/partition" 2>/dev/null) || return 0
+    [[ -b $disk && -n $partnum ]] || { log "could not find the root disk, not growing"; return 0; }
+
+    log "growing $dev (partition $partnum of $disk, $fstype)"
+    # The image was smaller than the drive: move the backup GPT header to the real end first.
+    sfdisk --relocate gpt-bak-std "$disk" >/dev/null 2>&1 || true
+    if echo ', +' | sfdisk --no-reread --no-tell-kernel -N "$partnum" "$disk" >/dev/null 2>&1; then
+        partx -u "$disk" 2>/dev/null || true
+    else
+        log "partition already fills the drive or could not grow"
+    fi
+    case $fstype in
+        ext4|ext3|ext2) resize2fs "$dev" >/dev/null 2>&1 ;;
+        btrfs) btrfs filesystem resize max / >/dev/null 2>&1 ;;
+        xfs) xfs_growfs / >/dev/null 2>&1 ;;
+        *) log "don't know how to grow $fstype" ;;
+    esac
+}
+
+admin_group() {
+    if getent group sudo >/dev/null; then echo sudo; elif getent group wheel >/dev/null; then echo wheel; fi
+}
+
+create_user() {
+    local user=${CONF[username]:-} hash=${CONF[password_hash]:-} name=${CONF[full_name]:-}
+    [[ -z $user ]] && { log "no account preset; the system's own setup will ask"; return 0; }
+    valid_username "$user" || { log "invalid username '$user', skipping account"; return 0; }
+    valid_hash "$hash" || { log "missing or invalid password hash, skipping account"; return 0; }
+    [[ -n $name ]] && ! valid_full_name "$name" && name=""
+
+    if id "$user" >/dev/null 2>&1; then
+        log "user $user already exists, only updating the password"
+    else
+        log "creating user $user"
+        useradd --create-home --shell /bin/bash ${name:+--comment "$name"} "$user"
+    fi
+    printf '%s:%s\n' "$user" "$hash" | chpasswd -e
+
+    if [[ ${CONF[admin]:-no} == yes ]]; then
+        local g
+        g=$(admin_group)
+        [[ -n $g ]] && usermod -aG "$g" "$user"
+    fi
+    [[ ${CONF[force_password_change]:-no} == yes ]] && chage -d 0 "$user"
+
+    skip_setup_wizards "$user"
+}
+
+# The account exists now, so the distro's own first-run account wizard is not needed.
+skip_setup_wizards() {
+    local user=$1 home
+    home=$(getent passwd "$user" | cut -d: -f6)
+    if [[ -n $home ]]; then
+        install -d -o "$user" -g "$(id -gn "$user")" "$home/.config"
+        : > "$home/.config/gnome-initial-setup-done"
+        chown "$user:$(id -gn "$user")" "$home/.config/gnome-initial-setup-done"
+    fi
+    # Fedora's initial-setup and Ubuntu's OEM config only run when enabled; turn them off.
+    systemctl disable --now initial-setup.service >/dev/null 2>&1 || true
+    systemctl disable --now oem-config.service >/dev/null 2>&1 || true
+}
+
+cleanup() {
+    local f=$1
+    if [[ -n $f && -f $f ]]; then
+        log "removing $f"
+        shred -u "$f" 2>/dev/null || rm -f "$f"
+    fi
+    mkdir -p "$(dirname "$DONE_MARK")"
+    date -Is > "$DONE_MARK"
+    systemctl disable hitch-firstboot.service >/dev/null 2>&1 || true
+}
+
+main() {
+    [[ $EUID -eq 0 ]] || { echo "hitch-firstboot must run as root" >&2; exit 1; }
+    [[ -e $DONE_MARK ]] && { log "already done"; exit 0; }
+
+    local conf=""
+    for c in "${CONF_CANDIDATES[@]}"; do
+        [[ -f $c ]] && { conf=$c; break; }
+    done
+    [[ -n $conf ]] && read_conf "$conf"
+
+    new_identity
+    set_hostname
+    grow_root
+    create_user
+    cleanup "$conf"
+    log "done"
+}
+
+# Allow tests to source the functions without running anything.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

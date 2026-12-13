@@ -10,3 +10,4 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
+sha-crypt = { version = "0.6", features = ["getrandom"] }

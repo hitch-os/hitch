@@ -1,0 +1,16 @@
+[Unit]
+Description=Hitch first boot: new identity, grow root, create account
+# Before the login screen and the distro's own setup wizards.
+DefaultDependencies=no
+After=local-fs.target systemd-remount-fs.service
+Before=display-manager.service systemd-user-sessions.service sshd.service ssh.service initial-setup.service
+ConditionPathExists=!/var/lib/hitch/firstboot-done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hitch/hitch-firstboot
+RemainAfterExit=yes
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

@@ -6,8 +6,9 @@ secondary internal drives — one drive or many at once — from Windows or Linu
 Unlike live-USB tools, Hitch makes a real install: updates, apps and files stay,
 and a portable drive boots on any UEFI PC.
 
-> Status: early prototype. Only `hitch-core` (catalog, drive and install-plan
-> types, safety checks) exists so far.
+> Status: early prototype. Working so far: `hitch-core` (catalog, drives,
+> install plans, safety checks, first-boot config), `hitch-helper` (Linux drive
+> listing, raw write and verify) and the first-boot service. No GUI or builder yet.
 
 ## Planned systems
 
@@ -22,8 +23,10 @@ an ISO you supply. Hitch does not host or redistribute operating system images.
 ```
 hitch/
 ├─ crates/
-│  └─ hitch-core     # catalog, drives, install plans, safety checks
-│  (planned: hitch-helper, hitch-builder, hitch-gui, hitch-cli)
+│  ├─ hitch-core     # catalog, drives, install plans, safety checks, first-boot config
+│  └─ hitch-helper   # privileged: list, write and verify drives (Linux for now)
+│  (planned: hitch-builder, hitch-gui, hitch-cli)
+├─ assets/firstboot/ # first-boot service installed into every built system
 ├─ builder-vm/       # planned: the small builder Linux used on Windows
 └─ catalog/          # distro catalog (signed in releases)
 ```
@@ -33,6 +36,18 @@ hitch/
 ```
 cargo test
 ```
+
+On Linux, `cargo test` also runs the first-boot script's own tests (needs bash).
+
+Try the helper on Linux (writing needs root for now; udisks2/polkit support is planned):
+
+```
+cargo run -p hitch-helper -- list
+sudo ./target/debug/hitch-helper write --image os.img --target /dev/sdX --verify
+```
+
+It refuses the disk the running system is on, drives under 16 GB, and drives
+smaller than the image.
 
 Requires a recent stable Rust toolchain (edition 2024).
 
