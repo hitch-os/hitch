@@ -412,9 +412,12 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         cx.mount(&["-t", "overlay", "overlay", "-o", &opt], &merged)?;
         merged
     };
+    // No `-x`: nothing is mounted below the merged view, and on kernels without overlayfs
+    // `xino` (Alpine's, in the builder VM) its files report their layer's device, so `-x`
+    // would skip nearly all of them.
     let du = cx.run(
         Cmd::new("du")
-            .args(["-sx", "--block-size=1"])
+            .args(["-s", "--block-size=1"])
             .arg(s(&system_dir)),
     )?;
     let used: u64 = du
@@ -422,7 +425,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .next()
         .and_then(|n| n.parse().ok())
         .ok_or_else(|| anyhow!("could not read the system size from du: {du:?}"))?;
-    let files = cx.run(Cmd::new("du").args(["-sx", "--inodes"]).arg(s(&system_dir)))?;
+    let files = cx.run(Cmd::new("du").args(["-s", "--inodes"]).arg(s(&system_dir)))?;
     let files: u64 = files
         .split_whitespace()
         .next()
@@ -937,7 +940,7 @@ mod tests {
             "/w/root/boot/grub/grub.cfg",
             "linux /boot/vmlinuz root=UUID=x ro ${hitch_root}",
         );
-        h.answer("du -sx --inodes", "412345\t/w/merged\n");
+        h.answer("du -s --inodes", "412345\t/w/merged\n");
         h.answer("du ", "9663676416\t/w/merged\n");
         h.answer("losetup --find", "/dev/loop7\n");
         h.answer(
