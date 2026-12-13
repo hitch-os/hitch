@@ -26,6 +26,17 @@ const ISO_APT_KEY: &str = "etc/apt/hitch-iso.asc";
 /// Points at the install medium; the finished drive has none, so it is removed.
 const CDROM_SOURCES: &str = "etc/apt/sources.list.d/cdrom.sources";
 const BOOT_PACKAGES: &[&str] = &["grub-efi-amd64-signed", "shim-signed"];
+/// Used when the ISO has no signed shim (Pop!_OS): plain GRUB, Secure Boot must be off.
+const UNSIGNED_GRUB: &str = "grub-efi-amd64-bin";
+
+/// Which bootloader the image gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bootloader {
+    /// Microsoft-signed shim + Canonical-signed GRUB: boots with Secure Boot on.
+    Signed,
+    /// Unsigned GRUB: the PC needs Secure Boot off.
+    Unsigned,
+}
 
 const STEPS: &[&str] = &[
     "Reading the ISO",
@@ -546,11 +557,12 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .copied()
         .filter(|p| !installed.contains(*p))
         .collect();
-    if no_kernel || !missing.is_empty() {
-        install_from_iso(cx, &iso, &root, &missing, no_kernel)?;
+    let bootloader = if no_kernel || !missing.is_empty() {
+        install_from_iso(cx, &iso, &root, &missing, no_kernel)?
     } else {
         cx.log("kernel and boot packages are already installed");
-    }
+        Bootloader::Signed
+    };
 
     // 8. Initramfs with generic drivers, for every installed kernel.
     cx.step();
@@ -564,14 +576,21 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         cx.run(chroot(&root, &["update-initramfs", "-c", "-k", k]))?;
     }
 
-    // 9. Bootloader: signed shim + GRUB on the removable path, never in NVRAM.
+    // 9. Bootloader: (signed shim +) GRUB on the removable path, never in NVRAM.
     cx.step();
+    let secure_boot = match bootloader {
+        Bootloader::Signed => "--uefi-secure-boot",
+        Bootloader::Unsigned => {
+            cx.log("this system has no signed bootloader: PCs need Secure Boot off to start it");
+            "--no-uefi-secure-boot"
+        }
+    };
     for extra in [&["--bootloader-id=ubuntu"][..], &["--removable"][..]] {
         let mut args = vec![
             "grub-install",
             "--target=x86_64-efi",
             "--efi-directory=/boot/efi",
-            "--uefi-secure-boot",
+            secure_boot,
             "--no-nvram",
         ];
         args.extend_from_slice(extra);
@@ -700,7 +719,7 @@ fn install_from_iso(
     root: &Path,
     pkgs: &[&str],
     kernel: bool,
-) -> Result<()> {
+) -> Result<Bootloader> {
     let dists = join(iso, "dists");
     if !cx.host.exists(&dists) || !cx.host.exists(&join(iso, "pool")) {
         let mut lacks: Vec<&str> = pkgs.to_vec();
@@ -754,18 +773,48 @@ fn install_from_iso(
         chroot(root, &a)
     };
     cx.run(apt("apt-get", &["update"]))?;
-    let mut install: Vec<String> = pkgs.iter().map(|p| p.to_string()).collect();
+    let mut kernel_pkg = Vec::new();
     if kernel {
         let names = cx.run(apt("apt-cache", &["pkgnames", "linux-generic"]))?;
         let names: Vec<String> = names.lines().map(|l| l.trim().to_string()).collect();
         let k = togo::pick_kernel_package(&names)
             .ok_or_else(|| anyhow!("the ISO's package pool has no generic kernel"))?;
         cx.log(format!("installing kernel {k}"));
-        install.push(k);
+        kernel_pkg.push(k);
     }
-    let mut args = vec!["install", "-y", "--no-install-recommends"];
-    args.extend(install.iter().map(String::as_str));
-    cx.run(apt("apt-get", &args))?;
+    let install = |pkgs: &[String]| {
+        let mut args = vec!["install", "-y", "--no-install-recommends"];
+        args.extend(pkgs.iter().map(String::as_str));
+        apt("apt-get", &args)
+    };
+    let mut wanted: Vec<String> = pkgs.iter().map(|p| p.to_string()).collect();
+    wanted.extend(kernel_pkg.iter().cloned());
+    let mut bootloader = Bootloader::Signed;
+    if let Err(e) = cx.run(install(&wanted)) {
+        // No signed shim in the pool (Pop!_OS boots with systemd-boot and no Secure Boot):
+        // plain GRUB from the pool or the system itself, if there is one.
+        let pool = cx.run(apt("apt-cache", &["pkgnames", "shim"]))?;
+        if pkgs.is_empty() || pool.lines().any(|l| l.trim() == "shim-signed") {
+            return Err(e);
+        }
+        let grubs = cx.run(apt("apt-cache", &["pkgnames", "grub-efi-amd64"]))?;
+        let have_grub = installed_packages(cx, root)?.contains(UNSIGNED_GRUB);
+        if !have_grub && !grubs.lines().any(|l| l.trim() == UNSIGNED_GRUB) {
+            bail!(
+                "the ISO has no signed shim and no GRUB for UEFI to install (its pool offers: {})",
+                grubs.split_whitespace().collect::<Vec<_>>().join(", ")
+            );
+        }
+        cx.log("the ISO has no signed shim; installing GRUB without Secure Boot support");
+        let mut wanted = kernel_pkg.clone();
+        if !have_grub {
+            wanted.push(UNSIGNED_GRUB.to_string());
+        }
+        if !wanted.is_empty() {
+            cx.run(install(&wanted))?;
+        }
+        bootloader = Bootloader::Unsigned;
+    }
 
     cx.host.remove_file(&join(root, ISO_APT_LIST))?;
     if signed_by.is_some() {
@@ -779,7 +828,7 @@ fn install_from_iso(
             }
         }
     }
-    Ok(())
+    Ok(bootloader)
 }
 
 #[cfg(test)]
@@ -1128,6 +1177,40 @@ mod tests {
         assert!(
             h.ran
                 .contains(&"chroot /w/root apt-get purge -y casper".into())
+        );
+    }
+
+    #[test]
+    fn without_a_signed_shim_plain_grub_is_used() {
+        let mut h = host();
+        h.fail_on = Some(
+            "chroot /w/root apt-get -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 install -y --no-install-recommends grub-efi-amd64-signed".into(),
+        );
+        h.answer(
+            "chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames grub-efi-amd64",
+            "grub-efi-amd64\ngrub-efi-amd64-bin\n",
+        );
+        let (r, events) = run(&mut h);
+        r.unwrap();
+        assert!(
+            h.ran
+                .iter()
+                .any(|l| l.ends_with("install -y --no-install-recommends grub-efi-amd64-bin"))
+        );
+        assert!(
+            h.ran
+                .iter()
+                .any(|l| l.contains("grub-install") && l.contains("--no-uefi-secure-boot"))
+        );
+        assert!(
+            !h.ran
+                .iter()
+                .any(|l| l.contains("grub-install") && l.contains(" --uefi-secure-boot"))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, BuildEvent::Log { line } if line.contains("Secure Boot off")))
         );
     }
 

@@ -90,9 +90,17 @@ grep -q '"event":"personalized"' personalize.log
 truncate -s +2G os.img
 
 # --- 4. Boot from the removable path, as a USB stick, Secure Boot on --------------------
+# (Systems without a signed bootloader, like Pop!_OS, boot with Secure Boot off.)
+if grep -q 'no signed bootloader' build.log; then
+    secure_boot=off
+    code=/usr/share/OVMF/OVMF_CODE_4M.fd
+    cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+else
+    secure_boot=on
+    code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
+    cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
+fi
 say "Booting"
-code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
-cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
 : > serial.log
 qemu-system-x86_64 \
     -machine q35,smm=on -accel kvm -cpu host -m 3072 -smp 2 \
@@ -126,7 +134,7 @@ fail=0
 expect() {
     if grep -qE "$1" serial.log; then echo "ok:   $2"; else echo "FAIL: $2"; fail=1; fi
 }
-expect 'hitch-firstboot: Secure Boot is on' "Secure Boot was on"
+expect "hitch-firstboot: Secure Boot is $secure_boot" "Secure Boot was $secure_boot"
 expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
 expect "hitch-firstboot: fstab now uses this drive's PARTUUIDs" "fstab pinned to the new GUIDs"
 expect 'hitch-firstboot: growing ' "root partition grown"
