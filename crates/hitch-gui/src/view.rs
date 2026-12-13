@@ -3,12 +3,13 @@
 use crate::anim::{alpha, mix};
 use crate::model::{Accounts, Screen, Source, Tab, drive_blocker};
 use crate::progress::DriveState;
+use crate::reveal::reveal;
 use crate::style::{self, BORDER, FAINT, INK, MEDIUM, MUTED, SEMIBOLD, TEAL, WHITE};
 use crate::{App, Message};
 use hitch_core::{Drive, InstallMode, SecureBoot};
 use iced::widget::{
-    Column, Row, button, checkbox, column, container, progress_bar, row, scrollable, space, stack,
-    svg, text, text_input,
+    Column, Row, button, checkbox, column, container, progress_bar, row, scrollable, space, svg,
+    text, text_input,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -34,46 +35,16 @@ pub fn view(app: &App) -> E<'_> {
 }
 
 /// A screen coming in: it slides a little from the side it comes from (right when moving on,
-/// left when going back) and fades up from the page colour.
+/// left when going back) and fades up from the page colour. Drawing only; layout is fixed.
 fn enter<'a>(app: &App, body: E<'a>) -> E<'a> {
     let t = app.motion.screen.value(app.motion.now);
-    if t >= 0.999 {
-        return body;
-    }
-    let off = 36.0 * (1.0 - t);
-    let pad = if app.motion.direction > 0.0 {
-        Padding::ZERO.left(off)
-    } else {
-        Padding::ZERO.right(off)
-    };
-    let veil = container(space())
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(alpha(style::PAPER, 1.0 - t).into()),
-            ..container::Style::default()
-        });
-    stack![container(body).padding(pad), veil].into()
+    let dx = 36.0 * app.motion.direction;
+    reveal(t, iced::Vector::new(dx, 0.0), style::PAPER, body).into()
 }
 
 /// Content that rises into place and fades in as `t` goes 0 → 1 (list items, cards).
 fn rise<'a>(t: f32, content: impl Into<E<'a>>) -> E<'a> {
-    if t >= 0.999 {
-        return content.into();
-    }
-    let off = 14.0 * (1.0 - t);
-    let veil = container(space())
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(alpha(style::PAPER, 1.0 - t).into()),
-            ..container::Style::default()
-        });
-    stack![
-        container(content).padding(Padding::ZERO.top(off).bottom(14.0 - off)),
-        veil
-    ]
-    .into()
+    reveal(t, iced::Vector::new(0.0, 14.0), style::PAPER, content).into()
 }
 
 fn scroll<'a>(content: impl Into<E<'a>>) -> scrollable::Scrollable<'a, Message> {

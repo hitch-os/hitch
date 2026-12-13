@@ -11,6 +11,7 @@ mod jobs;
 mod model;
 mod motion;
 mod progress;
+mod reveal;
 mod shots;
 mod style;
 mod view;

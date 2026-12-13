@@ -25,3 +25,8 @@ thiserror = "2"
 clap = { version = "4", features = ["derive"] }
 iced = { version = "0.14", features = ["tokio"] }
 tokio = { version = "1", features = ["process", "io-util", "rt", "macros"] }
+
+# The GUI's dependencies (iced, wgpu, text shaping) are slow unoptimised: debug builds of the
+# app stuttered. Optimise dependencies in dev builds; our own crates stay quick to compile.
+[profile.dev.package."*"]
+opt-level = 2

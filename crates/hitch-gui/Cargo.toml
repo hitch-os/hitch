@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 hitch-core = { workspace = true }
-iced = { workspace = true, features = ["tokio", "svg", "image"] }
+iced = { workspace = true, features = ["tokio", "svg", "image", "advanced"] }
 tokio = { workspace = true, features = ["time"] }
 serde_json = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
