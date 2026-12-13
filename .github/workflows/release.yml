@@ -41,7 +41,8 @@ jobs:
         with:
           msystem: UCRT64
           update: true
-          install: mingw-w64-ucrt-x86_64-qemu
+          install: >-
+            mingw-w64-ucrt-x86_64-qemu mingw-w64-ucrt-x86_64-ntldd gawk coreutils
       - uses: actions/download-artifact@v8
         with:
           name: guest
@@ -49,7 +50,7 @@ jobs:
       - name: Assemble
         shell: msys2 {0}
         run: |
-          set -euo pipefail
+          set -euxo pipefail
           out=dist/hitch-windows-x64
           mkdir -p "$out/qemu"
           cp target/release/{hitch-os,hitch-build,hitch-helper}.exe "$out/"
@@ -58,8 +59,13 @@ jobs:
           # QEMU, the DLLs it links (from MSYS2 only) and its BIOS files.
           q=/ucrt64/bin/qemu-system-x86_64.exe
           cp "$q" "$out/qemu/"
-          ldd "$q" | awk '$3 ~ /^\/ucrt64\// { print $3 }' | sort -u |
-              while read -r dll; do cp "$dll" "$out/qemu/"; done
+          # Every DLL QEMU needs, recursively, that comes from MSYS2 (not Windows' own).
+          ntldd -R "$q" | awk -F' => ' 'NF > 1 { sub(/ \(0x.*$/, "", $2); print $2 }' |
+              while read -r dll; do
+                  dll=$(cygpath -u "$dll")
+                  case $dll in /ucrt64/*) cp -u "$dll" "$out/qemu/" ;; esac
+              done
+          ls "$out/qemu" | head -n 80
           for f in /ucrt64/share/qemu/*.bin /ucrt64/share/qemu/*.rom; do
               cp "$f" "$out/qemu/"
           done
