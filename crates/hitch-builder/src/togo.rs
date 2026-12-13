@@ -22,10 +22,11 @@ const MIB: u64 = 1024 * 1024;
 /// Size of `os.img` for a system that uses `used_bytes`: 25% + 1.5 GiB of headroom for the
 /// bootloader, initramfs and the first updates, plus the EFI partition and GPT, rounded up
 /// to 256 MiB. The root partition grows to fill the drive on first boot.
-/// Inodes for the root filesystem: the system's file count with the same headroom as the
-/// space, so systems with many small files (firmware, locales) never run out before space.
-pub fn root_inodes(files: u64) -> u64 {
-    (files + files / 2 + 200_000).div_ceil(1024) * 1024
+/// Inodes for a root filesystem of `root_bytes`: never fewer than ext4's default (one per
+/// 16 KiB, which growing the drive keeps), more if the system has many small files.
+pub fn root_inodes(files: u64, root_bytes: u64) -> u64 {
+    let wanted = files + files / 2 + 200_000;
+    wanted.max(root_bytes / 16384).div_ceil(1024) * 1024
 }
 
 pub fn image_size_bytes(used_bytes: u64) -> u64 {
@@ -173,9 +174,11 @@ mod tests {
 
     #[test]
     fn inodes_follow_the_file_count() {
-        assert_eq!(root_inodes(0), 200_704);
-        let n = root_inodes(400_000);
+        assert_eq!(root_inodes(0, 0), 200_704);
+        let n = root_inodes(400_000, 0);
         assert!(n >= 800_000 && n.is_multiple_of(1024));
+        // 168k files on an 8.5 GiB root: ext4's default ratio wins.
+        assert_eq!(root_inodes(168_271, 8704 << 20), 557_056);
     }
 
     #[test]

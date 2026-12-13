@@ -370,8 +370,9 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .next()
         .and_then(|n| n.parse().ok())
         .ok_or_else(|| anyhow!("could not read the file count from du: {files:?}"))?;
-    let inodes = togo::root_inodes(files).to_string();
     let size = togo::image_size_bytes(used);
+    let root_bytes = size - (togo::ESP_SIZE_MIB + 2) * (1 << 20);
+    let inodes = togo::root_inodes(files, root_bytes).to_string();
     cx.log(format!(
         "system uses {} MiB in {files} files; image will be {} MiB with {inodes} inodes",
         used >> 20,
@@ -1023,7 +1024,8 @@ mod tests {
     fn root_filesystem_gets_inodes_for_every_file() {
         let mut h = host();
         run(&mut h).0.unwrap();
-        let n = togo::root_inodes(412345);
+        let size = togo::image_size_bytes(9663676416);
+        let n = togo::root_inodes(412345, size - (togo::ESP_SIZE_MIB + 2) * (1 << 20));
         assert!(h.ran.contains(&format!(
             "mkfs.ext4 -q -F -L hitch-root -N {n} /dev/loop7p2"
         )));
