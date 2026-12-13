@@ -22,6 +22,12 @@ const MIB: u64 = 1024 * 1024;
 /// Size of `os.img` for a system that uses `used_bytes`: 25% + 1.5 GiB of headroom for the
 /// bootloader, initramfs and the first updates, plus the EFI partition and GPT, rounded up
 /// to 256 MiB. The root partition grows to fill the drive on first boot.
+/// Inodes for the root filesystem: the system's file count with the same headroom as the
+/// space, so systems with many small files (firmware, locales) never run out before space.
+pub fn root_inodes(files: u64) -> u64 {
+    (files + files / 2 + 200_000).div_ceil(1024) * 1024
+}
+
 pub fn image_size_bytes(used_bytes: u64) -> u64 {
     let root = used_bytes + used_bytes / 4 + 1536 * MIB;
     let total = MIB + ESP_SIZE_MIB * MIB + root + MIB;
@@ -164,6 +170,13 @@ pub fn pick_suite(dists: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inodes_follow_the_file_count() {
+        assert_eq!(root_inodes(0), 200_704);
+        let n = root_inodes(400_000);
+        assert!(n >= 800_000 && n.is_multiple_of(1024));
+    }
 
     #[test]
     fn image_size_has_headroom_and_alignment() {

@@ -200,6 +200,26 @@ impl Ctx<'_> {
     }
 }
 
+/// After a failure, say how full the image and the work disk were (best effort).
+fn log_space(host: &mut dyn Host, emit: &mut dyn FnMut(BuildEvent), req: &UbuntuBuild) {
+    let root = join(&req.work, "root");
+    let mut paths = vec![s(&req.work)];
+    for p in [root.clone(), join(&root, "boot/efi")] {
+        if host.exists(&p) {
+            paths.push(s(&p));
+        }
+    }
+    for flag in ["-h", "-i"] {
+        if let Ok(out) = host.run(&Cmd::new("df").arg(flag).args(&paths)) {
+            for line in out.lines() {
+                emit(BuildEvent::Log {
+                    line: format!("df {flag}: {line}"),
+                });
+            }
+        }
+    }
+}
+
 /// Stop anything package scripts left running inside the chroot (it keeps mounts busy).
 fn stop_chroot_processes(host: &mut dyn Host, emit: &mut dyn FnMut(BuildEvent), root: &Path) {
     let root = s(root);
@@ -255,9 +275,15 @@ pub fn build(
         Ok(b) => Ok(b),
         Err(e) => {
             let Ctx {
-                host, emit, undo, ..
+                host,
+                emit,
+                undo,
+                step,
             } = &mut cx;
             stop_chroot_processes(*host, *emit, &join(&req.work, "root"));
+            if *step >= 3 {
+                log_space(*host, *emit, req); // the image exists: say how full it was
+            }
             undo.unwind_to(0, *host, *emit, false)?;
             host.remove_file(&req.out)?;
             Err(e)
@@ -338,9 +364,16 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .next()
         .and_then(|n| n.parse().ok())
         .ok_or_else(|| anyhow!("could not read the system size from du: {du:?}"))?;
+    let files = cx.run(Cmd::new("du").args(["-sx", "--inodes"]).arg(s(&system_dir)))?;
+    let files: u64 = files
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| anyhow!("could not read the file count from du: {files:?}"))?;
+    let inodes = togo::root_inodes(files).to_string();
     let size = togo::image_size_bytes(used);
     cx.log(format!(
-        "system uses {} MiB; image will be {} MiB",
+        "system uses {} MiB in {files} files; image will be {} MiB with {inodes} inodes",
         used >> 20,
         size >> 20
     ));
@@ -374,7 +407,15 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     let root_dev = format!("{loopdev}p2");
     let _ = cx.run(Cmd::new("udevadm").arg("settle")); // best effort; partscan is usually enough
     cx.run(Cmd::new("mkfs.vfat").args(["-F", "32", "-n", togo::ESP_FAT_LABEL, &esp_dev]))?;
-    cx.run(Cmd::new("mkfs.ext4").args(["-q", "-F", "-L", togo::ROOT_LABEL, &root_dev]))?;
+    cx.run(Cmd::new("mkfs.ext4").args([
+        "-q",
+        "-F",
+        "-L",
+        togo::ROOT_LABEL,
+        "-N",
+        &inodes,
+        &root_dev,
+    ]))?;
 
     // 4. Copy the system in and prepare the chroot.
     cx.step();
@@ -751,6 +792,7 @@ mod tests {
             "/w/root/boot/grub/grub.cfg",
             "linux /boot/vmlinuz root=UUID=x ro ${hitch_root}",
         );
+        h.answer("du -sx --inodes", "412345\t/w/merged\n");
         h.answer("du ", "9663676416\t/w/merged\n");
         h.answer("losetup --find", "/dev/loop7\n");
         h.answer(
@@ -975,6 +1017,16 @@ mod tests {
             h.ran.is_empty(),
             "nothing runs before the arguments are checked"
         );
+    }
+
+    #[test]
+    fn root_filesystem_gets_inodes_for_every_file() {
+        let mut h = host();
+        run(&mut h).0.unwrap();
+        let n = togo::root_inodes(412345);
+        assert!(h.ran.contains(&format!(
+            "mkfs.ext4 -q -F -L hitch-root -N {n} /dev/loop7p2"
+        )));
     }
 
     #[test]
