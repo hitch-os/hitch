@@ -235,10 +235,32 @@ pub fn parse_manifest_remove(text: &str) -> Vec<String> {
 
 /// Whether a package from a remove list may go. The bootloader, shim and kernels stay even
 /// when the ISO's list names them: its installer removes them only to reinstall the right
-/// ones for the PC, and a Hitch drive needs them to boot anywhere.
-pub fn may_remove(pkg: &str) -> bool {
+/// ones for the PC, and a Hitch drive needs them to boot anywhere. Language support for the
+/// build's language stays too (the installer keeps the packs for the language you pick).
+pub fn may_remove(pkg: &str, lang: &str) -> bool {
     const KEEP_PREFIXES: &[&str] = &["grub", "shim", "linux-", "efibootmgr", "mokutil"];
-    !KEEP_PREFIXES.iter().any(|p| pkg.starts_with(p))
+    !KEEP_PREFIXES.iter().any(|p| pkg.starts_with(p)) && !is_language_pack_for(pkg, lang)
+}
+
+/// `language-pack-en`, `libreoffice-l10n-en-gb`, `hunspell-en-us`, `firefox-locale-en`, ...
+fn is_language_pack_for(pkg: &str, lang: &str) -> bool {
+    const FAMILIES: &[&str] = &[
+        "language-pack-gnome-",
+        "language-pack-kde-",
+        "language-pack-",
+        "libreoffice-l10n-",
+        "libreoffice-help-",
+        "firefox-locale-",
+        "thunderbird-locale-",
+        "gnome-user-docs-",
+        "hunspell-",
+        "hyphen-",
+        "mythes-",
+    ];
+    let Some(rest) = FAMILIES.iter().find_map(|f| pkg.strip_prefix(f)) else {
+        return false;
+    };
+    rest == lang || rest.strip_prefix(lang).is_some_and(|r| r.starts_with('-'))
 }
 
 /// Packages that belong to the live session or its installer, removed when present.
@@ -398,11 +420,23 @@ mod tests {
             "grub-efi-amd64-signed",
             "grub-efi-amd64-bin",
             "linux-generic",
+            "language-pack-en",
+            "language-pack-gnome-en-base",
+            "libreoffice-help-en-us",
+            "hunspell-en-gb",
+            "firefox-locale-en",
         ] {
-            assert!(!may_remove(p), "{p}");
+            assert!(!may_remove(p, "en"), "{p}");
         }
-        for p in ["casper", "ubiquity", "language-pack-de", "gparted"] {
-            assert!(may_remove(p), "{p}");
+        for p in [
+            "casper",
+            "ubiquity",
+            "language-pack-de",
+            "libreoffice-l10n-es",
+            "hunspell-eo",
+            "gparted",
+        ] {
+            assert!(may_remove(p, "en"), "{p}");
         }
     }
 

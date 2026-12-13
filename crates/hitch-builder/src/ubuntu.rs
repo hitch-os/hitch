@@ -201,7 +201,7 @@ impl Ctx<'_> {
 }
 
 /// Purge packages in one go; if apt refuses (some list entry would take an essential package
-/// with it), purge them one at a time and leave the ones it refuses.
+/// with it), split the list until it agrees and keep what it refuses on its own.
 fn purge(cx: &mut Ctx, root: &Path, pkgs: &[String]) -> Result<()> {
     let purge = |pkgs: &[String]| {
         let mut args = vec!["apt-get", "purge", "-y"];
@@ -212,18 +212,29 @@ fn purge(cx: &mut Ctx, root: &Path, pkgs: &[String]) -> Result<()> {
         return Ok(());
     };
     cx.log(format!(
-        "removing them together failed ({e:#}); trying one at a time"
+        "removing them together failed ({e:#}); trying in smaller groups"
     ));
-    let installed = installed_packages(cx, root)?;
+    // Split the list in halves until apt accepts each part; a package it refuses on its
+    // own is kept. Packages an earlier part already took along are skipped.
     let mut kept = Vec::new();
-    for p in pkgs.iter().filter(|p| installed.contains(*p)) {
-        if cx.run(purge(std::slice::from_ref(p))).is_err() {
-            kept.push(p.as_str());
+    let mut queue: Vec<Vec<String>> = vec![pkgs.to_vec()];
+    while let Some(part) = queue.pop() {
+        let installed = installed_packages(cx, root)?;
+        let part: Vec<String> = part.into_iter().filter(|p| installed.contains(p)).collect();
+        if part.is_empty() || cx.run(purge(&part)).is_ok() {
+            continue;
+        }
+        if part.len() == 1 {
+            kept.push(part[0].clone());
+        } else {
+            let (a, b) = part.split_at(part.len() / 2);
+            queue.push(b.to_vec());
+            queue.push(a.to_vec());
         }
     }
     if !kept.is_empty() {
         cx.log(format!(
-            "kept (apt would not remove them alone): {}",
+            "kept (apt would not remove them): {}",
             kept.join(" ")
         ));
     }
@@ -469,7 +480,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
 
     // 5. Remove the live session.
     cx.step();
-    let installed = installed_packages(cx, &root)?;
+    let (installed, protected) = dpkg_status(cx, &root)?;
     let mut remove: BTreeSet<String> = casper::LIVE_ONLY_PACKAGES
         .iter()
         .map(|p| p.to_string())
@@ -481,7 +492,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     }
     let remove: Vec<String> = remove
         .intersection(&installed)
-        .filter(|p| casper::may_remove(p))
+        .filter(|p| casper::may_remove(p, &req.lang) && !protected.contains(*p))
         .cloned()
         .collect();
     if remove.is_empty() {
@@ -653,21 +664,32 @@ fn kernels_in(host: &mut dyn Host, boot: &Path) -> Result<Vec<String>> {
 }
 
 fn installed_packages(cx: &mut Ctx, root: &Path) -> Result<BTreeSet<String>> {
+    Ok(dpkg_status(cx, root)?.0)
+}
+
+/// Installed packages, and those dpkg must keep: essential, or priority required/important.
+fn dpkg_status(cx: &mut Ctx, root: &Path) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
     let out = cx.run(chroot(
         root,
         &[
             "dpkg-query",
             "-W",
-            "--showformat=${db:Status-Abbrev} ${Package}\\n",
+            "--showformat=${db:Status-Abbrev} ${Package} ${Essential} ${Priority}\\n",
         ],
     ))?;
-    Ok(out
-        .lines()
-        .filter_map(|l| {
-            let (status, pkg) = l.split_once(' ')?;
-            status.starts_with("ii").then(|| pkg.trim().to_string())
-        })
-        .collect())
+    let mut installed = BTreeSet::new();
+    let mut protected = BTreeSet::new();
+    for l in out.lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.len() < 2 || !f[0].starts_with("ii") {
+            continue;
+        }
+        installed.insert(f[1].to_string());
+        if f.get(2) == Some(&"yes") || matches!(f.get(3), Some(&"required" | &"important")) {
+            protected.insert(f[1].to_string());
+        }
+    }
+    Ok((installed, protected))
 }
 
 /// Install packages offline from the ISO's signed package pool, plus a kernel when
@@ -1086,7 +1108,26 @@ mod tests {
         assert!(
             events
                 .iter()
-                .any(|e| matches!(e, BuildEvent::Log { line } if line.contains("one at a time")))
+                .any(|e| matches!(e, BuildEvent::Log { line } if line.contains("smaller groups")))
+        );
+    }
+
+    #[test]
+    fn essential_and_required_packages_are_never_purged() {
+        let mut h = host();
+        h.outputs.retain(|(p, _)| !p.contains("dpkg-query"));
+        h.answer(
+            "chroot /w/root dpkg-query",
+            "ii  casper no optional\nii  gawk no required\nii  ubiquity yes optional\n",
+        );
+        h.file(
+            "/w/iso/casper/filesystem.manifest-remove",
+            "gawk\nubiquity\n",
+        );
+        run(&mut h).0.unwrap();
+        assert!(
+            h.ran
+                .contains(&"chroot /w/root apt-get purge -y casper".into())
         );
     }
 
