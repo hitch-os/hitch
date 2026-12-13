@@ -1,4 +1,9 @@
-# hitch
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/wordmark/hitch-wordmark-light.svg">
+    <img src="assets/brand/wordmark/hitch-wordmark-ink.svg" alt="hitch" width="220">
+  </picture>
+</h1>
 
 Install a full, persistent Linux system (or Windows To Go) onto USB drives or
 secondary internal drives — one drive or many at once — from Windows or Linux.
@@ -8,7 +13,8 @@ and a portable drive boots on any UEFI PC.
 
 > Status: early prototype. Working so far: `hitch-core` (catalog, drives,
 > install plans, safety checks, first-boot config), `hitch-helper` (Linux drive
-> listing, raw write and verify) and the first-boot service. No GUI or builder yet.
+> listing, raw write and verify), the first-boot service, and a first Ubuntu
+> builder that has not yet been tested on a real ISO. No GUI yet.
 
 ## Planned systems
 
@@ -24,9 +30,12 @@ an ISO you supply. Hitch does not host or redistribute operating system images.
 hitch/
 ├─ crates/
 │  ├─ hitch-core     # catalog, drives, install plans, safety checks, first-boot config
-│  └─ hitch-helper   # privileged: list, write and verify drives (Linux for now)
-│  (planned: hitch-builder, hitch-gui, hitch-cli)
+│  ├─ hitch-helper   # privileged: list, write and verify drives (Linux for now)
+│  └─ hitch-builder  # builds a portable os.img (Ubuntu-style ISOs, Linux for now)
+│  (planned: hitch-gui, hitch-cli)
+├─ assets/brand/     # logo, icons and colours (see its README)
 ├─ assets/firstboot/ # first-boot service installed into every built system
+├─ assets/linux/     # desktop entry
 ├─ builder-vm/       # planned: the small builder Linux used on Windows
 └─ catalog/          # distro catalog (signed in releases)
 ```
@@ -49,7 +58,19 @@ sudo ./target/debug/hitch-helper write --image os.img --target /dev/sdX --verify
 It refuses the disk the running system is on, drives under 16 GB, and drives
 smaller than the image.
 
+Build an image from an Ubuntu ISO (Linux, root for now; nothing is written to any drive):
+
+```
+cargo build -p hitch-builder
+sudo ./target/debug/hitch-build ubuntu --iso ubuntu-24.04-desktop-amd64.iso --out os.img
+```
+
 Requires a recent stable Rust toolchain (edition 2024).
+
+## Brand
+
+The lowercase `hitch` wordmark with its teal dot, the app icon and the colours are in
+[`assets/brand`](assets/brand/README.md), with the rules for using them.
 
 ## Trademarks
 

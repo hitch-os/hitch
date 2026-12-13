@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Hitch
+GenericName=Portable System Installer
+Comment=Install a full, persistent Linux system onto USB drives
+Exec=hitch-os
+Icon=hitch-os
+Terminal=false
+Categories=System;Utility;
+Keywords=usb;install;linux;portable;drive;windows to go;
