@@ -59,17 +59,19 @@ jobs:
           # QEMU, the DLLs it links (from MSYS2 only) and its BIOS files.
           q=/ucrt64/bin/qemu-system-x86_64.exe
           cp "$q" "$out/qemu/"
-          # Every DLL QEMU needs, recursively, that comes from MSYS2 (not Windows' own).
-          ntldd -R "$q" | awk -F' => ' 'NF > 1 { sub(/ \(0x.*$/, "", $2); print $2 }' |
-              while read -r dll; do
-                  dll=$(cygpath -u "$dll")
-                  case $dll in /ucrt64/*) cp -u "$dll" "$out/qemu/" ;; esac
+          export PATH="/ucrt64/bin:$PATH"
+          # Every DLL QEMU needs, recursively, that MSYS2 provides (Windows' own are skipped).
+          ntldd -R "$q" | awk -F' => ' 'NF > 1 { gsub(/^[ \t]+/, "", $1); print $1 }' | sort -u |
+              while read -r name; do
+                  if [ -f "/ucrt64/bin/$name" ]; then cp -u "/ucrt64/bin/$name" "$out/qemu/"; fi
               done
-          ls "$out/qemu" | head -n 80
+          ls "$out/qemu"
           for f in /ucrt64/share/qemu/*.bin /ucrt64/share/qemu/*.rom; do
               cp "$f" "$out/qemu/"
           done
-          version=$("$q" --version | head -n1)
+          # The bundled copy must start on its own, from its folder.
+          version=$(cd "$out/qemu" && PATH=/usr/bin ./qemu-system-x86_64.exe --version | head -n1)
+          echo "$version"
           pkg=$(pacman -Q mingw-w64-ucrt-x86_64-qemu)
           cat > "$out/qemu/README-QEMU.txt" <<EOF
           This folder holds QEMU, which Hitch uses to run its builder VM on Windows.
