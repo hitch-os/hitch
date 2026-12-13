@@ -143,19 +143,19 @@ fn run(cli: Cli) -> Result<()> {
 
             // Drives are written one after another for now; parallel writes come with the batch scheduler.
             for d in chosen {
-                // Held until the drive is done (Windows keeps its volumes locked meanwhile).
-                let _prepared = prepare(d)?;
-                let path = Path::new(&d.id.0);
-                let dev = write::write_image(&image, path, verify, &mut emit)?;
-                let len = disk_len(&dev)?;
-                // Whole sectors only: raw disks on Windows take nothing else.
-                let mut io = sectors::SectorIo::new(dev, len);
-                let p = personalize::personalize(&mut io, confs.get(&d.id.0))
-                    .with_context(|| format!("personalizing {}", d.id.0))?;
-                let dev = io.into_inner();
-                dev.sync_all()?;
-                drop(dev);
-                drop(_prepared);
+                let p = {
+                    // Held to the end of this block (Windows keeps the volumes locked meanwhile).
+                    let _prepared = prepare(d)?;
+                    let path = Path::new(&d.id.0);
+                    let dev = write::write_image(&image, path, verify, &mut emit)?;
+                    let len = disk_len(&dev)?;
+                    // Whole sectors only: raw disks on Windows take nothing else.
+                    let mut io = sectors::SectorIo::new(dev, len);
+                    let p = personalize::personalize(&mut io, confs.get(&d.id.0))
+                        .with_context(|| format!("personalizing {}", d.id.0))?;
+                    io.into_inner().sync_all()?;
+                    p
+                }; // the device is closed and the volumes unlocked here
                 reread_partitions(d);
                 emit_personalized(&d.id.0, p);
             }
@@ -308,9 +308,14 @@ fn check_sector_size(d: &Drive) -> Result<()> {
     linux::check_sector_size(d)
 }
 
+/// Kept while a drive is written. Windows holds its volume locks in it; elsewhere it is empty.
+#[cfg(not(windows))]
+struct Prepared;
+
 #[cfg(target_os = "linux")]
-fn prepare(d: &Drive) -> Result<()> {
-    linux::unmount_all(d)
+fn prepare(d: &Drive) -> Result<Prepared> {
+    linux::unmount_all(d)?;
+    Ok(Prepared)
 }
 
 #[cfg(windows)]
@@ -339,7 +344,7 @@ fn check_sector_size(_d: &Drive) -> Result<()> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn prepare(_d: &Drive) -> Result<()> {
+fn prepare(_d: &Drive) -> Result<Prepared> {
     bail!("writing is not implemented on this platform")
 }
 
