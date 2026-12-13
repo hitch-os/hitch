@@ -162,7 +162,7 @@ impl App {
             Message::IsoChosen(Some(p)) | Message::FileDropped(p)
                 if w.screen == Screen::System && is_iso(&p) =>
             {
-                w.source = Source::Iso(Some(p));
+                w.use_iso(p);
             }
             Message::IsoChosen(_) | Message::FileDropped(_) => {}
             Message::RefreshDrives => {

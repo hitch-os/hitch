@@ -108,6 +108,15 @@ pub fn parse_sums(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+impl DownloadSpec {
+    /// Whether an ISO of this name is one this entry downloads (any version).
+    pub fn names(&self, file: &str) -> bool {
+        self.sums.is_some()
+            && !self.prefix.is_empty()
+            && version_of(file, &self.prefix, &self.suffix).is_some()
+    }
+}
+
 /// The version part between prefix and suffix: empty, or digits and dots.
 fn version_of<'a>(name: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
     let mid = name.strip_prefix(prefix)?.strip_suffix(suffix)?;

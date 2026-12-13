@@ -156,6 +156,24 @@ pub fn parse_accounts_csv(text: &str) -> Result<Vec<RowInput>, String> {
 }
 
 impl Wizard {
+    /// Use this ISO; if its name is one a catalog entry downloads, pick that entry (a Kubuntu
+    /// ISO picks Kubuntu, whatever was picked before).
+    pub fn use_iso(&mut self, path: std::path::PathBuf) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(e) = self
+            .catalog
+            .entries
+            .iter()
+            .find(|e| e.download.as_ref().is_some_and(|d| d.names(&name)))
+        {
+            self.picked = Some(e.id.clone());
+        }
+        self.source = Source::Iso(Some(path));
+    }
+
     pub fn new(catalog: Catalog) -> Self {
         Wizard {
             catalog,
@@ -536,6 +554,24 @@ pub(crate) mod tests {
             drive("/dev/nvme0n1", 1000, Bus::Nvme, true),
         ]);
         w
+    }
+
+    #[test]
+    fn an_iso_picks_the_entry_that_names_it() {
+        let mut w = wizard();
+        w.picked = Some("ubuntu-26.04-desktop".into());
+        w.use_iso("H:\\kubuntu-26.04.1-desktop-amd64.iso".into());
+        assert_eq!(w.picked.as_deref(), Some("kubuntu-26.04-desktop"));
+        w.use_iso("/isos/ubuntu-26.04.1-desktop-amd64.iso".into());
+        assert_eq!(w.picked.as_deref(), Some("ubuntu-26.04-desktop"));
+        w.use_iso("/isos/ubuntu-mate-24.04.5-desktop-amd64.iso".into());
+        assert_eq!(w.picked.as_deref(), Some("ubuntu-mate-24.04-desktop"));
+        w.use_iso("/isos/linuxmint-22.3-cinnamon-64bit.iso".into());
+        assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon"));
+        // Unknown names leave the choice alone.
+        w.use_iso("/isos/my-own-respin.iso".into());
+        assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon"));
+        assert!(matches!(w.source, Source::Iso(Some(_))));
     }
 
     #[test]

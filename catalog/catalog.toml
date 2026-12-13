@@ -72,6 +72,156 @@ homepage = "https://system76.com/pop/download/"
 pop_api = "https://api.pop-os.org/builds/24.04/intel"
 
 [[entry]]
+id = "kubuntu-26.04-desktop"
+name = "Kubuntu 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 13
+homepage = "https://kubuntu.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/kubuntu/releases/26.04/release/SHA256SUMS"
+prefix = "kubuntu-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "xubuntu-26.04-desktop"
+name = "Xubuntu 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 11
+homepage = "https://xubuntu.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/xubuntu/releases/26.04/release/SHA256SUMS"
+prefix = "xubuntu-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "lubuntu-26.04-desktop"
+name = "Lubuntu 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://lubuntu.me/downloads/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/lubuntu/releases/26.04/release/SHA256SUMS"
+prefix = "lubuntu-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "ubuntu-mate-24.04-desktop"
+name = "Ubuntu MATE 24.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 11
+homepage = "https://ubuntu-mate.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntu-mate/releases/24.04/release/SHA256SUMS"
+prefix = "ubuntu-mate-24.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "ubuntu-budgie-26.04-desktop"
+name = "Ubuntu Budgie 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://ubuntubudgie.org/downloads/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntu-budgie/releases/26.04/release/SHA256SUMS"
+prefix = "ubuntu-budgie-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "ubuntustudio-26.04-desktop"
+name = "Ubuntu Studio 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 16
+homepage = "https://ubuntustudio.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntustudio/releases/26.04/release/SHA256SUMS"
+prefix = "ubuntustudio-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "ubuntu-unity-26.04-desktop"
+name = "Ubuntu Unity 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://ubuntuunity.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntu-unity/releases/26.04/release/SHA256SUMS"
+prefix = "ubuntu-unity-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "ubuntucinnamon-26.04-desktop"
+name = "Ubuntu Cinnamon 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://ubuntucinnamon.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntucinnamon/releases/26.04/release/SHA256SUMS"
+prefix = "ubuntucinnamon-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "edubuntu-26.04-desktop"
+name = "Edubuntu 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 16
+homepage = "https://www.edubuntu.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/edubuntu/releases/26.04/release/SHA256SUMS"
+prefix = "edubuntu-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
+id = "ubuntukylin-26.04-desktop"
+name = "Ubuntu Kylin 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 13
+homepage = "https://www.ubuntukylin.com/downloads/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntukylin/releases/26.04/release/SHA256SUMS"
+prefix = "ubuntukylin-26.04"
+suffix = "-desktop-amd64.iso"
+
+[[entry]]
 id = "cachyos"
 name = "CachyOS"
 family = "arch"
