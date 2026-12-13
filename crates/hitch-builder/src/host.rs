@@ -217,6 +217,8 @@ pub mod fake {
         pub modes: BTreeMap<String, u32>,
         pub links: BTreeMap<String, String>,
         pub dirs: BTreeMap<String, Vec<String>>,
+        /// Every file written, in order, with what was written (files may be removed later).
+        pub written: Vec<(String, String)>,
     }
 
     fn key(p: &Path) -> String {
@@ -269,6 +271,7 @@ pub mod fake {
         fn write_file(&mut self, path: &Path, contents: &str, mode: u32) -> Result<()> {
             self.files.insert(key(path), contents.to_string());
             self.modes.insert(key(path), mode);
+            self.written.push((key(path), contents.to_string()));
             Ok(())
         }
         fn create_dir_all(&mut self, _path: &Path) -> Result<()> {

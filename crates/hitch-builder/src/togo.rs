@@ -106,11 +106,49 @@ pub fn policy_rc_d() -> &'static str {
 }
 
 /// An apt source for the ISO's own package pool, mounted at `mount` inside the chroot.
-pub fn iso_apt_source(mount: &str, suite: &str, components: &[String]) -> String {
+/// `signed_by` is a keyring file for ISOs whose pool is signed with their own key.
+pub fn iso_apt_source(
+    mount: &str,
+    suite: &str,
+    components: &[String],
+    signed_by: Option<&str>,
+) -> String {
+    let key = signed_by
+        .map(|k| format!(" signed-by={k}"))
+        .unwrap_or_default();
     format!(
-        "deb [check-date=no] file:{mount} {suite} {}\n",
+        "deb [check-date=no{key}] file:{mount} {suite} {}\n",
         components.join(" ")
     )
+}
+
+/// The armored key in a deb822 `Signed-By:` field, if the field holds one inline.
+///
+/// Since 26.04 the ISO pool is signed with a one-time key that only lives in the system's
+/// own `cdrom.sources`; the ISO (whose checksum is verified) is what vouches for it.
+pub fn inline_signed_by(deb822: &str) -> Option<String> {
+    let mut lines = deb822.lines();
+    lines.find(|l| {
+        l.split_once(':')
+            .is_some_and(|(k, v)| k.eq_ignore_ascii_case("signed-by") && v.trim().is_empty())
+    })?;
+    let mut key = String::new();
+    for l in lines {
+        let Some(rest) = l.strip_prefix([' ', '\t']) else {
+            break; // the next field
+        };
+        key.push_str(if rest.trim() == "." {
+            ""
+        } else {
+            rest.trim_end()
+        });
+        key.push('\n');
+    }
+    (key.starts_with("-----BEGIN PGP PUBLIC KEY BLOCK-----")
+        && key
+            .trim_end()
+            .ends_with("-----END PGP PUBLIC KEY BLOCK-----"))
+    .then_some(key)
 }
 
 /// The suite in the ISO's `dists/`, skipping the `stable`/`unstable` alias links.
@@ -204,9 +242,34 @@ mod tests {
             iso_apt_source(
                 "/media/hitch-iso",
                 "noble",
-                &["main".into(), "restricted".into()]
+                &["main".into(), "restricted".into()],
+                None
             ),
             "deb [check-date=no] file:/media/hitch-iso noble main restricted\n"
         );
+        assert_eq!(
+            iso_apt_source("/m", "resolute", &["main".into()], Some("/etc/apt/k.asc")),
+            "deb [check-date=no signed-by=/etc/apt/k.asc] file:/m resolute main\n"
+        );
+    }
+
+    #[test]
+    fn inline_key_from_cdrom_sources() {
+        let sources = "Types: deb\nURIs: file:///cdrom\nSuites: resolute\nSigned-By:\n \
+                       -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n mDMEao5x\n =SE6N\n \
+                       -----END PGP PUBLIC KEY BLOCK-----\nCheck-Date: no\n";
+        assert_eq!(
+            inline_signed_by(sources).as_deref(),
+            Some(
+                "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmDMEao5x\n=SE6N\n\
+                 -----END PGP PUBLIC KEY BLOCK-----\n"
+            )
+        );
+        assert_eq!(
+            inline_signed_by("Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n"),
+            None
+        );
+        assert_eq!(inline_signed_by("Types: deb\n"), None);
+        assert_eq!(inline_signed_by("Signed-By:\n not a key\n"), None);
     }
 }

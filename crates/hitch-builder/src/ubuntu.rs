@@ -21,6 +21,10 @@ const FIRSTBOOT_UNIT: &str = include_str!("../../../assets/firstboot/hitch-first
 /// Where the ISO's package pool appears inside the chroot.
 const ISO_IN_CHROOT: &str = "/media/hitch-iso";
 const ISO_APT_LIST: &str = "etc/apt/hitch-iso.list";
+/// The ISO pool's own key, when the system's `cdrom.sources` carries one (26.04 and later).
+const ISO_APT_KEY: &str = "etc/apt/hitch-iso.asc";
+/// Points at the install medium; the finished drive has none, so it is removed.
+const CDROM_SOURCES: &str = "etc/apt/sources.list.d/cdrom.sources";
 const BOOT_PACKAGES: &[&str] = &["grub-efi-amd64-signed", "shim-signed"];
 
 const STEPS: &[&str] = &[
@@ -522,6 +526,10 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     cx.step();
     cx.host.remove_file(&join(&root, "usr/sbin/policy-rc.d"))?;
     cx.run(chroot(&root, &["apt-get", "clean"]))?;
+    if cx.host.exists(&join(&root, CDROM_SOURCES)) {
+        cx.log("removing the install medium's apt source");
+        cx.host.remove_file(&join(&root, CDROM_SOURCES))?;
+    }
     let Ctx {
         host, emit, undo, ..
     } = cx;
@@ -614,9 +622,22 @@ fn install_from_iso(
         .filter(|c| !c.contains('.') && c != "Release" && c != "InRelease")
         .collect();
     cx.mount_api(&["--bind", &s(iso)], &join(root, ISO_IN_CHROOT))?;
+    let key = cx
+        .host
+        .read_to_string(&join(root, CDROM_SOURCES))?
+        .as_deref()
+        .and_then(togo::inline_signed_by);
+    let signed_by = match key {
+        Some(k) => {
+            cx.log("the ISO's packages are signed with its own key; using it");
+            cx.host.write_file(&join(root, ISO_APT_KEY), &k, 0o644)?;
+            Some(format!("/{ISO_APT_KEY}"))
+        }
+        None => None,
+    };
     cx.host.write_file(
         &join(root, ISO_APT_LIST),
-        &togo::iso_apt_source(ISO_IN_CHROOT, &suite, &components),
+        &togo::iso_apt_source(ISO_IN_CHROOT, &suite, &components, signed_by.as_deref()),
         0o644,
     )?;
     let list = format!("Dir::Etc::SourceList=/{ISO_APT_LIST}");
@@ -648,6 +669,9 @@ fn install_from_iso(
     cx.run(apt("apt-get", &args))?;
 
     cx.host.remove_file(&join(root, ISO_APT_LIST))?;
+    if signed_by.is_some() {
+        cx.host.remove_file(&join(root, ISO_APT_KEY))?;
+    }
     let lists = join(root, "var/lib/apt/lists");
     if cx.host.exists(&lists) {
         for f in cx.host.read_dir(&lists)? {
@@ -845,6 +869,46 @@ mod tests {
         );
         run(&mut h).0.unwrap();
         assert!(!h.ran.iter().any(|l| l.contains("apt-get -o")));
+    }
+
+    #[test]
+    fn iso_pool_signed_with_its_own_key() {
+        let mut h = host();
+        let key = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmDMEao5x\n-----END PGP PUBLIC KEY BLOCK-----\n";
+        let indented: String = key
+            .lines()
+            .map(|l| {
+                if l.is_empty() {
+                    " .\n".to_string()
+                } else {
+                    format!(" {l}\n")
+                }
+            })
+            .collect();
+        h.file(
+            "/w/root/etc/apt/sources.list.d/cdrom.sources",
+            &format!("Types: deb\nURIs: file:///cdrom\nSigned-By:\n{indented}"),
+        );
+        run(&mut h).0.unwrap();
+        let wrote = |p: &str| {
+            h.written
+                .iter()
+                .find(|(k, _)| k == p)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| panic!("{p} not written"))
+        };
+        assert_eq!(wrote("/w/root/etc/apt/hitch-iso.asc"), key);
+        assert!(
+            wrote("/w/root/etc/apt/hitch-iso.list")
+                .starts_with("deb [check-date=no signed-by=/etc/apt/hitch-iso.asc] file:")
+        );
+        for gone in [
+            "/w/root/etc/apt/hitch-iso.asc",
+            "/w/root/etc/apt/hitch-iso.list",
+            "/w/root/etc/apt/sources.list.d/cdrom.sources",
+        ] {
+            assert!(!h.files.contains_key(gone), "{gone} left in the image");
+        }
     }
 
     #[test]
