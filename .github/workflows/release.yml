@@ -41,7 +41,8 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-ucrt-x86_64-qemu mingw-w64-ucrt-x86_64-ntldd gawk coreutils
+            mingw-w64-ucrt-x86_64-qemu mingw-w64-ucrt-x86_64-ncurses mingw-w64-ucrt-x86_64-ntldd
+            gawk coreutils
       # First, so a QEMU problem shows in minutes rather than after the Rust build.
       - name: Bundle QEMU
         shell: msys2 {0}
