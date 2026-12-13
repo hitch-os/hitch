@@ -1,0 +1,15 @@
+Hitch
+Copyright 2026 The Hitch Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party components (added as the project grows):
+
+- QEMU (GPLv2) — bundled unmodified as a separate program on Windows.
+  Source code for the exact bundled version is published with each release.
+- Hitch builder VM — a small Linux system built from Debian packages
+  (Linux kernel, busybox, mmdebstrap and others, mostly GPLv2+).
+  Source code for the exact package versions is published with each release.
+
+Distribution and product names mentioned by Hitch are trademarks of their
+respective owners. Hitch is not affiliated with or endorsed by any of them.

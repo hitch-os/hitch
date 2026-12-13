@@ -1,0 +1,94 @@
+# Hitch distro catalog (sample).
+# In releases this file is signed (minisign) and downloaded on startup.
+# Hitch never hosts distro images: `homepage` points to each project's own site.
+
+version = 1
+
+[[entry]]
+id = "ubuntu-26.04-desktop"
+name = "Ubuntu 26.04 LTS"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://ubuntu.com/download/desktop"
+
+[[entry]]
+id = "fedora-workstation"
+name = "Fedora Workstation"
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/workstation/download"
+
+[[entry]]
+id = "linuxmint-cinnamon"
+name = "Linux Mint (Cinnamon)"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://linuxmint.com/download.php"
+
+[[entry]]
+id = "zorin-core"
+name = "Zorin OS Core"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://zorin.com/os/download/"
+
+[[entry]]
+id = "popos"
+name = "Pop!_OS"
+family = "casper"
+source = "iso"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://system76.com/pop/download/"
+
+[[entry]]
+id = "cachyos"
+name = "CachyOS"
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[[entry]]
+id = "nixos"
+name = "NixOS"
+family = "nix-os"
+source = "declarative"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://nixos.org/download/"
+
+[[entry]]
+id = "bazzite"
+name = "Bazzite"
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "experimental"
+estimated_install_gb = 15
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "windows-to-go"
+name = "Windows To Go"
+family = "windows"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 30

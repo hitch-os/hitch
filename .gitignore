@@ -1,0 +1,7 @@
+/target
+*.img
+*.iso
+*.vhd
+*.zst
+.DS_Store
+Thumbs.db

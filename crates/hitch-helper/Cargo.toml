@@ -1,0 +1,16 @@
+[package]
+name = "hitch-helper"
+description = "Hitch's privileged helper: lists, writes and verifies drives"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hitch-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

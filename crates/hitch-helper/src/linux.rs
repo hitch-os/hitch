@@ -1,0 +1,193 @@
+//! Drive discovery on Linux via `lsblk --json`.
+//!
+//! TODO: switch discovery and device opening to udisks2 over D-Bus (zbus) so the
+//! helper no longer needs to run as root; polkit then asks the user per write.
+
+use anyhow::{Context, Result, bail};
+use hitch_core::{Bus, Drive, DriveId};
+use serde::Deserialize;
+use std::process::Command;
+
+/// Mount points that mark a disk as the running system's.
+const SYSTEM_MOUNTS: [&str; 5] = ["/", "/boot", "/boot/efi", "/efi", "[SWAP]"];
+
+#[derive(Debug, Deserialize)]
+struct Lsblk {
+    blockdevices: Vec<Dev>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Dev {
+    path: String,
+    #[serde(rename = "type")]
+    kind: String,
+    size: Option<u64>,
+    model: Option<String>,
+    tran: Option<String>,
+    #[serde(default, deserialize_with = "bool_or_int")]
+    rm: bool,
+    #[serde(default)]
+    mountpoints: Vec<Option<String>>,
+    #[serde(default)]
+    fstype: Option<String>,
+    #[serde(default)]
+    children: Vec<Dev>,
+}
+
+/// Older lsblk prints `rm` as "0"/"1", newer as true/false.
+fn bool_or_int<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum V {
+        B(bool),
+        S(String),
+        N(u8),
+    }
+    Ok(match V::deserialize(d)? {
+        V::B(b) => b,
+        V::S(s) => s == "1",
+        V::N(n) => n == 1,
+    })
+}
+
+pub fn list_drives() -> Result<Vec<Drive>> {
+    let out = Command::new("lsblk")
+        .args([
+            "--json",
+            "--bytes",
+            "--tree",
+            "--output",
+            "PATH,TYPE,SIZE,MODEL,TRAN,RM,MOUNTPOINTS,FSTYPE",
+        ])
+        .output()
+        .context("running lsblk")?;
+    if !out.status.success() {
+        bail!(
+            "lsblk failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    parse_lsblk(&String::from_utf8_lossy(&out.stdout))
+}
+
+pub fn parse_lsblk(json: &str) -> Result<Vec<Drive>> {
+    let parsed: Lsblk = serde_json::from_str(json).context("parsing lsblk output")?;
+    Ok(parsed
+        .blockdevices
+        .into_iter()
+        .filter(|d| d.kind == "disk")
+        .filter(|d| !d.path.starts_with("/dev/loop") && !d.path.starts_with("/dev/zram"))
+        .map(to_drive)
+        .collect())
+}
+
+fn mounts_of(d: &Dev, out: &mut Vec<String>) {
+    out.extend(d.mountpoints.iter().flatten().cloned());
+    for c in &d.children {
+        mounts_of(c, out);
+    }
+}
+
+fn to_drive(d: Dev) -> Drive {
+    let mut mountpoints = Vec::new();
+    mounts_of(&d, &mut mountpoints);
+    let is_system_disk = mountpoints
+        .iter()
+        .any(|m| SYSTEM_MOUNTS.contains(&m.as_str()));
+
+    let bus = match d.tran.as_deref() {
+        Some("usb") => Bus::Usb,
+        Some("sata") | Some("ata") => Bus::Sata,
+        Some("nvme") => Bus::Nvme,
+        _ if d.path.starts_with("/dev/nvme") => Bus::Nvme,
+        _ => Bus::Other,
+    };
+
+    let mut warnings = Vec::new();
+    if !d.children.is_empty() {
+        warnings.push(format!("{} partitions", d.children.len()));
+    }
+    if d.children
+        .iter()
+        .any(|c| c.fstype.as_deref() == Some("ntfs") || c.fstype.as_deref() == Some("BitLocker"))
+    {
+        warnings.push("Contains Windows or NTFS data".into());
+    }
+    let user_mounts: Vec<&String> = mountpoints
+        .iter()
+        .filter(|m| !SYSTEM_MOUNTS.contains(&m.as_str()))
+        .collect();
+    if !is_system_disk && !user_mounts.is_empty() {
+        warnings.push("Mounted".into());
+    }
+
+    Drive {
+        id: DriveId(d.path),
+        model: d
+            .model
+            .map(|m| m.trim().to_string())
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "Unknown drive".into()),
+        size_bytes: d.size.unwrap_or(0),
+        bus,
+        removable: d.rm || bus == Bus::Usb,
+        is_system_disk,
+        mountpoints,
+        warnings,
+    }
+}
+
+/// Unmount every mounted partition of `disk` before writing.
+pub fn unmount_all(drive: &Drive) -> Result<()> {
+    for m in &drive.mountpoints {
+        if m == "[SWAP]" {
+            continue;
+        }
+        let status = Command::new("umount")
+            .arg(m)
+            .status()
+            .with_context(|| format!("umount {m}"))?;
+        if !status.success() {
+            bail!("could not unmount {m}; close any files open on it and try again");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"{
+      "blockdevices": [
+        {"path":"/dev/nvme0n1","type":"disk","size":512110190592,"model":"Samsung SSD 990 PRO","tran":"nvme","rm":false,"mountpoints":[null],"fstype":null,
+         "children":[
+           {"path":"/dev/nvme0n1p1","type":"part","size":536870912,"model":null,"tran":"nvme","rm":false,"mountpoints":["/boot/efi"],"fstype":"vfat"},
+           {"path":"/dev/nvme0n1p2","type":"part","size":511571771392,"model":null,"tran":"nvme","rm":false,"mountpoints":["/"],"fstype":"ext4"}
+         ]},
+        {"path":"/dev/sdb","type":"disk","size":64023257088,"model":"SanDisk Extreme  ","tran":"usb","rm":"1","mountpoints":[null],"fstype":null,
+         "children":[
+           {"path":"/dev/sdb1","type":"part","size":64022208512,"model":null,"tran":"usb","rm":"1","mountpoints":["/media/me/STICK"],"fstype":"exfat"}
+         ]},
+        {"path":"/dev/loop0","type":"loop","size":4096,"model":null,"tran":null,"rm":false,"mountpoints":["/snap/core"],"fstype":"squashfs"}
+      ]
+    }"#;
+
+    #[test]
+    fn parses_disks_and_flags_system_disk() {
+        let drives = parse_lsblk(SAMPLE).unwrap();
+        assert_eq!(drives.len(), 2);
+
+        let sys = &drives[0];
+        assert!(sys.is_system_disk);
+        assert_eq!(sys.bus, Bus::Nvme);
+        assert!(!sys.is_selectable());
+
+        let usb = &drives[1];
+        assert!(!usb.is_system_disk);
+        assert!(usb.removable);
+        assert_eq!(usb.bus, Bus::Usb);
+        assert_eq!(usb.model, "SanDisk Extreme");
+        assert!(usb.warnings.iter().any(|w| w == "Mounted"));
+    }
+}
