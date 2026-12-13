@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# A newer push makes older runs on the same branch pointless: cancel them.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test (${{ matrix.os }})
