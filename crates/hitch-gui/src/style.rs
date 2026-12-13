@@ -116,20 +116,18 @@ pub fn segment_track(_: &Theme) -> container::Style {
 }
 
 /// The distro cards on the first screen.
-pub fn card(
-    bg: Color,
-    sel: Color,
-    selected: bool,
-) -> impl Fn(&Theme, button::Status) -> button::Style {
+/// A system card; `blend` goes 0 (plain pastel) → 1 (picked, in the distro's colour).
+pub fn card(bg: Color, sel: Color, blend: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |_, status| {
-        let base = if selected { sel } else { bg };
-        let background = match (selected, status) {
-            (false, button::Status::Hovered) => Color { a: 0.8, ..base },
+        let base = crate::anim::mix(bg, sel, blend);
+        let background = match status {
+            button::Status::Hovered if blend < 0.5 => crate::anim::mix(base, sel, 0.12),
+            button::Status::Pressed => crate::anim::mix(base, sel, 0.3),
             _ => base,
         };
         button::Style {
             background: Some(Background::Color(background)),
-            text_color: if selected { WHITE } else { INK },
+            text_color: crate::anim::mix(INK, WHITE, blend),
             border: radius(14.0),
             ..button::Style::default()
         }
@@ -150,16 +148,23 @@ pub fn primary(_: &Theme, status: button::Status) -> button::Style {
     }
 }
 
-pub fn danger(_: &Theme, status: button::Status) -> button::Style {
-    let bg = match status {
-        button::Status::Disabled => Color { a: 0.35, ..DANGER },
-        _ => DANGER,
-    };
-    button::Style {
-        background: Some(Background::Color(bg)),
-        text_color: WHITE,
-        border: radius(10.0),
-        ..button::Style::default()
+/// The "Erase and install" button, fading from asleep (0) to ready (1) once the backup box
+/// is ticked.
+pub fn danger_waking(ready: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let a = crate::anim::lerp(0.35, 1.0, ready.clamp(0.0, 1.0));
+        let bg = match status {
+            button::Status::Hovered | button::Status::Pressed => {
+                crate::anim::mix(DANGER, INK, 0.15)
+            }
+            _ => DANGER,
+        };
+        button::Style {
+            background: Some(Background::Color(Color { a, ..bg })),
+            text_color: WHITE,
+            border: radius(10.0),
+            ..button::Style::default()
+        }
     }
 }
 
@@ -230,25 +235,30 @@ pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Styl
 }
 
 /// A drive row; `blocked` rows are greyed out and can't be pressed.
-pub fn drive_row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| button::Style {
-        background: Some(Background::Color(match (selected, status) {
-            (true, _) => TEAL_TINT,
-            (false, button::Status::Hovered) => PAPER,
-            (false, button::Status::Disabled) => rgb(0xF3F3F0),
-            _ => WHITE,
-        })),
-        text_color: if status == button::Status::Disabled {
-            FAINT
-        } else {
-            INK
-        },
-        border: Border {
-            color: if selected { TEAL } else { BORDER },
-            width: if selected { 1.5 } else { 1.0 },
-            radius: 12.0.into(),
-        },
-        ..button::Style::default()
+/// A drive in the list; `on` goes 0 (not picked) → 1 (picked) as it animates.
+pub fn drive_row(on: f32) -> impl Fn(&Theme, button::Status) -> button::Style {
+    use crate::anim::{lerp, mix};
+    move |_, status| {
+        let rest = match status {
+            button::Status::Hovered => PAPER,
+            button::Status::Pressed => TEAL_TINT,
+            button::Status::Disabled => rgb(0xF3F3F0),
+            button::Status::Active => WHITE,
+        };
+        button::Style {
+            background: Some(Background::Color(mix(rest, TEAL_TINT, on))),
+            text_color: if status == button::Status::Disabled {
+                FAINT
+            } else {
+                INK
+            },
+            border: Border {
+                color: mix(BORDER, TEAL, on),
+                width: lerp(1.0, 1.5, on),
+                radius: 12.0.into(),
+            },
+            ..button::Style::default()
+        }
     }
 }
 

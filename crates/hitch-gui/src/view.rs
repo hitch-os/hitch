@@ -1,13 +1,14 @@
 //! The six screens, laid out like the mockups (1100×640).
 
+use crate::anim::{alpha, mix};
 use crate::model::{Accounts, Screen, Source, Tab, drive_blocker};
 use crate::progress::DriveState;
 use crate::style::{self, BORDER, FAINT, INK, MEDIUM, MUTED, SEMIBOLD, TEAL, WHITE};
 use crate::{App, Message};
 use hitch_core::{Drive, InstallMode, SecureBoot};
 use iced::widget::{
-    Column, Row, button, checkbox, column, container, progress_bar, row, scrollable, space, svg,
-    text, text_input,
+    Column, Row, button, checkbox, column, container, progress_bar, row, scrollable, space, stack,
+    svg, text, text_input,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -25,11 +26,54 @@ pub fn view(app: &App) -> E<'_> {
         Screen::Progress => progress(app),
         Screen::Done => done(app),
     };
-    container(column![header(app), body].height(Length::Fill))
+    container(column![header(app), enter(app, body)].height(Length::Fill))
         .width(Length::Fill)
         .height(Length::Fill)
         .style(style::page)
         .into()
+}
+
+/// A screen coming in: it slides a little from the side it comes from (right when moving on,
+/// left when going back) and fades up from the page colour.
+fn enter<'a>(app: &App, body: E<'a>) -> E<'a> {
+    let t = app.motion.screen.value(app.motion.now);
+    if t >= 0.999 {
+        return body;
+    }
+    let off = 36.0 * (1.0 - t);
+    let pad = if app.motion.direction > 0.0 {
+        Padding::ZERO.left(off)
+    } else {
+        Padding::ZERO.right(off)
+    };
+    let veil = container(space())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(alpha(style::PAPER, 1.0 - t).into()),
+            ..container::Style::default()
+        });
+    stack![container(body).padding(pad), veil].into()
+}
+
+/// Content that rises into place and fades in as `t` goes 0 → 1 (list items, cards).
+fn rise<'a>(t: f32, content: impl Into<E<'a>>) -> E<'a> {
+    if t >= 0.999 {
+        return content.into();
+    }
+    let off = 14.0 * (1.0 - t);
+    let veil = container(space())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(alpha(style::PAPER, 1.0 - t).into()),
+            ..container::Style::default()
+        });
+    stack![
+        container(content).padding(Padding::ZERO.top(off).bottom(14.0 - off)),
+        veil
+    ]
+    .into()
 }
 
 fn scroll<'a>(content: impl Into<E<'a>>) -> scrollable::Scrollable<'a, Message> {
@@ -54,6 +98,7 @@ fn header(app: &App) -> E<'_> {
     let current = app.wizard.screen;
     let mut steps = Row::new().spacing(28).align_y(Alignment::End);
     if !matches!(current, Screen::Progress | Screen::Done) {
+        let t = app.motion.screen.value(app.motion.now);
         for (i, (s, label)) in Screen::STEPS.iter().enumerate() {
             let on = *s == current;
             let item = row![
@@ -64,16 +109,29 @@ fn header(app: &App) -> E<'_> {
                 text(*label)
                     .size(13)
                     .font(if on { SEMIBOLD } else { style::MEDIUM })
-                    .color(if on { INK } else { FAINT }),
+                    .color(if on { mix(FAINT, INK, t) } else { FAINT }),
             ]
             .spacing(6);
-            let underline = container(space())
-                .width(Length::Fill)
+            // The current step's underline grows out from its middle.
+            let grown = if on {
+                (t * 1000.0).round().max(1.0) as u16
+            } else {
+                1
+            };
+            let side = (1000 - grown.min(1000)) / 2 + 1;
+            let bar = container(space())
+                .width(Length::FillPortion(grown))
                 .height(2)
                 .style(move |_| container::Style {
                     background: on.then_some(TEAL.into()),
                     ..container::Style::default()
                 });
+            let underline = row![
+                space().width(Length::FillPortion(side)),
+                bar,
+                space().width(Length::FillPortion(side))
+            ]
+            .width(Length::Fill);
             steps = steps.push(column![item, underline].spacing(6).width(Length::Shrink));
         }
     }
@@ -199,10 +257,15 @@ fn system(app: &App) -> E<'_> {
 
     let entries = w.entries();
     let mut grid = Column::new().spacing(14);
+    let mut grid_index = 0;
     for chunk in entries.chunks(4) {
         let mut r = Row::new().spacing(14);
         for e in chunk {
-            r = r.push(card(app, e));
+            let i = grid_index;
+            grid_index += 1;
+            r = r.push(
+                container(rise(app.motion.stagger(i), card(app, e))).width(Length::FillPortion(1)),
+            );
         }
         for _ in chunk.len()..4 {
             r = r.push(space().width(Length::FillPortion(1)));
@@ -282,7 +345,9 @@ fn system(app: &App) -> E<'_> {
 fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
     let selected = app.wizard.picked.as_deref() == Some(e.id.as_str());
     let (bg, sel) = style::card_colours(&e.id);
-    let fg = if selected { WHITE } else { INK };
+    // 0 → 1 as the card turns into the picked one (colour fades across, tick pops in).
+    let b = app.motion.card(&e.id, selected);
+    let fg = mix(INK, WHITE, b);
     let (name, version) = split_name(&e.name);
     let sb = match e.secure_boot {
         SecureBoot::Works => "Secure Boot ✓",
@@ -301,18 +366,24 @@ fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
                 .style(style::chip),
         );
     }
-    let tick: E<'a> = if selected {
-        container(text("✓").size(12).font(SEMIBOLD).color(sel))
-            .center(22)
-            .style(|_| container::Style {
-                background: Some(WHITE.into()),
-                border: iced::Border {
-                    radius: 11.0.into(),
-                    ..iced::Border::default()
-                },
-                ..container::Style::default()
-            })
-            .into()
+    let tick: E<'a> = if b > 0.02 {
+        let size = (22.0 * b.clamp(0.0, 1.2)).max(1.0);
+        container(
+            text("✓")
+                .size(12.0 * b.clamp(0.3, 1.2))
+                .font(SEMIBOLD)
+                .color(alpha(sel, b)),
+        )
+        .center(size)
+        .style(move |_| container::Style {
+            background: Some(alpha(WHITE, b).into()),
+            border: iced::Border {
+                radius: 11.0.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        })
+        .into()
     } else {
         space().into()
     };
@@ -333,9 +404,9 @@ fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
         .spacing(16),
     )
     .padding(Padding::from(20).bottom(18))
-    .width(Length::FillPortion(1))
+    .width(Length::Fill)
     .height(144)
-    .style(style::card(bg, sel, selected))
+    .style(style::card(bg, sel, b))
     .on_press(Message::Pick(e.id.clone()))
     .into()
 }
@@ -399,7 +470,7 @@ fn drives(app: &App) -> E<'_> {
         );
     }
     for d in usb {
-        list = list.push(drive_row(app, d));
+        list = list.push(rise(app.motion.drive_in(&d.id.0), drive_row(app, d)));
     }
     if !internal.is_empty() {
         list = list.push(space().height(8)).push(
@@ -416,7 +487,7 @@ fn drives(app: &App) -> E<'_> {
             .padding([0, 2]),
         );
         for d in internal {
-            list = list.push(drive_row(app, d));
+            list = list.push(rise(app.motion.drive_in(&d.id.0), drive_row(app, d)));
         }
     }
     let mut body = column![top].spacing(18);
@@ -459,6 +530,8 @@ fn drive_detail(d: &Drive) -> String {
 fn drive_row<'a>(app: &'a App, d: &'a Drive) -> E<'a> {
     let blocked = drive_blocker(d);
     let on = app.wizard.is_selected(&d.id);
+    // 0 → 1 (with a little overshoot) as the drive is ticked.
+    let m = app.motion.mark(&d.id.0, on);
     let mut detail = drive_detail(d);
     if let Some(b) = blocked {
         detail = format!("{detail} · {b}");
@@ -471,17 +544,18 @@ fn drive_row<'a>(app: &'a App, d: &'a Drive) -> E<'a> {
                 .style(style::tinted(style::WARN_TINT)),
         );
     }
+    let mf = m.clamp(0.0, 1.0);
     let mark = container(
-        text(if on { "✓" } else { "" })
-            .size(12)
+        text(if m > 0.05 { "✓" } else { "" })
+            .size((12.0 * m.clamp(0.2, 1.25)).max(1.0))
             .font(SEMIBOLD)
-            .color(WHITE),
+            .color(alpha(WHITE, mf)),
     )
     .center(20)
     .style(move |_| container::Style {
-        background: on.then_some(TEAL.into()),
+        background: (mf > 0.0).then_some(alpha(TEAL, mf).into()),
         border: iced::Border {
-            color: if on { TEAL } else { style::DASHED },
+            color: mix(style::DASHED, TEAL, mf),
             width: 1.5,
             radius: 5.0.into(),
         },
@@ -504,7 +578,7 @@ fn drive_row<'a>(app: &'a App, d: &'a Drive) -> E<'a> {
     )
     .padding([12, 16])
     .width(Length::Fill)
-    .style(style::drive_row(on))
+    .style(style::drive_row(mf))
     .on_press_maybe(
         blocked
             .is_none()
@@ -853,7 +927,7 @@ fn review(app: &App) -> E<'_> {
         .style(style::check);
     let erase = button(text("Erase and install").size(14).font(SEMIBOLD))
         .padding([11, 22])
-        .style(style::danger)
+        .style(style::danger_waking(app.motion.erase.value(app.motion.now)))
         .on_press_maybe(w.backed_up.then_some(Message::Start));
 
     let body = column![
@@ -907,8 +981,19 @@ fn progress(app: &App) -> E<'_> {
     let Some(p) = &app.progress else {
         return text("").into();
     };
-    let pct = (p.fraction() * 100.0).round() as u32;
+    let m = &app.motion;
+    // The bars glide towards the real progress instead of jumping.
+    let overall = m.progress.value.clamp(0.0, p.fraction());
+    let pct = (overall * 100.0).round() as u32;
     let failed = p.error.is_some();
+    let running = !failed && !p.finished;
+    // A slow breath on the bar while work goes on, so a long step never looks frozen.
+    let breath = if running {
+        let ph = crate::anim::phase(p.started, m.now, std::time::Duration::from_millis(1800));
+        (1.0 - (ph * std::f32::consts::TAU).cos()) / 2.0
+    } else {
+        0.0
+    };
     let mut drives = Column::new().spacing(8);
     for d in &p.drives {
         let colour = match d.state {
@@ -940,7 +1025,7 @@ fn progress(app: &App) -> E<'_> {
                     ]
                     .spacing(14)
                     .align_y(Alignment::Center),
-                    bar(d.fraction(), colour, 6.0)
+                    bar(m.drive_bar(&d.target, d.fraction()), colour, 6.0)
                 ]
                 .spacing(10),
             )
@@ -967,8 +1052,12 @@ fn progress(app: &App) -> E<'_> {
         ]
         .spacing(6),
         bar(
-            p.fraction(),
-            if failed { style::DANGER } else { TEAL },
+            overall,
+            if failed {
+                style::DANGER
+            } else {
+                mix(TEAL, WHITE, 0.28 * breath)
+            },
             10.0
         ),
     ]
@@ -1043,11 +1132,29 @@ fn done(app: &App) -> E<'_> {
     let name = w.picked_entry().map(|e| e.name.as_str()).unwrap_or("");
     let mins = p.took().as_secs().div_ceil(60);
     let mut list = Column::new().spacing(8);
-    for d in &p.drives {
-        list = list.push(
+    for (i, d) in p.drives.iter().enumerate() {
+        // Each drive's tick pops in after the one before it.
+        let pop = app.motion.done_pop(i);
+        let tick = container(
+            text(if pop > 0.05 { "✓" } else { "" })
+                .size((12.0 * pop.clamp(0.2, 1.3)).max(1.0))
+                .font(SEMIBOLD)
+                .color(WHITE),
+        )
+        .center(22)
+        .style(move |_| container::Style {
+            background: Some(alpha(TEAL, pop.clamp(0.0, 1.0)).into()),
+            border: iced::Border {
+                radius: 11.0.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        });
+        list = list.push(rise(
+            app.motion.stagger(i),
             container(
                 row![
-                    text("✓").size(14).font(SEMIBOLD).color(TEAL),
+                    tick,
                     column![
                         text(&d.model).size(14).font(SEMIBOLD),
                         text(format!("{} · {}", d.target, d.size))
@@ -1065,7 +1172,7 @@ fn done(app: &App) -> E<'_> {
             )
             .padding([10, 16])
             .style(style::panel),
-        );
+        ));
     }
     let account_line = match w.accounts {
         Accounts::AskOnFirstBoot => {

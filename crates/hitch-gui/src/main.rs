@@ -6,8 +6,10 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod anim;
 mod jobs;
 mod model;
+mod motion;
 mod progress;
 mod shots;
 mod style;
@@ -31,6 +33,7 @@ pub struct App {
     pub shots: Option<PathBuf>,
     /// A short message on the Options screen (import / save results).
     pub notice: Option<String>,
+    pub motion: motion::Motion,
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +71,8 @@ pub enum Message {
     Start,
     Job(progress::Event),
     ToggleLog,
+    /// A new animation frame.
+    Frame(std::time::Instant),
     Cancel,
     KeepImage(bool),
     MakeMore,
@@ -98,6 +103,7 @@ impl App {
             work,
             shots,
             notice: None,
+            motion: motion::Motion::new(),
         };
         let first = if app.shots.is_some() {
             Task::done(Message::Shot(0))
@@ -108,6 +114,17 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if let Message::Frame(now) = message {
+            self.motion.frame(now, &self.wizard, self.progress.as_ref());
+            return Task::none();
+        }
+        let before = motion::Snapshot::of(&self.wizard);
+        let task = self.handle(message);
+        self.motion.sync(&before, &self.wizard);
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         let w = &mut self.wizard;
         match message {
             Message::Tab(t) => w.tab = t,
@@ -238,6 +255,7 @@ impl App {
                 }
             }
             Message::ToggleLog => self.show_log = !self.show_log,
+            Message::Frame(_) => {} // handled in `update`
             Message::Cancel => {
                 // Dropping the job's task kills the tools (kill_on_drop); the helper leaves a
                 // half-written drive that simply has to be written again.
@@ -309,15 +327,18 @@ impl App {
             UiEvent::Window(window::Event::FileDropped(p)) => Some(Message::FileDropped(p)),
             _ => None,
         });
+        let mut subs = vec![drops];
         // "The list updates as you plug drives in."
         if self.wizard.screen == Screen::Drives {
-            Subscription::batch([
-                drops,
-                iced::time::every(Duration::from_secs(2)).map(|_| Message::RefreshDrives),
-            ])
-        } else {
-            drops
+            subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::RefreshDrives));
         }
+        // Frames only while something moves; an idle window costs nothing.
+        if self.motion.busy(&self.wizard, self.progress.as_ref())
+            || self.motion.progress.value < self.progress.as_ref().map_or(0.0, |p| p.fraction())
+        {
+            subs.push(window::frames().map(Message::Frame));
+        }
+        Subscription::batch(subs)
     }
 }
 
