@@ -42,6 +42,7 @@ pub enum Message {
     FileDropped(PathBuf),
     RefreshDrives,
     Drives(Result<Vec<hitch_core::Drive>, String>),
+    WorkFree(Option<u64>),
     ToggleDrive(hitch_core::DriveId),
     SelectAllUsb,
     Mode(hitch_core::InstallMode),
@@ -137,6 +138,7 @@ impl App {
                 w.set_drives(d);
             }
             Message::Drives(Err(e)) => self.drives_error = Some(e),
+            Message::WorkFree(f) => w.work_free = f,
             Message::ToggleDrive(id) => w.toggle(&id),
             Message::SelectAllUsb => w.select_all_usb(),
             Message::Mode(m) => w.mode = m,
@@ -157,7 +159,12 @@ impl App {
             }
             Message::HostnameBase(s) => w.hostname_base = s,
             Message::BackedUp(b) => w.backed_up = b,
-            Message::Next => w.next(),
+            Message::Next => {
+                w.next();
+                if w.screen == Screen::Options {
+                    return work_free(self.work.clone());
+                }
+            }
             Message::Back => w.back(),
             Message::Start => return self.start(),
             Message::Job(ev) => {
@@ -255,6 +262,25 @@ impl App {
 
 fn is_iso(p: &std::path::Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"))
+}
+
+/// Free space where the work folder is (or will be), measured off the UI thread.
+fn work_free(work: PathBuf) -> Task<Message> {
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                let mut p = work.as_path();
+                while !p.exists() {
+                    p = p.parent()?;
+                }
+                fs4::available_space(p).ok()
+            })
+            .await
+            .ok()
+            .flatten()
+        },
+        Message::WorkFree,
+    )
 }
 
 fn refresh(demo: bool) -> Task<Message> {

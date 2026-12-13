@@ -93,6 +93,8 @@ pub struct Wizard {
     /// "lab" becomes lab-1, lab-2, ... (just "lab" for one drive). Empty: the distro's default.
     pub hostname_base: String,
     pub backed_up: bool,
+    /// Free bytes in the work folder, once known.
+    pub work_free: Option<u64>,
 }
 
 impl Wizard {
@@ -115,6 +117,7 @@ impl Wizard {
             rows: Vec::new(),
             hostname_base: String::new(),
             backed_up: false,
+            work_free: None,
         }
     }
 
@@ -248,7 +251,29 @@ impl Wizard {
         }
     }
 
+    /// Space the work folder needs: the ISO when downloading, plus the built image.
+    pub fn work_needed(&self) -> Option<u64> {
+        const GB: u64 = 1_000_000_000;
+        let e = self.picked_entry()?;
+        let image = u64::from(e.estimated_install_gb?) * GB * 3 / 2 + 2 * GB;
+        let iso = if self.source == Source::Download {
+            7 * GB
+        } else {
+            0
+        };
+        Some(image + iso)
+    }
+
     fn options_blocker(&self) -> Option<String> {
+        if let (Some(need), Some(free)) = (self.work_needed(), self.work_free)
+            && free < need
+        {
+            return Some(format!(
+                "The work folder needs about {} free; it has {}.",
+                hitch_core::drive::human_bytes(need),
+                hitch_core::drive::human_bytes(free)
+            ));
+        }
         if let Some(n) = self.hostname_for(self.selected.len().max(1))
             && !firstboot::valid_hostname(&n)
         {
@@ -517,6 +542,21 @@ pub(crate) mod tests {
             !text.contains("one\n"),
             "the plain password never reaches a drive"
         );
+    }
+
+    #[test]
+    fn a_full_work_folder_blocks_options() {
+        let mut w = wizard();
+        w.pick("ubuntu-26.04-desktop");
+        w.select_all_usb();
+        w.screen = Screen::Options;
+        let need = w.work_needed().unwrap();
+        w.work_free = Some(need - 1);
+        assert!(w.blocker().unwrap().contains("work folder"));
+        w.work_free = Some(need);
+        assert_eq!(w.blocker(), None);
+        w.source = Source::Iso(Some("x.iso".into()));
+        assert!(w.work_needed().unwrap() < need, "no download, less space");
     }
 
     #[test]

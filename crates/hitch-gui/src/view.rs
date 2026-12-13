@@ -673,6 +673,17 @@ fn options(app: &App) -> E<'_> {
         column![
             text("Work folder").size(13).font(SEMIBOLD),
             text(app.work.display().to_string()).size(12).color(MUTED),
+            text(match (w.work_free, w.work_needed()) {
+                (Some(f), Some(n)) => format!(
+                    "{} free · needs about {}",
+                    hitch_core::drive::human_bytes(f),
+                    hitch_core::drive::human_bytes(n)
+                ),
+                (Some(f), None) => format!("{} free", hitch_core::drive::human_bytes(f)),
+                _ => String::new(),
+            })
+            .size(12)
+            .color(MUTED),
         ]
         .spacing(6)
     ];
