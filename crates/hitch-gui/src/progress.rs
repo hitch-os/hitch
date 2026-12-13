@@ -10,6 +10,13 @@ use std::time::{Duration, Instant};
 pub enum Event {
     Build(BuildEvent),
     Helper(HelperEvent),
+    /// Fetching the ISO ("Download for me").
+    Download {
+        name: String,
+        done_bytes: u64,
+        total_bytes: u64,
+        bytes_per_sec: u64,
+    },
     /// A line for the details log that isn't from either tool.
     Note(String),
     Failed(String),
@@ -93,6 +100,8 @@ pub struct Progress {
     pub steps: u32,
     pub step_label: String,
     pub image_bytes: Option<u64>,
+    /// (name, done, total, bytes/s) while the ISO downloads; stays once it is done.
+    pub download: Option<(String, u64, u64, u64)>,
     pub drives: Vec<DriveProgress>,
     pub log: Vec<String>,
     pub error: Option<String>,
@@ -102,6 +111,8 @@ pub struct Progress {
 /// Share of the overall bar given to building the image; the rest is writing.
 const BUILD_SHARE: f32 = 0.4;
 const LOG_LINES: usize = 400;
+/// Share of the bar for downloading the ISO, when there is one to download.
+const DOWNLOAD_SHARE: f32 = 0.25;
 
 impl Progress {
     pub fn new(drives: &[&Drive], hostnames: Vec<Option<String>>) -> Self {
@@ -112,6 +123,7 @@ impl Progress {
             steps: 0,
             step_label: "Starting".into(),
             image_bytes: None,
+            download: None,
             drives: drives
                 .iter()
                 .zip(hostnames.into_iter().chain(std::iter::repeat(None)))
@@ -175,6 +187,17 @@ impl Progress {
                 BuildEvent::Error { message } => self.fail(message),
             },
             Event::Helper(h) => self.apply_helper(h),
+            Event::Download {
+                name,
+                done_bytes,
+                total_bytes,
+                bytes_per_sec,
+            } => {
+                if self.download.is_none() {
+                    self.log("fetch", format!("downloading {name}"));
+                }
+                self.download = Some((name, done_bytes, total_bytes, bytes_per_sec));
+            }
             Event::Note(line) => self.log("hitch", line),
             Event::Failed(message) => self.fail(message),
             Event::Finished => {
@@ -272,6 +295,19 @@ impl Progress {
         self.image_bytes.is_none()
     }
 
+    /// Still fetching the ISO: a download started and the build hasn't.
+    pub fn downloading(&self) -> bool {
+        self.download.is_some() && self.steps == 0 && self.building()
+    }
+
+    fn download_fraction(&self) -> f32 {
+        match &self.download {
+            Some((_, done, total, _)) if *total > 0 => (*done as f32 / *total as f32).min(1.0),
+            Some(_) if self.steps > 0 => 1.0,
+            _ => 0.0,
+        }
+    }
+
     pub fn fraction(&self) -> f32 {
         if self.finished {
             return 1.0;
@@ -287,12 +323,19 @@ impl Progress {
         };
         let n = self.drives.len().max(1) as f32;
         let write: f32 = self.drives.iter().map(DriveProgress::fraction).sum::<f32>() / n;
-        BUILD_SHARE * build + (1.0 - BUILD_SHARE) * write
+        let rest = BUILD_SHARE * build + (1.0 - BUILD_SHARE) * write;
+        if self.download.is_some() {
+            DOWNLOAD_SHARE * self.download_fraction() + (1.0 - DOWNLOAD_SHARE) * rest
+        } else {
+            rest
+        }
     }
 
     pub fn headline(&self) -> &'static str {
         if self.error.is_some() {
             "Something went wrong"
+        } else if self.downloading() {
+            "Downloading the system"
         } else if self.building() {
             "Building the system"
         } else {
@@ -303,6 +346,29 @@ impl Progress {
     pub fn detail(&self) -> String {
         if let Some(e) = &self.error {
             return e.clone();
+        }
+        if self.downloading()
+            && let Some((name, done, total, speed)) = &self.download
+        {
+            let left = if *speed > 0 && total > done {
+                let s = (total - done) / speed;
+                if s >= 90 {
+                    format!(" About {} minutes left.", s.div_ceil(60))
+                } else {
+                    " Almost there.".into()
+                }
+            } else {
+                String::new()
+            };
+            return format!(
+                "{name} from the official servers: {} of {}.{left}",
+                human_bytes(*done),
+                if *total > 0 {
+                    human_bytes(*total)
+                } else {
+                    "?".into()
+                }
+            );
         }
         if self.building() {
             if self.steps > 0 {
@@ -440,6 +506,24 @@ mod tests {
         p.apply(written("/dev/sdb", Phase::Writing, 100, 90_000_000));
         p.apply(written("/dev/sdc", Phase::Writing, 10, 9_000_000));
         assert_eq!(p.slow_drive().unwrap().target, "/dev/sdc");
+    }
+
+    #[test]
+    fn downloading_comes_first_and_moves_the_bar() {
+        let mut p = progress();
+        p.apply(Event::Download {
+            name: "x.iso".into(),
+            done_bytes: 500,
+            total_bytes: 1000,
+            bytes_per_sec: 1,
+        });
+        assert!(p.downloading());
+        assert_eq!(p.headline(), "Downloading the system");
+        let half = p.fraction();
+        assert!((half - DOWNLOAD_SHARE / 2.0).abs() < 1e-6);
+        p.apply(step(1));
+        assert!(!p.downloading());
+        assert!(p.fraction() >= half);
     }
 
     #[test]

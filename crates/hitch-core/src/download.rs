@@ -1,0 +1,257 @@
+//! Where a catalog entry's ISO comes from, and how it is checked. Data, not code: each entry
+//! names the distro's own checksum list (or API), so a new point release needs no new app.
+//!
+//! Hitch downloads straight from the distro's servers and never hosts images. The checksum
+//! comes from the same server over HTTPS; checking the distros' GPG signatures is planned.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DownloadSpec {
+    /// URL of a SHA-256 checksum list; the ISOs sit in the same folder.
+    #[serde(default)]
+    pub sums: Option<String>,
+    /// The ISO's name is `prefix` + an optional version (digits and dots) + `suffix`; the
+    /// newest listed one wins. E.g. `ubuntu-26.04` + `.1` + `-desktop-amd64.iso`.
+    #[serde(default)]
+    pub prefix: String,
+    #[serde(default)]
+    pub suffix: String,
+    /// Pop!_OS publishes builds through an API that answers with the URL and checksum.
+    #[serde(default)]
+    pub pop_api: Option<String>,
+}
+
+/// One ISO to fetch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IsoFile {
+    pub name: String,
+    pub url: String,
+    /// Lowercase hex.
+    pub sha256: String,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DownloadError {
+    #[error("the checksum list names no ISO matching {0}")]
+    NoMatch(String),
+    #[error("the build information could not be read: {0}")]
+    BadApi(String),
+    #[error("the catalog entry says neither where its checksums are nor which API to ask")]
+    NoSource,
+    #[error("refusing a non-HTTPS download address: {0}")]
+    NotHttps(String),
+}
+
+impl DownloadSpec {
+    /// The first URL to fetch: the checksum list, or the API.
+    pub fn index_url(&self) -> Result<&str, DownloadError> {
+        let url = self
+            .pop_api
+            .as_deref()
+            .or(self.sums.as_deref())
+            .ok_or(DownloadError::NoSource)?;
+        https(url)?;
+        Ok(url)
+    }
+
+    /// Turn what the index URL returned into the ISO to fetch.
+    pub fn resolve(&self, index: &str) -> Result<IsoFile, DownloadError> {
+        let iso = if self.pop_api.is_some() {
+            pop_build(index)?
+        } else {
+            let sums = self.sums.as_deref().ok_or(DownloadError::NoSource)?;
+            let (name, sha256) =
+                pick_from_sums(index, &self.prefix, &self.suffix).ok_or_else(|| {
+                    DownloadError::NoMatch(format!("{}*{}", self.prefix, self.suffix))
+                })?;
+            let dir = &sums[..sums.rfind('/').map_or(0, |i| i + 1)];
+            IsoFile {
+                url: format!("{dir}{name}"),
+                name,
+                sha256,
+            }
+        };
+        https(&iso.url)?;
+        Ok(iso)
+    }
+}
+
+fn https(url: &str) -> Result<(), DownloadError> {
+    if url.starts_with("https://") {
+        Ok(())
+    } else {
+        Err(DownloadError::NotHttps(url.to_string()))
+    }
+}
+
+fn is_sha256(s: &str) -> bool {
+    s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// `(name, sha256)` entries of a checksum list: `HASH  name`, `HASH *name` or
+/// `SHA256 (name) = HASH`.
+pub fn parse_sums(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            if let Some(rest) = l.strip_prefix("SHA256 (") {
+                let (name, hash) = rest.split_once(") = ")?;
+                return is_sha256(hash).then(|| (name.to_string(), hash.to_lowercase()));
+            }
+            let (hash, name) = l.split_once(char::is_whitespace)?;
+            let name = name.trim_start().trim_start_matches('*');
+            (is_sha256(hash) && !name.is_empty() && !name.contains('/'))
+                .then(|| (name.to_string(), hash.to_lowercase()))
+        })
+        .collect()
+}
+
+/// The version part between prefix and suffix: empty, or digits and dots.
+fn version_of<'a>(name: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
+    let mid = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    mid.chars()
+        .all(|c| c.is_ascii_digit() || c == '.')
+        .then_some(mid)
+}
+
+fn version_key(v: &str) -> Vec<u64> {
+    v.split('.')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse().unwrap_or(0))
+        .collect()
+}
+
+/// The newest ISO in a checksum list whose name fits `prefix` + version + `suffix`.
+pub fn pick_from_sums(text: &str, prefix: &str, suffix: &str) -> Option<(String, String)> {
+    parse_sums(text)
+        .into_iter()
+        .filter_map(|(name, hash)| {
+            let key = version_key(version_of(&name, prefix, suffix)?);
+            Some((key, name, hash))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, name, hash)| (name, hash))
+}
+
+/// Pop!_OS's build API: `{"url": "...", "sha_sum": "..."}`.
+pub fn pop_build(json: &str) -> Result<IsoFile, DownloadError> {
+    #[derive(Deserialize)]
+    struct Build {
+        url: String,
+        sha_sum: String,
+    }
+    let b: Build = serde_json::from_str(json).map_err(|e| DownloadError::BadApi(e.to_string()))?;
+    if !is_sha256(&b.sha_sum) {
+        return Err(DownloadError::BadApi("the checksum is not SHA-256".into()));
+    }
+    let name = b
+        .url
+        .rsplit('/')
+        .next()
+        .filter(|n| n.ends_with(".iso"))
+        .ok_or_else(|| DownloadError::BadApi(format!("not an ISO address: {}", b.url)))?
+        .to_string();
+    Ok(IsoFile {
+        name,
+        url: b.url,
+        sha256: b.sha_sum.to_lowercase(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const H1: &str = "a081ab202cfda17f6924128dbd2de8b63518ac0531bcfe3f1a1b88097c459bd4";
+    const H2: &str = "7609294da613b75eea89bb918292125e9f06418a368136fb190466e15bf8c373";
+    const H3: &str = "45a835b5dddaf40e84d776549e0b19b3fbd49673b6cc6434ebddbfcd217df776";
+
+    fn ubuntu() -> DownloadSpec {
+        DownloadSpec {
+            sums: Some("https://releases.ubuntu.com/26.04/SHA256SUMS".into()),
+            prefix: "ubuntu-26.04".into(),
+            suffix: "-desktop-amd64.iso".into(),
+            pop_api: None,
+        }
+    }
+
+    #[test]
+    fn picks_the_newest_point_release() {
+        let sums = format!(
+            "{H1} *ubuntu-26.04-desktop-amd64.iso\n{H2} *ubuntu-26.04.1-desktop-amd64.iso\n\
+             {H3} *ubuntu-26.04.1-live-server-amd64.iso\n"
+        );
+        let iso = ubuntu().resolve(&sums).unwrap();
+        assert_eq!(iso.name, "ubuntu-26.04.1-desktop-amd64.iso");
+        assert_eq!(
+            iso.url,
+            "https://releases.ubuntu.com/26.04/ubuntu-26.04.1-desktop-amd64.iso"
+        );
+        assert_eq!(iso.sha256, H2);
+    }
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        let sums = format!(
+            "{H1}  Zorin-OS-18.9-Core-64-bit.iso\n{H2}  Zorin-OS-18.10-Core-64-bit.iso\n\
+             {H3}  Zorin-OS-18-Core-Beta-64-bit.iso\n"
+        );
+        let (name, _) = pick_from_sums(&sums, "Zorin-OS-18", "-Core-64-bit.iso").unwrap();
+        assert_eq!(name, "Zorin-OS-18.10-Core-64-bit.iso");
+    }
+
+    #[test]
+    fn reads_every_checksum_list_style() {
+        let text = format!(
+            "{H1} *a.iso\n{H2}  b.iso\nSHA256 (c.iso) = {H3}\n# comment\nnot a line\n\
+             {H1}  ../escape.iso\n"
+        );
+        let names: Vec<String> = parse_sums(&text).into_iter().map(|(n, _)| n).collect();
+        assert_eq!(names, ["a.iso", "b.iso", "c.iso"]);
+    }
+
+    #[test]
+    fn pop_api_answer() {
+        let spec = DownloadSpec {
+            pop_api: Some("https://api.pop-os.org/builds/24.04/intel".into()),
+            sums: None,
+            prefix: String::new(),
+            suffix: String::new(),
+        };
+        let json = format!(
+            r#"{{"version":"24.04","url":"https://iso.pop-os.org/24.04/amd64/intel/20/pop-os_24.04_amd64_intel_20.iso","sha_sum":"{H1}","build":"20"}}"#
+        );
+        let iso = spec.resolve(&json).unwrap();
+        assert_eq!(iso.name, "pop-os_24.04_amd64_intel_20.iso");
+        assert!(
+            spec.resolve(r#"{"url":"https://x/y.iso","sha_sum":"nope"}"#)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn only_https_and_only_matching_names() {
+        let mut s = ubuntu();
+        s.sums = Some("http://releases.ubuntu.com/26.04/SHA256SUMS".into());
+        assert!(matches!(s.index_url(), Err(DownloadError::NotHttps(_))));
+        let sums = format!("{H1} *ubuntu-26.04-beta-desktop-amd64.iso\n");
+        assert!(matches!(
+            ubuntu().resolve(&sums),
+            Err(DownloadError::NoMatch(_))
+        ));
+    }
+
+    #[test]
+    fn the_sample_catalog_downloads_resolve() {
+        let cat = crate::Catalog::from_toml(include_str!("../../../catalog/catalog.toml")).unwrap();
+        for e in &cat.entries {
+            if let Some(d) = &e.download {
+                d.index_url()
+                    .unwrap_or_else(|err| panic!("{}: {err}", e.id));
+            }
+        }
+        assert!(cat.get("ubuntu-26.04-desktop").unwrap().download.is_some());
+    }
+}

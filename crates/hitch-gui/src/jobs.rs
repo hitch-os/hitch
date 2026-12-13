@@ -6,6 +6,7 @@
 
 use crate::progress::Event;
 use hitch_core::catalog::Family;
+use hitch_core::download::{DownloadSpec, IsoFile};
 use hitch_core::protocol::{BuildEvent, HelperEvent, Phase};
 use hitch_core::{Bus, Drive, DriveId};
 use iced::futures::channel::mpsc;
@@ -19,6 +20,8 @@ pub struct Job {
     pub demo: bool,
     pub family: Family,
     pub iso: Option<PathBuf>,
+    /// Where to fetch the ISO when the user chose "Download for me".
+    pub download: Option<DownloadSpec>,
     pub work: PathBuf,
     /// (target, rendered firstboot.conf), in the order the drives were picked.
     pub targets: Vec<(String, String)>,
@@ -95,11 +98,18 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
     if job.family != Family::Casper {
         return Err("Hitch can build Ubuntu, Linux Mint, Zorin OS and Pop!_OS so far.".into());
     }
-    let iso = job
-        .iso
-        .as_ref()
-        .ok_or("Downloading isn't built yet: choose \"Use my ISO\" and pick the ISO file.")?;
     std::fs::create_dir_all(&job.work).map_err(|e| format!("{}: {e}", job.work.display()))?;
+    let downloaded;
+    let iso = match (&job.iso, &job.download) {
+        (Some(iso), _) => iso,
+        (None, Some(spec)) => {
+            downloaded = download(spec, &job.work, tx).await?;
+            &downloaded
+        }
+        (None, None) => {
+            return Err("This system can't be downloaded yet: choose \"Use my ISO\".".into());
+        }
+    };
     let image = job.work.join("os.img");
 
     let build = vec![
@@ -139,6 +149,140 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         let _ = std::fs::remove_file(job.work.join(format!("firstboot-{}.conf", i + 1)));
     }
     r
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(concat!("hitch/", env!("CARGO_PKG_VERSION")))
+        .https_only(true)
+        .connect_timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// Fetch the ISO named by the distro's checksum list (or API) into `work`, checking its
+/// SHA-256. A finished, checked ISO is kept and reused next time.
+async fn download(
+    spec: &DownloadSpec,
+    work: &Path,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+
+    let http = client()?;
+    let index_url = spec.index_url().map_err(|e| e.to_string())?;
+    let index = http
+        .get(index_url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("could not reach {index_url}: {e}"))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let iso: IsoFile = spec.resolve(&index).map_err(|e| e.to_string())?;
+    let path = work.join(&iso.name);
+    let _ = tx
+        .send(Event::Note(format!("ISO: {} from {}", iso.name, iso.url)))
+        .await;
+
+    if path.exists() {
+        let _ = tx
+            .send(Event::Note("checking the ISO downloaded earlier".into()))
+            .await;
+        let p = path.clone();
+        let hash = tokio::task::spawn_blocking(move || sha256_file(&p))
+            .await
+            .map_err(|e| e.to_string())??;
+        if hash == iso.sha256 {
+            let _ = tx.send(Event::Note("it matches; using it".into())).await;
+            return Ok(path);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    let part = work.join(format!("{}.part", iso.name));
+    let mut resp = http
+        .get(&iso.url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("could not download {}: {e}", iso.url))?;
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = tokio::fs::File::create(&part)
+        .await
+        .map_err(|e| format!("{}: {e}", part.display()))?;
+    let mut hasher = Sha256::new();
+    let mut done = 0u64;
+    let started = std::time::Instant::now();
+    let mut last = std::time::Instant::now();
+    loop {
+        let chunk = match resp.chunk().await {
+            Ok(Some(c)) => c,
+            Ok(None) => break,
+            Err(e) => return Err(format!("the download stopped: {e}")),
+        };
+        hasher.update(&chunk);
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("{}: {e}", part.display()))?;
+        done += chunk.len() as u64;
+        if last.elapsed() >= Duration::from_millis(250) {
+            last = std::time::Instant::now();
+            let secs = started.elapsed().as_secs_f64().max(0.1);
+            let _ = tx
+                .send(Event::Download {
+                    name: iso.name.clone(),
+                    done_bytes: done,
+                    total_bytes: total,
+                    bytes_per_sec: (done as f64 / secs) as u64,
+                })
+                .await;
+        }
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    drop(file);
+    let hash = format!("{:x}", hasher.finalize());
+    if hash != iso.sha256 {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!(
+            "the downloaded ISO doesn't match its published checksum, so it was thrown away \
+             (expected {}, got {hash})",
+            iso.sha256
+        ));
+    }
+    std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+    let _ = tx
+        .send(Event::Download {
+            name: iso.name.clone(),
+            done_bytes: done,
+            total_bytes: done,
+            bytes_per_sec: 0,
+        })
+        .await;
+    let _ = tx
+        .send(Event::Note(
+            "download checked against its published SHA-256".into(),
+        ))
+        .await;
+    Ok(path)
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(format!("{:x}", h.finalize()))
 }
 
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
@@ -279,8 +423,24 @@ pub fn demo_drives() -> Vec<Drive> {
 async fn demo_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String> {
     let tick = || tokio::time::sleep(Duration::from_millis(120));
     let _ = tx
-        .send(Event::Note("demo: nothing is built or written".into()))
+        .send(Event::Note(
+            "demo: nothing is downloaded, built or written".into(),
+        ))
         .await;
+    if job.iso.is_none() {
+        let total: u64 = 6_200_000_000;
+        for i in 1..=25u64 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let _ = tx
+                .send(Event::Download {
+                    name: "ubuntu-26.04.1-desktop-amd64.iso".into(),
+                    done_bytes: total * i / 25,
+                    total_bytes: total,
+                    bytes_per_sec: 38_000_000,
+                })
+                .await;
+        }
+    }
     let steps = [
         "Reading the ISO",
         "Opening the system layers",
@@ -376,4 +536,40 @@ async fn demo_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cargo test -p hitch-gui -- --ignored`: every catalog download resolves against the
+    /// distros' real servers (fetches only the small checksum lists and APIs).
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn catalog_downloads_resolve_online() {
+        let cat = hitch_core::Catalog::from_toml(crate::CATALOG).unwrap();
+        let http = client().unwrap();
+        for e in &cat.entries {
+            let Some(spec) = &e.download else { continue };
+            let url = spec.index_url().unwrap();
+            let text = http.get(url).send().await.unwrap().text().await.unwrap();
+            let iso = spec
+                .resolve(&text)
+                .unwrap_or_else(|err| panic!("{}: {err}", e.id));
+            let head = http.head(&iso.url).send().await.unwrap();
+            assert!(
+                head.status().is_success(),
+                "{}: {} {}",
+                e.id,
+                iso.url,
+                head.status()
+            );
+            println!(
+                "{}: {} ({})",
+                e.id,
+                iso.url,
+                head.content_length().unwrap_or(0)
+            );
+        }
+    }
 }

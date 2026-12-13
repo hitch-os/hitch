@@ -223,6 +223,7 @@ impl App {
             demo: self.demo,
             family: entry.family,
             iso: plan.iso_path.as_ref().map(PathBuf::from),
+            download: entry.download.clone(),
             work: self.work.clone(),
             targets,
         };

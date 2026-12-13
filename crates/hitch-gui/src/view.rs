@@ -942,7 +942,7 @@ fn progress(app: &App) -> E<'_> {
     .spacing(16);
     if !p.building() || failed {
         body = body.push(scroll(drives).height(Length::Fill));
-    } else {
+    } else if !p.downloading() {
         body = body.push(
             text(format!(
                 "Step {} of {}: {}",

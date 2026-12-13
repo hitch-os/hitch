@@ -133,18 +133,18 @@ impl Wizard {
     }
 
     pub fn pick(&mut self, id: &str) {
-        if let Some(e) = self.catalog.get(id) {
-            // Windows To Go only ever comes from the user's own ISO.
-            if e.family == Family::Windows && self.source == Source::Download {
+        if self.catalog.get(id).is_some() {
+            self.picked = Some(id.to_string());
+            // Windows To Go, and systems without a download source, need the user's ISO.
+            if !self.can_download() && self.source == Source::Download {
                 self.source = Source::Iso(None);
             }
-            self.picked = Some(id.to_string());
         }
     }
 
     pub fn can_download(&self) -> bool {
         self.picked_entry()
-            .is_none_or(|e| e.family != Family::Windows)
+            .is_none_or(|e| e.family != Family::Windows && e.download.is_some())
     }
 
     /// Replace the drive list (drives come and go); drop selections that are gone.

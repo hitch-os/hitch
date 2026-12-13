@@ -4,6 +4,7 @@
 //! the builder and a future CLI all agree on the same data.
 
 pub mod catalog;
+pub mod download;
 pub mod drive;
 pub mod firstboot;
 pub mod gpt;

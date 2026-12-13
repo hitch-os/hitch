@@ -31,6 +31,9 @@ pub struct CatalogEntry {
     /// Official download page (we link to it; we never host distro images).
     #[serde(default)]
     pub homepage: Option<String>,
+    /// Where "Download for me" fetches the ISO from (the distro's own servers).
+    #[serde(default)]
+    pub download: Option<crate::download::DownloadSpec>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,6 +14,11 @@ support = "supported"
 estimated_install_gb = 12
 homepage = "https://ubuntu.com/download/desktop"
 
+[entry.download]
+sums = "https://releases.ubuntu.com/26.04/SHA256SUMS"
+prefix = "ubuntu-26.04"
+suffix = "-desktop-amd64.iso"
+
 [[entry]]
 id = "fedora-workstation"
 name = "Fedora Workstation"
@@ -34,6 +39,10 @@ support = "supported"
 estimated_install_gb = 11
 homepage = "https://linuxmint.com/download.php"
 
+[entry.download]
+sums = "https://mirrors.kernel.org/linuxmint/stable/22.3/sha256sum.txt"
+prefix = "linuxmint-22.3-cinnamon-64bit.iso"
+
 [[entry]]
 id = "zorin-core"
 name = "Zorin OS Core"
@@ -44,6 +53,11 @@ support = "supported"
 estimated_install_gb = 12
 homepage = "https://zorin.com/os/download/"
 
+[entry.download]
+sums = "https://mirrors.edge.kernel.org/zorinos-isos/18/SHA256SUMS.txt"
+prefix = "Zorin-OS-18"
+suffix = "-Core-64-bit.iso"
+
 [[entry]]
 id = "popos"
 name = "Pop!_OS"
@@ -53,6 +67,9 @@ secure_boot = "must-be-off"
 support = "experimental"
 estimated_install_gb = 12
 homepage = "https://system76.com/pop/download/"
+
+[entry.download]
+pop_api = "https://api.pop-os.org/builds/24.04/intel"
 
 [[entry]]
 id = "cachyos"
