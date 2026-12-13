@@ -36,6 +36,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: msys2/setup-msys2@v2
+        id: msys2
         with:
           msystem: UCRT64
           update: true
@@ -68,8 +69,26 @@ jobs:
               for name in $copy; do cp "/ucrt64/bin/$name" "$dir/"; done
           done
           rm "$dir/hitch-ntldd.exe"
-          (cd "$dir" && PATH=/usr/bin ./qemu-system-x86_64.exe --version) | tee qemu-version.txt
           du -sh "$dir"
+      - name: Check that the bundled QEMU starts on its own
+        shell: pwsh
+        run: |
+          $dir = "dist/hitch-windows-x64/qemu"
+          # Windows' own PATH only: nothing from MSYS2 may be needed.
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $out = & "$dir/qemu-system-x86_64.exe" --version 2>&1
+          $code = $LASTEXITCODE
+          Write-Host "exit code: $code (0x$('{0:X8}' -f $code))"
+          $out | Write-Host
+          if ($code -ne 0) {
+            # 0xC0000135: a DLL is missing; 0xC0000139: a DLL lacks an entry point.
+            $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
+            Write-Host "with MSYS2 on the PATH:"
+            & "$dir/qemu-system-x86_64.exe" --version 2>&1 | Write-Host
+            Write-Host "exit code: $LASTEXITCODE"
+            exit 1
+          }
+          ($out | Select-Object -First 1) | Out-File -Encoding utf8 qemu-version.txt
       - name: Build
         run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - uses: actions/download-artifact@v8
