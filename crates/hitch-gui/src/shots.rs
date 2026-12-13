@@ -36,6 +36,7 @@ pub fn show(app: &mut App, n: usize) -> Task<Message> {
                 *r = RowInput {
                     username: u.into(),
                     password: "x".into(),
+                    hostname: None,
                 };
             }
             w.hostname_base = "lab".into();

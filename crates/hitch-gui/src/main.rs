@@ -29,6 +29,8 @@ pub struct App {
     pub keep_image: bool,
     pub work: PathBuf,
     pub shots: Option<PathBuf>,
+    /// A short message on the Options screen (import / save results).
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +55,12 @@ pub enum Message {
     Admin(bool),
     RowUsername(usize, String),
     RowPassword(usize, String),
+    GeneratePasswords,
+    ShowPasswords(bool),
+    ImportCsv,
+    CsvChosen(Option<Result<String, String>>),
+    SaveAccounts,
+    Saved(Option<Result<PathBuf, String>>),
     HostnameBase(String),
     BackedUp(bool),
     Next,
@@ -89,6 +97,7 @@ impl App {
             keep_image: true,
             work,
             shots,
+            notice: None,
         };
         let first = if app.shots.is_some() {
             Task::done(Message::Shot(0))
@@ -158,6 +167,61 @@ impl App {
                 }
             }
             Message::HostnameBase(s) => w.hostname_base = s,
+            Message::GeneratePasswords => w.generate_passwords(),
+            Message::ShowPasswords(b) => w.show_passwords = b,
+            Message::ImportCsv => {
+                return Task::perform(
+                    async {
+                        let f = rfd::AsyncFileDialog::new()
+                            .set_title("Import accounts")
+                            .add_filter("CSV", &["csv", "txt"])
+                            .pick_file()
+                            .await?;
+                        Some(String::from_utf8(f.read().await).map_err(|_| {
+                            "The file isn't plain text (save it as CSV UTF-8).".to_string()
+                        }))
+                    },
+                    Message::CsvChosen,
+                );
+            }
+            Message::CsvChosen(None) => {}
+            Message::CsvChosen(Some(text)) => {
+                self.notice = Some(
+                    text.and_then(|t| model::parse_accounts_csv(&t))
+                        .and_then(|rows| w.import_accounts(rows))
+                        .err()
+                        .unwrap_or_else(|| "Accounts imported.".into()),
+                );
+            }
+            Message::SaveAccounts => {
+                let csv = w.accounts_csv();
+                return Task::perform(
+                    async move {
+                        let f = rfd::AsyncFileDialog::new()
+                            .set_title("Save the account list")
+                            .set_file_name("hitch-accounts.csv")
+                            .save_file()
+                            .await?;
+                        Some(
+                            f.write(csv.as_bytes())
+                                .await
+                                .map(|_| f.path().to_path_buf())
+                                .map_err(|e| e.to_string()),
+                        )
+                    },
+                    Message::Saved,
+                );
+            }
+            Message::Saved(None) => {}
+            Message::Saved(Some(r)) => {
+                self.notice = Some(match r {
+                    Ok(p) => format!(
+                        "Saved to {}. Keep it safe: it has the passwords.",
+                        p.display()
+                    ),
+                    Err(e) => format!("Couldn't save: {e}"),
+                });
+            }
             Message::BackedUp(b) => w.backed_up = b,
             Message::Next => {
                 w.next();

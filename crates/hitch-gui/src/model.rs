@@ -59,6 +59,8 @@ impl Accounts {
 pub struct RowInput {
     pub username: String,
     pub password: String,
+    /// From an imported CSV; wins over the "Computer names" pattern for this drive.
+    pub hostname: Option<String>,
 }
 
 /// Why a drive can't be picked, or `None` if it can.
@@ -95,6 +97,62 @@ pub struct Wizard {
     pub backed_up: bool,
     /// Free bytes in the work folder, once known.
     pub work_free: Option<u64>,
+    /// Show per-drive passwords in the clear (after generating them, to hand them out).
+    pub show_passwords: bool,
+}
+
+/// A password that is easy to read out and type: three groups of four, e.g. `kvb7-m2qa-x9rt`.
+/// No look-alikes (0/o, 1/l/i).
+pub fn generate_password() -> String {
+    const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+    let mut bytes = [0u8; 12];
+    getrandom::fill(&mut bytes).expect("the OS random source works");
+    let chars: Vec<char> = bytes
+        .iter()
+        .map(|b| ALPHABET[*b as usize % ALPHABET.len()] as char)
+        .collect();
+    chars
+        .chunks(4)
+        .map(|c| c.iter().collect::<String>())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Rows from a CSV: `username,password[,computer name]`, one per drive in order. A first
+/// line naming the columns is skipped. Errors name the line.
+pub fn parse_accounts_csv(text: &str) -> Result<Vec<RowInput>, String> {
+    let mut out = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim().trim_start_matches('\u{feff}');
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = line.split([',', ';', '\t']).map(str::trim).collect();
+        if out.is_empty() && f[0].eq_ignore_ascii_case("username") {
+            continue;
+        }
+        if f.len() < 2 || f[0].is_empty() || f[1].is_empty() {
+            return Err(format!("line {}: expected username,password", i + 1));
+        }
+        if !firstboot::valid_username(f[0]) {
+            return Err(format!("line {}: \"{}\" can't be a username", i + 1, f[0]));
+        }
+        let host = f.get(2).filter(|h| !h.is_empty()).map(|h| h.to_string());
+        if let Some(h) = &host
+            && !firstboot::valid_hostname(h)
+        {
+            return Err(format!("line {}: \"{h}\" can't be a computer name", i + 1));
+        }
+        out.push(RowInput {
+            username: f[0].to_string(),
+            password: f[1].to_string(),
+            hostname: host,
+        });
+    }
+    if out.is_empty() {
+        return Err("the file has no accounts".into());
+    }
+    Ok(out)
 }
 
 impl Wizard {
@@ -118,6 +176,7 @@ impl Wizard {
             hostname_base: String::new(),
             backed_up: false,
             work_free: None,
+            show_passwords: false,
         }
     }
 
@@ -215,8 +274,55 @@ impl Wizard {
             .resize_with(self.selected.len(), RowInput::default);
     }
 
+    /// Fill empty per-drive passwords with generated ones, and show them.
+    pub fn generate_passwords(&mut self) {
+        for r in &mut self.rows {
+            if r.password.is_empty() {
+                r.password = generate_password();
+            }
+        }
+        self.show_passwords = true;
+    }
+
+    /// Put imported rows on the selected drives, in order. More rows than drives is an error.
+    pub fn import_accounts(&mut self, rows: Vec<RowInput>) -> Result<(), String> {
+        if rows.len() > self.selected.len() {
+            return Err(format!(
+                "The file has {} accounts for {} drives. Pick more drives or shorten the file.",
+                rows.len(),
+                self.selected.len()
+            ));
+        }
+        for (slot, row) in self.rows.iter_mut().zip(rows) {
+            *slot = row;
+        }
+        Ok(())
+    }
+
+    /// `username,password,computer name` for every drive, to hand out or keep.
+    pub fn accounts_csv(&self) -> String {
+        let mut out = String::from("username,password,computer name\n");
+        for (i, r) in self.rows.iter().enumerate() {
+            out.push_str(&format!(
+                "{},{},{}\n",
+                r.username,
+                r.password,
+                self.hostname_for(i + 1).unwrap_or_default()
+            ));
+        }
+        out
+    }
+
     /// Computer name for the n-th selected drive (1-based).
     pub fn hostname_for(&self, n: usize) -> Option<String> {
+        if self.accounts == Accounts::PerDrive
+            && let Some(h) = self
+                .rows
+                .get(n.wrapping_sub(1))
+                .and_then(|r| r.hostname.clone())
+        {
+            return Some(h);
+        }
         let base = self.hostname_base.trim();
         if base.is_empty() {
             None
@@ -525,10 +631,12 @@ pub(crate) mod tests {
         w.rows[0] = RowInput {
             username: "amina".into(),
             password: "one".into(),
+            hostname: None,
         };
         w.rows[1] = RowInput {
             username: "rafi".into(),
             password: "two".into(),
+            hostname: None,
         };
         let (plan, confs) = w.build_plan().unwrap();
         assert_eq!(plan.targets.len(), 2);
@@ -557,6 +665,53 @@ pub(crate) mod tests {
         assert_eq!(w.blocker(), None);
         w.source = Source::Iso(Some("x.iso".into()));
         assert!(w.work_needed().unwrap() < need, "no download, less space");
+    }
+
+    #[test]
+    fn generated_passwords_fill_only_empty_rows() {
+        let mut w = wizard();
+        w.select_all_usb();
+        w.rows[0].password = "mine".into();
+        w.generate_passwords();
+        assert_eq!(w.rows[0].password, "mine");
+        let p = &w.rows[1].password;
+        assert_eq!(p.len(), 14);
+        assert!(p.chars().all(|c| c == '-' || c.is_ascii_alphanumeric()));
+        assert!(!p.contains(['0', 'o', '1', 'l', 'i']));
+        assert_ne!(generate_password(), generate_password());
+    }
+
+    #[test]
+    fn accounts_csv_round_trip() {
+        let rows =
+            parse_accounts_csv("\u{feff}username,password,computer\namina,one,lab-a\n\nrafi;two\n")
+                .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].hostname.as_deref(), Some("lab-a"));
+        assert_eq!(rows[1].username, "rafi");
+        assert!(
+            parse_accounts_csv("Amina,x\n")
+                .unwrap_err()
+                .contains("line 1")
+        );
+        assert!(parse_accounts_csv("amina\n").is_err());
+        assert!(parse_accounts_csv("").is_err());
+
+        let mut w = wizard();
+        w.select_all_usb();
+        w.import_accounts(rows.clone()).unwrap();
+        assert_eq!(w.rows[1].password, "two");
+        let mut three = rows.clone();
+        three.push(rows[0].clone());
+        assert!(w.import_accounts(three).is_err());
+        w.hostname_base = "lab".into();
+        w.accounts = Accounts::PerDrive;
+        assert_eq!(
+            w.hostname_for(1).as_deref(),
+            Some("lab-a"),
+            "the file's name wins"
+        );
+        assert!(w.accounts_csv().contains("rafi,two,lab-2\n"));
     }
 
     #[test]

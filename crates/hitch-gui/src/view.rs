@@ -628,7 +628,7 @@ fn options(app: &App) -> E<'_> {
                             .style(style::input),
                         text_input("Password", &r.password)
                             .on_input(move |s| Message::RowPassword(i, s))
-                            .secure(true)
+                            .secure(!w.show_passwords)
                             .size(13)
                             .padding([7, 10])
                             .width(180)
@@ -638,7 +638,29 @@ fn options(app: &App) -> E<'_> {
                     .align_y(Alignment::Center),
                 );
             }
-            column![rows, flags].spacing(10).into()
+            let small = |label: &'static str, msg: Message| {
+                button(text(label).size(13).font(MEDIUM))
+                    .padding([7, 12])
+                    .style(style::secondary)
+                    .on_press(msg)
+            };
+            let mut tools = row![
+                small("Import CSV…", Message::ImportCsv),
+                small("Generate passwords", Message::GeneratePasswords),
+                small("Save list…", Message::SaveAccounts),
+                checkbox(w.show_passwords)
+                    .label("Show passwords")
+                    .on_toggle(Message::ShowPasswords)
+                    .size(16)
+                    .text_size(13)
+                    .style(style::check),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center);
+            if let Some(n) = &app.notice {
+                tools = tools.push(text(n).size(12).color(MUTED));
+            }
+            column![tools, rows, flags].spacing(10).into()
         }
     };
     let names = match (w.hostname_for(1), w.selected.len()) {

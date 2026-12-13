@@ -1753,6 +1753,7 @@ name = "hitch-gui"
 version = "0.1.0"
 dependencies = [
  "fs4",
+ "getrandom 0.4.4",
  "hitch-core",
  "iced",
  "image",
