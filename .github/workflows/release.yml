@@ -81,23 +81,26 @@ jobs:
           du -sh "$dir"
       - name: Check that the bundled QEMU starts on its own
         shell: pwsh
+        timeout-minutes: 5
         run: |
-          $dir = "dist/hitch-windows-x64/qemu"
+          $dir = Resolve-Path "dist/hitch-windows-x64/qemu"
           # Windows' own PATH only: nothing from MSYS2 may be needed.
           $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
-          $out = & "$dir/qemu-system-x86_64.exe" --version 2>&1
-          $code = $LASTEXITCODE
-          Write-Host "exit code: $code (0x$('{0:X8}' -f $code))"
-          $out | Write-Host
-          if ($code -ne 0) {
-            # 0xC0000135: a DLL is missing; 0xC0000139: a DLL lacks an entry point.
-            $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
-            Write-Host "with MSYS2 on the PATH:"
-            & "$dir/qemu-system-x86_64.exe" --version 2>&1 | Write-Host
-            Write-Host "exit code: $LASTEXITCODE"
+          $p = Start-Process -FilePath "$dir\qemu-system-x86_64.exe" -ArgumentList "--version" `
+            -RedirectStandardOutput qemu-out.txt -RedirectStandardError qemu-err.txt `
+            -NoNewWindow -PassThru
+          if (-not $p.WaitForExit(60000)) {
+            $p.Refresh()
+            Write-Host "QEMU did not finish within a minute; its window says: '$($p.MainWindowTitle)'"
+            Get-Content qemu-out.txt, qemu-err.txt -ErrorAction SilentlyContinue | Write-Host
+            $p.Kill()
             exit 1
           }
-          ($out | Select-Object -First 1) | Out-File -Encoding utf8 qemu-version.txt
+          $code = $p.ExitCode
+          Write-Host "exit code: $code (0x$('{0:X8}' -f $code))"
+          Get-Content qemu-out.txt, qemu-err.txt -ErrorAction SilentlyContinue | Write-Host
+          if ($code -ne 0) { exit 1 }
+          Get-Content qemu-out.txt -TotalCount 1 | Out-File -Encoding utf8 qemu-version.txt
       - name: Build
         run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - uses: actions/download-artifact@v8
