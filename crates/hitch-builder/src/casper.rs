@@ -1,0 +1,393 @@
+//! Reading a casper live ISO (Ubuntu, its flavours, Mint, Zorin, Pop!_OS): which system it
+//! is, and which squashfs images make up the installed system.
+//!
+//! Two layouts exist:
+//! - **Layered** (Ubuntu 23.10+): `install-sources.yaml` lists the installable sources, e.g.
+//!   `minimal.squashfs` and `minimal.standard.squashfs`. A dotted name stacks on its
+//!   prefixes (`minimal` under `minimal.standard`), and `<layer>.<lang>.squashfs` adds that
+//!   layer's language packs. `*.live.squashfs` layers hold the live session and are skipped.
+//! - **Single** (older Ubuntu, Mint, Zorin, Pop!_OS): one `filesystem.squashfs`, plus an
+//!   optional `filesystem.manifest-remove` listing packages that only the live session needs.
+
+use std::fmt;
+
+/// What `.disk/info` says, e.g. `Ubuntu 24.04.1 LTS "Noble Numbat" - Release amd64 (20240827)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IsoInfo {
+    /// Everything before the first quote or ` - `, e.g. `Ubuntu 24.04.1 LTS`.
+    pub name: String,
+    pub arch: Option<String>,
+}
+
+impl IsoInfo {
+    pub fn parse(text: &str) -> Option<IsoInfo> {
+        let line = text.lines().next()?.trim();
+        if line.is_empty() {
+            return None;
+        }
+        let cut = [line.find('"'), line.find(" - ")]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(line.len());
+        let name = line[..cut].trim().to_string();
+        let arch = ["amd64", "arm64", "i386"]
+            .into_iter()
+            .find(|a| line.split_whitespace().any(|w| w == *a))
+            .map(str::to_string);
+        (!name.is_empty()).then_some(IsoInfo { name, arch })
+    }
+}
+
+/// One entry of `install-sources.yaml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InstallSource {
+    pub id: String,
+    pub path: String,
+    pub default: bool,
+    pub kind: String,
+    pub variant: String,
+}
+
+/// Parse the subset of `install-sources.yaml` Hitch needs: a top-level list of maps whose
+/// scalar keys sit at the first indent. Nested maps (translated names) are ignored.
+pub fn parse_install_sources(yaml: &str) -> Vec<InstallSource> {
+    let mut out: Vec<InstallSource> = Vec::new();
+    let mut key_indent: Option<usize> = None;
+    for raw in yaml.lines() {
+        let line = raw.trim_end();
+        if line.trim().is_empty() || line.trim_start().starts_with('#') || line == "---" {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        let mut body = line.trim_start();
+        if indent == 0 {
+            let Some(rest) = body.strip_prefix('-') else {
+                continue;
+            };
+            out.push(InstallSource::default());
+            let rest_trim = rest.trim_start();
+            key_indent = Some(1 + rest.len() - rest_trim.len());
+            body = rest_trim;
+            if body.is_empty() {
+                continue;
+            }
+        } else if Some(indent) != key_indent {
+            continue; // nested value
+        }
+        let Some(cur) = out.last_mut() else { continue };
+        let Some((k, v)) = body.split_once(':') else {
+            continue;
+        };
+        let v = unquote(v.trim());
+        match k.trim() {
+            "id" => cur.id = v,
+            "path" => cur.path = v,
+            "default" => cur.default = v == "true",
+            "type" => cur.kind = v,
+            "variant" => cur.variant = v,
+            _ => {}
+        }
+    }
+    out.retain(|s| !s.path.is_empty());
+    out
+}
+
+fn unquote(v: &str) -> String {
+    let v = v
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| v.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+        .unwrap_or(v);
+    v.to_string()
+}
+
+/// The squashfs images that make up the installed system, bottom layer first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layout {
+    pub layers: Vec<String>,
+    /// Packages to purge after unpacking (single layout only).
+    pub manifest_remove: Option<String>,
+    /// Source id from `install-sources.yaml`, when the ISO is layered.
+    pub source_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayoutError {
+    NoSquashfs,
+    UnknownSource { wanted: String, known: Vec<String> },
+    MissingLayer(String),
+}
+
+impl fmt::Display for LayoutError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LayoutError::NoSquashfs => {
+                write!(
+                    f,
+                    "no installable squashfs found in the ISO's casper folder"
+                )
+            }
+            LayoutError::UnknownSource { wanted, known } => write!(
+                f,
+                "the ISO has no install source '{wanted}' (it has: {})",
+                known.join(", ")
+            ),
+            LayoutError::MissingLayer(l) => write!(f, "the ISO is missing layer {l}"),
+        }
+    }
+}
+
+impl std::error::Error for LayoutError {}
+
+/// Choose the layers to unpack.
+///
+/// `files` are the file names in the casper folder; `install_sources` is the text of
+/// `install-sources.yaml`, if present; `source` picks an install source by id (default: the
+/// one marked `default`, else the first desktop one); `lang` adds that language's layers.
+pub fn select_layout(
+    files: &[String],
+    install_sources: Option<&str>,
+    source: Option<&str>,
+    lang: &str,
+) -> Result<Layout, LayoutError> {
+    let has = |f: &str| files.iter().any(|x| x == f);
+
+    let sources = install_sources
+        .map(parse_install_sources)
+        .unwrap_or_default();
+    let layered: Vec<&InstallSource> = sources
+        .iter()
+        .filter(|s| s.kind.is_empty() || s.kind.starts_with("fsimage"))
+        .collect();
+
+    if !layered.is_empty() {
+        let chosen = match source {
+            Some(id) => layered
+                .iter()
+                .find(|s| s.id == id)
+                .copied()
+                .ok_or_else(|| LayoutError::UnknownSource {
+                    wanted: id.to_string(),
+                    known: layered.iter().map(|s| s.id.clone()).collect(),
+                })?,
+            None => layered
+                .iter()
+                .find(|s| s.default)
+                .or_else(|| layered.iter().find(|s| s.variant == "desktop"))
+                .copied()
+                .unwrap_or(layered[0]),
+        };
+        let stem = chosen
+            .path
+            .strip_suffix(".squashfs")
+            .unwrap_or(&chosen.path);
+        let parts: Vec<&str> = stem.split('.').collect();
+        let mut layers = Vec::new();
+        for i in 1..=parts.len() {
+            let base = parts[..i].join(".");
+            if base.ends_with(".live") || base == "live" {
+                continue;
+            }
+            let file = format!("{base}.squashfs");
+            if !has(&file) {
+                return Err(LayoutError::MissingLayer(file));
+            }
+            layers.push(file);
+            let lang_file = format!("{base}.{lang}.squashfs");
+            if !lang.is_empty() && has(&lang_file) {
+                layers.push(lang_file);
+            }
+        }
+        return Ok(Layout {
+            layers,
+            manifest_remove: None,
+            source_id: Some(chosen.id.clone()),
+        });
+    }
+
+    if has("filesystem.squashfs") {
+        let manifest_remove = [
+            "filesystem.manifest-remove",
+            "filesystem.manifest-minimal-remove",
+        ]
+        .into_iter()
+        .find(|f| has(f))
+        .map(str::to_string);
+        return Ok(Layout {
+            layers: vec!["filesystem.squashfs".into()],
+            manifest_remove,
+            source_id: None,
+        });
+    }
+    Err(LayoutError::NoSquashfs)
+}
+
+/// Package names from a `filesystem.manifest-remove` file (one per line; `name` or
+/// `name version`).
+pub fn parse_manifest_remove(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|l| l.split_whitespace().next())
+        .filter(|p| !p.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Packages that belong to the live session or its installer, removed when present.
+pub const LIVE_ONLY_PACKAGES: &[&str] = &[
+    "casper",
+    "lupin-casper",
+    "live-boot",
+    "live-boot-initramfs-tools",
+    "live-config",
+    "live-config-systemd",
+    "ubiquity",
+    "ubiquity-casper",
+    "ubiquity-frontend-gtk",
+    "ubiquity-frontend-kde",
+    "ubiquity-slideshow-ubuntu",
+    "ubiquity-slideshow-mint",
+    "ubiquity-ubuntu-artwork",
+    "calamares",
+    "calamares-settings-ubuntu",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    const NOBLE_SOURCES: &str = r#"- default: true
+  description:
+    en: A minimal but usable Ubuntu Desktop.
+  id: ubuntu-desktop-minimal
+  locale_support: langpack
+  name:
+    en: Default selection
+  path: minimal.squashfs
+  size: 5920000000
+  type: fsimage-layered
+  variant: desktop
+- default: false
+  description:
+    en: A full featured Ubuntu Desktop.
+  id: ubuntu-desktop
+  locale_support: langpack
+  name:
+    en: Extended selection
+  path: minimal.standard.squashfs
+  size: 6890000000
+  type: fsimage-layered
+  variant: desktop
+"#;
+
+    fn noble_files() -> Vec<String> {
+        names(&[
+            "minimal.squashfs",
+            "minimal.en.squashfs",
+            "minimal.de.squashfs",
+            "minimal.standard.squashfs",
+            "minimal.standard.en.squashfs",
+            "minimal.standard.live.squashfs",
+            "install-sources.yaml",
+            "vmlinuz",
+            "initrd",
+        ])
+    }
+
+    #[test]
+    fn parses_disk_info() {
+        let i = IsoInfo::parse("Ubuntu 24.04.1 LTS \"Noble Numbat\" - Release amd64 (20240827)\n")
+            .unwrap();
+        assert_eq!(i.name, "Ubuntu 24.04.1 LTS");
+        assert_eq!(i.arch.as_deref(), Some("amd64"));
+        let m = IsoInfo::parse("Linux Mint 22 \"Wilma\" - Release amd64 20240722").unwrap();
+        assert_eq!(m.name, "Linux Mint 22");
+        assert!(IsoInfo::parse("").is_none());
+    }
+
+    #[test]
+    fn parses_install_sources() {
+        let s = parse_install_sources(NOBLE_SOURCES);
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].id, "ubuntu-desktop-minimal");
+        assert!(s[0].default);
+        assert_eq!(s[1].path, "minimal.standard.squashfs");
+        assert_eq!(s[1].kind, "fsimage-layered");
+        assert_eq!(s[1].variant, "desktop");
+    }
+
+    #[test]
+    fn stacks_default_source_with_language() {
+        let l = select_layout(&noble_files(), Some(NOBLE_SOURCES), None, "en").unwrap();
+        assert_eq!(
+            l.layers,
+            names(&["minimal.squashfs", "minimal.en.squashfs"])
+        );
+        assert_eq!(l.source_id.as_deref(), Some("ubuntu-desktop-minimal"));
+    }
+
+    #[test]
+    fn stacks_chosen_source_and_skips_live_layer() {
+        let l = select_layout(
+            &noble_files(),
+            Some(NOBLE_SOURCES),
+            Some("ubuntu-desktop"),
+            "en",
+        )
+        .unwrap();
+        assert_eq!(
+            l.layers,
+            names(&[
+                "minimal.squashfs",
+                "minimal.en.squashfs",
+                "minimal.standard.squashfs",
+                "minimal.standard.en.squashfs",
+            ])
+        );
+        assert!(!l.layers.iter().any(|x| x.contains("live")));
+    }
+
+    #[test]
+    fn unknown_source_and_missing_layer_are_errors() {
+        assert!(matches!(
+            select_layout(&noble_files(), Some(NOBLE_SOURCES), Some("nope"), "en"),
+            Err(LayoutError::UnknownSource { .. })
+        ));
+        let files = names(&["minimal.standard.squashfs"]);
+        assert_eq!(
+            select_layout(&files, Some(NOBLE_SOURCES), Some("ubuntu-desktop"), "en"),
+            Err(LayoutError::MissingLayer("minimal.squashfs".into()))
+        );
+    }
+
+    #[test]
+    fn single_squashfs_layout() {
+        let files = names(&[
+            "filesystem.squashfs",
+            "filesystem.manifest",
+            "filesystem.manifest-remove",
+        ]);
+        let l = select_layout(&files, None, None, "en").unwrap();
+        assert_eq!(l.layers, names(&["filesystem.squashfs"]));
+        assert_eq!(
+            l.manifest_remove.as_deref(),
+            Some("filesystem.manifest-remove")
+        );
+        assert_eq!(
+            select_layout(&names(&["vmlinuz"]), None, None, "en"),
+            Err(LayoutError::NoSquashfs)
+        );
+    }
+
+    #[test]
+    fn parses_manifest_remove() {
+        assert_eq!(
+            parse_manifest_remove("casper\nubiquity 24.04.1\n\nlupin-casper\n"),
+            names(&["casper", "ubiquity", "lupin-casper"])
+        );
+    }
+}

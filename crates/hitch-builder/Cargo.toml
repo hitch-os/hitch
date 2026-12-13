@@ -1,0 +1,15 @@
+[package]
+name = "hitch-builder"
+description = "Hitch's builder: turns official distro sources into a portable system image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "hitch-build"
+path = "src/main.rs"
+
+[dependencies]
+hitch-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true

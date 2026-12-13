@@ -37,6 +37,34 @@ pub enum Phase {
     Verifying,
 }
 
+/// Messages from the builder (`hitch-build`), one JSON object per line, like the helper's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+pub enum BuildEvent {
+    /// A new build step started (1-based `index` of `total`).
+    Step {
+        index: u32,
+        total: u32,
+        label: String,
+    },
+    /// A line of detail for the log view.
+    Log { line: String },
+    /// The image is ready.
+    Done { image: String, size_bytes: u64 },
+    /// The build failed; the builder exits non-zero after this.
+    Error { message: String },
+}
+
+impl BuildEvent {
+    pub fn to_line(&self) -> String {
+        serde_json::to_string(self).expect("build event serialises")
+    }
+
+    pub fn from_line(line: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(line)
+    }
+}
+
 impl HelperEvent {
     pub fn to_line(&self) -> String {
         // Serialising these plain types cannot fail.

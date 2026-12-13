@@ -13,7 +13,8 @@ check() { if "$@"; then :; else echo "FAIL: $*"; fail=1; fi; }
 check_not() { if "$@"; then echo "FAIL (expected false): $*"; fail=1; fi; }
 
 tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+fstab=$(mktemp)
+trap 'rm -f "$tmp" "$fstab"' EXIT
 printf '%s\r\n' \
     '# comment' \
     'hostname=lab-3' \
@@ -49,6 +50,18 @@ check_not valid_hash '$6$a:b'
 
 check valid_full_name "Student Three"
 check_not valid_full_name "a:b"
+
+root_uuid=0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0
+esp_uuid=11111111-2222-3333-4444-555555555555
+check valid_partuuid "$root_uuid"
+check_not valid_partuuid "not-a-uuid"
+printf 'PARTLABEL=hitch-root\t/\text4\terrors=remount-ro\t0\t1\nPARTLABEL=hitch-esp\t/boot/efi\tvfat\tumask=0077,nofail\t0\t1\nPARTLABEL=hitch-rootfs\t/srv\text4\tdefaults\t0\t2\n' > "$fstab"
+check_not rewrite_fstab "$fstab" "$root_uuid" ""
+check grep -q '^PARTLABEL=hitch-root	/' "$fstab"
+check rewrite_fstab "$fstab" "$root_uuid" "$esp_uuid"
+check grep -q "^PARTUUID=$root_uuid	/	ext4" "$fstab"
+check grep -q "^PARTUUID=$esp_uuid	/boot/efi	vfat" "$fstab"
+check grep -q '^PARTLABEL=hitch-rootfs	/srv' "$fstab"
 
 if [ $fail -eq 0 ]; then echo "firstboot tests: ok"; fi
 exit $fail

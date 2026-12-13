@@ -1,0 +1,783 @@
+//! Build a portable `os.img` from a casper live ISO (Ubuntu and its derivatives), natively
+//! on a Linux host.
+//!
+//! Needs root for now (loop devices, squashfs and overlay mounts, chroot); on Windows the
+//! same steps will run inside the builder VM. Tools used: mount, umount, losetup, sgdisk,
+//! mkfs.vfat, mkfs.ext4, e2fsck, du, cp, truncate, chroot.
+//!
+//! Nothing here touches a real drive: everything happens in `work` and the image file.
+
+use crate::casper::{self, IsoInfo};
+use crate::host::{Cmd, Host};
+use crate::togo;
+use anyhow::{Context, Result, anyhow, bail};
+use hitch_core::protocol::BuildEvent;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+const FIRSTBOOT_SH: &str = include_str!("../../../assets/firstboot/hitch-firstboot.sh");
+const FIRSTBOOT_UNIT: &str = include_str!("../../../assets/firstboot/hitch-firstboot.service");
+
+/// Where the ISO's package pool appears inside the chroot.
+const ISO_IN_CHROOT: &str = "/media/hitch-iso";
+const ISO_APT_LIST: &str = "etc/apt/hitch-iso.list";
+const BOOT_PACKAGES: &[&str] = &["grub-efi-amd64-signed", "shim-signed"];
+
+const STEPS: &[&str] = &[
+    "Reading the ISO",
+    "Opening the system layers",
+    "Creating the disk image",
+    "Copying the system",
+    "Removing the live session",
+    "Setting up for any PC",
+    "Building the initramfs",
+    "Installing the bootloader",
+    "Adding the first-boot service",
+    "Finishing the image",
+];
+
+#[derive(Debug, Clone)]
+pub struct UbuntuBuild {
+    pub iso: PathBuf,
+    /// The image to create (replaced if it exists).
+    pub out: PathBuf,
+    /// Scratch folder for mount points; nothing large is stored here.
+    pub work: PathBuf,
+    /// Install source id from the ISO's `install-sources.yaml` (default: the ISO's default).
+    pub source: Option<String>,
+    /// Language whose layers are added, e.g. "en".
+    pub lang: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Built {
+    pub image: PathBuf,
+    pub size_bytes: u64,
+    /// e.g. "Ubuntu 24.04.1 LTS".
+    pub system: String,
+}
+
+/// `a/b` with forward slashes on every OS (paths here are always Linux paths).
+fn join(base: &Path, rest: &str) -> PathBuf {
+    let b = base.to_string_lossy();
+    PathBuf::from(format!(
+        "{}/{}",
+        b.trim_end_matches('/'),
+        rest.trim_start_matches('/')
+    ))
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
+/// Commands that undo what the build set up, run newest first.
+#[derive(Debug, Default)]
+struct Undo {
+    actions: Vec<Cmd>,
+}
+
+impl Undo {
+    fn push(&mut self, c: Cmd) {
+        self.actions.push(c);
+    }
+
+    fn mark(&self) -> usize {
+        self.actions.len()
+    }
+
+    /// Undo down to `mark`. Every action is tried; with `strict`, the first failure is returned.
+    fn unwind_to(
+        &mut self,
+        mark: usize,
+        host: &mut dyn Host,
+        emit: &mut dyn FnMut(BuildEvent),
+        strict: bool,
+    ) -> Result<()> {
+        let mut first_err = None;
+        while self.actions.len() > mark {
+            let c = self.actions.pop().expect("len > mark");
+            if let Err(e) = host.run(&c) {
+                emit(BuildEvent::Log {
+                    line: format!("cleanup: {e:#}"),
+                }); // keep going: later actions still need to run
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+        match first_err {
+            Some(e) if strict => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
+struct Ctx<'a> {
+    host: &'a mut dyn Host,
+    emit: &'a mut dyn FnMut(BuildEvent),
+    undo: Undo,
+    step: u32,
+}
+
+impl Ctx<'_> {
+    fn step(&mut self) {
+        self.step += 1;
+        (self.emit)(BuildEvent::Step {
+            index: self.step,
+            total: STEPS.len() as u32,
+            label: STEPS[self.step as usize - 1].to_string(),
+        });
+    }
+
+    fn log(&mut self, line: impl Into<String>) {
+        (self.emit)(BuildEvent::Log { line: line.into() });
+    }
+
+    fn run(&mut self, c: Cmd) -> Result<String> {
+        self.log(format!("$ {}", c.line()));
+        self.host.run(&c)
+    }
+
+    /// Mount, and remember to unmount.
+    fn mount(&mut self, args: &[&str], target: &Path) -> Result<()> {
+        self.host.create_dir_all(target)?;
+        self.run(Cmd::new("mount").args(args).arg(s(target)))?;
+        self.undo.push(Cmd::new("umount").arg(s(target)));
+        Ok(())
+    }
+}
+
+fn chroot(root: &Path, args: &[&str]) -> Cmd {
+    Cmd::new("chroot")
+        .arg(s(root))
+        .args(args)
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .env("LC_ALL", "C")
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+}
+
+/// Build the image. On failure everything is unmounted and the partial image is removed.
+pub fn build(
+    req: &UbuntuBuild,
+    host: &mut dyn Host,
+    emit: &mut dyn FnMut(BuildEvent),
+) -> Result<Built> {
+    let mut cx = Ctx {
+        host,
+        emit,
+        undo: Undo::default(),
+        step: 0,
+    };
+    match build_inner(req, &mut cx) {
+        Ok(b) => Ok(b),
+        Err(e) => {
+            let Ctx {
+                host, emit, undo, ..
+            } = &mut cx;
+            undo.unwind_to(0, *host, *emit, false)?;
+            host.remove_file(&req.out)?;
+            Err(e)
+        }
+    }
+}
+
+fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
+    let work = &req.work;
+    let iso = join(work, "iso");
+    let root = join(work, "root");
+
+    // 1. Read the ISO.
+    cx.step();
+    cx.mount(&["-o", "loop,ro", &s(&req.iso)], &iso)?;
+    let info = cx
+        .host
+        .read_to_string(&join(&iso, ".disk/info"))?
+        .and_then(|t| IsoInfo::parse(&t));
+    let system = info
+        .as_ref()
+        .map(|i| i.name.clone())
+        .unwrap_or_else(|| "unknown casper system".into());
+    if let Some(arch) = info.as_ref().and_then(|i| i.arch.as_deref())
+        && arch != "amd64"
+    {
+        bail!("{system} is built for {arch}; Hitch builds amd64 systems only for now");
+    }
+    let casper_dir = find_casper_dir(cx.host, &iso)?;
+    let files = cx.host.read_dir(&casper_dir)?;
+    let sources = cx
+        .host
+        .read_to_string(&join(&casper_dir, "install-sources.yaml"))?;
+    let layout =
+        casper::select_layout(&files, sources.as_deref(), req.source.as_deref(), &req.lang)
+            .map_err(|e| anyhow!("{e}"))?;
+    cx.log(format!("{system}: layers {}", layout.layers.join(" + ")));
+
+    // 2. Mount the layers, stacked.
+    cx.step();
+    let mut layer_dirs = Vec::new();
+    for (i, layer) in layout.layers.iter().enumerate() {
+        let dir = join(work, &format!("layers/{i}"));
+        cx.mount(
+            &[
+                "-t",
+                "squashfs",
+                "-o",
+                "loop,ro",
+                &s(&join(&casper_dir, layer)),
+            ],
+            &dir,
+        )?;
+        layer_dirs.push(dir);
+    }
+    let system_dir = if layer_dirs.len() == 1 {
+        layer_dirs[0].clone()
+    } else {
+        // overlayfs lists the top layer first.
+        let lower: Vec<String> = layer_dirs.iter().rev().map(|d| s(d)).collect();
+        let merged = join(work, "merged");
+        let opt = format!("ro,lowerdir={}", lower.join(":"));
+        cx.mount(&["-t", "overlay", "overlay", "-o", &opt], &merged)?;
+        merged
+    };
+    let du = cx.run(
+        Cmd::new("du")
+            .args(["-sx", "--block-size=1"])
+            .arg(s(&system_dir)),
+    )?;
+    let used: u64 = du
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| anyhow!("could not read the system size from du: {du:?}"))?;
+    let size = togo::image_size_bytes(used);
+    cx.log(format!(
+        "system uses {} MiB; image will be {} MiB",
+        used >> 20,
+        size >> 20
+    ));
+
+    // 3. Create the image: GPT with an EFI partition and a root partition.
+    cx.step();
+    let out = s(&req.out);
+    cx.host.remove_file(&req.out)?;
+    cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &out]))?;
+    cx.run(
+        Cmd::new("sgdisk")
+            .arg("--clear")
+            .arg(format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB))
+            .arg("--typecode=1:ef00")
+            .arg(format!("--change-name=1:{}", togo::ESP_LABEL))
+            .arg("--new=2:0:0")
+            .arg("--typecode=2:8304")
+            .arg(format!("--change-name=2:{}", togo::ROOT_LABEL))
+            .arg(&out),
+    )?;
+    let loopdev = cx
+        .run(Cmd::new("losetup").args(["--find", "--show", "--partscan", &out]))?
+        .trim()
+        .to_string();
+    if !loopdev.starts_with("/dev/loop") {
+        bail!("losetup returned {loopdev:?}, not a loop device");
+    }
+    cx.undo.push(Cmd::new("losetup").args(["-d", &loopdev]));
+    let loop_mark = cx.undo.mark();
+    let esp_dev = format!("{loopdev}p1");
+    let root_dev = format!("{loopdev}p2");
+    let _ = cx.run(Cmd::new("udevadm").arg("settle")); // best effort; partscan is usually enough
+    cx.run(Cmd::new("mkfs.vfat").args(["-F", "32", "-n", togo::ESP_FAT_LABEL, &esp_dev]))?;
+    cx.run(Cmd::new("mkfs.ext4").args(["-q", "-F", "-L", togo::ROOT_LABEL, &root_dev]))?;
+
+    // 4. Copy the system in and prepare the chroot.
+    cx.step();
+    cx.mount(&[&root_dev], &root)?;
+    cx.run(Cmd::new("cp").args(["-a", &format!("{}/.", s(&system_dir)), &s(&root)]))?;
+    cx.mount(&[&esp_dev], &join(&root, "boot/efi"))?;
+    cx.mount(&["--bind", "/dev"], &join(&root, "dev"))?;
+    cx.mount(&["--bind", "/dev/pts"], &join(&root, "dev/pts"))?;
+    cx.mount(&["-t", "proc", "proc"], &join(&root, "proc"))?;
+    cx.mount(&["-t", "sysfs", "sysfs"], &join(&root, "sys"))?;
+    cx.mount(&["-t", "tmpfs", "tmpfs"], &join(&root, "run"))?;
+    cx.host.write_file(
+        &join(&root, "usr/sbin/policy-rc.d"),
+        togo::policy_rc_d(),
+        0o755,
+    )?;
+
+    // 5. Remove the live session.
+    cx.step();
+    let installed = installed_packages(cx, &root)?;
+    let mut remove: BTreeSet<String> = casper::LIVE_ONLY_PACKAGES
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+    if let Some(m) = &layout.manifest_remove
+        && let Some(text) = cx.host.read_to_string(&join(&casper_dir, m))?
+    {
+        remove.extend(casper::parse_manifest_remove(&text));
+    }
+    let remove: Vec<String> = remove.intersection(&installed).cloned().collect();
+    if remove.is_empty() {
+        cx.log("no live-session packages installed");
+    } else {
+        let mut args = vec!["apt-get", "purge", "-y"];
+        args.extend(remove.iter().map(String::as_str));
+        cx.run(chroot(&root, &args))?;
+    }
+    cx.host.remove_file(&join(&root, "etc/casper.conf"))?;
+
+    // 6. Portable setup.
+    cx.step();
+    let h = &mut *cx.host;
+    h.write_file(&join(&root, "etc/fstab"), &togo::fstab(), 0o644)?;
+    h.write_file(&join(&root, "etc/hostname"), "hitch\n", 0o644)?;
+    // Empty machine-id: the first boot makes a new one (hitch-firstboot does too).
+    h.write_file(&join(&root, "etc/machine-id"), "", 0o444)?;
+    h.remove_file(&join(&root, "var/lib/dbus/machine-id"))?;
+    let ssh = join(&root, "etc/ssh");
+    if h.exists(&ssh) {
+        for f in h.read_dir(&ssh)? {
+            if f.starts_with("ssh_host_") {
+                h.remove_file(&join(&ssh, &f))?;
+            }
+        }
+    }
+    h.write_file(
+        &join(&root, "etc/initramfs-tools/conf.d/hitch.conf"),
+        togo::initramfs_conf(),
+        0o644,
+    )?;
+    h.write_file(
+        &join(&root, "etc/default/grub.d/hitch.cfg"),
+        togo::grub_default(),
+        0o644,
+    )?;
+    h.write_file(
+        &join(&root, "etc/grub.d/01_hitch"),
+        togo::grub_d_script(),
+        0o755,
+    )?;
+    cx.run(chroot(&root, &["debconf-set-selections"]).stdin(togo::debconf_selections()))?;
+
+    // 7. Initramfs with generic drivers, for every installed kernel.
+    cx.step();
+    let boot = join(&root, "boot");
+    let kernels: Vec<String> = cx
+        .host
+        .read_dir(&boot)?
+        .into_iter()
+        .filter_map(|f| f.strip_prefix("vmlinuz-").map(str::to_string))
+        .collect();
+    if kernels.is_empty() {
+        bail!("the system in this ISO has no kernel in /boot");
+    }
+    for k in &kernels {
+        cx.host
+            .remove_file(&join(&boot, &format!("initrd.img-{k}")))?;
+        cx.run(chroot(&root, &["update-initramfs", "-c", "-k", k]))?;
+    }
+
+    // 8. Bootloader: signed shim + GRUB on the removable path, from the ISO's own pool.
+    cx.step();
+    let installed = installed_packages(cx, &root)?;
+    let missing: Vec<&str> = BOOT_PACKAGES
+        .iter()
+        .copied()
+        .filter(|p| !installed.contains(*p))
+        .collect();
+    if !missing.is_empty() {
+        install_from_iso(cx, &iso, &root, &missing)?;
+    }
+    for extra in [&["--bootloader-id=ubuntu"][..], &["--removable"][..]] {
+        let mut args = vec![
+            "grub-install",
+            "--target=x86_64-efi",
+            "--efi-directory=/boot/efi",
+            "--uefi-secure-boot",
+            "--no-nvram",
+        ];
+        args.extend_from_slice(extra);
+        cx.run(chroot(&root, &args))?;
+    }
+    if !cx
+        .host
+        .exists(&join(&root, "boot/efi/EFI/BOOT/BOOTX64.EFI"))
+    {
+        bail!("grub-install did not create EFI/BOOT/BOOTX64.EFI");
+    }
+    cx.run(chroot(&root, &["update-grub"]))?;
+    let cfg = cx
+        .host
+        .read_to_string(&join(&root, "boot/grub/grub.cfg"))?
+        .unwrap_or_default();
+    if !cfg.contains("hitch_root") {
+        bail!("update-grub did not pick up Hitch's GRUB settings; the drive would not boot");
+    }
+
+    // 9. First-boot service.
+    cx.step();
+    let h = &mut *cx.host;
+    h.write_file(
+        &join(&root, "usr/lib/hitch/hitch-firstboot"),
+        FIRSTBOOT_SH,
+        0o755,
+    )?;
+    let unit = "etc/systemd/system/hitch-firstboot.service";
+    h.write_file(&join(&root, unit), FIRSTBOOT_UNIT, 0o644)?;
+    h.symlink(
+        &format!("/{unit}"),
+        &join(
+            &root,
+            "etc/systemd/system/multi-user.target.wants/hitch-firstboot.service",
+        ),
+    )?;
+
+    // 10. Clean up, unmount, check the filesystem.
+    cx.step();
+    cx.host.remove_file(&join(&root, "usr/sbin/policy-rc.d"))?;
+    cx.run(chroot(&root, &["apt-get", "clean"]))?;
+    let Ctx {
+        host, emit, undo, ..
+    } = cx;
+    undo.unwind_to(loop_mark, *host, *emit, true)
+        .context("unmounting the image")?;
+    let c = Cmd::new("e2fsck").args(["-fn", &root_dev]);
+    emit(BuildEvent::Log {
+        line: format!("$ {}", c.line()),
+    });
+    host.run(&c).context("checking the new filesystem")?;
+    undo.unwind_to(0, *host, *emit, true)?;
+
+    Ok(Built {
+        image: req.out.clone(),
+        size_bytes: size,
+        system,
+    })
+}
+
+/// The casper folder: usually `casper`, sometimes `casper_<something>` (Pop!_OS).
+fn find_casper_dir(host: &mut dyn Host, iso: &Path) -> Result<PathBuf> {
+    for name in host.read_dir(iso)? {
+        if !name.starts_with("casper") {
+            continue;
+        }
+        let dir = join(iso, &name);
+        if let Ok(files) = host.read_dir(&dir)
+            && files.iter().any(|f| f.ends_with(".squashfs"))
+        {
+            return Ok(dir);
+        }
+    }
+    bail!("this ISO has no casper folder; it is not an Ubuntu-style live ISO")
+}
+
+fn installed_packages(cx: &mut Ctx, root: &Path) -> Result<BTreeSet<String>> {
+    let out = cx.run(chroot(
+        root,
+        &[
+            "dpkg-query",
+            "-W",
+            "--showformat=${db:Status-Abbrev} ${Package}\\n",
+        ],
+    ))?;
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let (status, pkg) = l.split_once(' ')?;
+            status.starts_with("ii").then(|| pkg.trim().to_string())
+        })
+        .collect())
+}
+
+/// Install packages offline from the ISO's signed package pool.
+fn install_from_iso(cx: &mut Ctx, iso: &Path, root: &Path, pkgs: &[&str]) -> Result<()> {
+    let dists = join(iso, "dists");
+    if !cx.host.exists(&dists) || !cx.host.exists(&join(iso, "pool")) {
+        bail!(
+            "the system lacks {} and the ISO has no package pool to install them from",
+            pkgs.join(", ")
+        );
+    }
+    let suites = cx.host.read_dir(&dists)?;
+    let suite = togo::pick_suite(&suites).ok_or_else(|| anyhow!("the ISO's dists/ is empty"))?;
+    let components: Vec<String> = cx
+        .host
+        .read_dir(&join(&dists, &suite))?
+        .into_iter()
+        .filter(|c| !c.contains('.') && c != "Release" && c != "InRelease")
+        .collect();
+    cx.mount(&["--bind", &s(iso)], &join(root, ISO_IN_CHROOT))?;
+    cx.host.write_file(
+        &join(root, ISO_APT_LIST),
+        &togo::iso_apt_source(ISO_IN_CHROOT, &suite, &components),
+        0o644,
+    )?;
+    let list = format!("Dir::Etc::SourceList=/{ISO_APT_LIST}");
+    let apt = |verb: &[&str]| {
+        let mut a = vec![
+            "apt-get",
+            "-o",
+            list.as_str(),
+            "-o",
+            "Dir::Etc::SourceParts=-",
+            "-o",
+            "APT::Get::List-Cleanup=0",
+        ];
+        a.extend_from_slice(verb);
+        chroot(root, &a)
+    };
+    cx.run(apt(&["update"]))?;
+    let mut install = vec!["install", "-y", "--no-install-recommends"];
+    install.extend_from_slice(pkgs);
+    cx.run(apt(&install))?;
+
+    cx.host.remove_file(&join(root, ISO_APT_LIST))?;
+    let lists = join(root, "var/lib/apt/lists");
+    if cx.host.exists(&lists) {
+        for f in cx.host.read_dir(&lists)? {
+            if f.starts_with("_media_hitch-iso") {
+                cx.host.remove_file(&join(&lists, &f))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::fake::FakeHost;
+
+    const SOURCES: &str = "- default: true\n  id: ubuntu-desktop-minimal\n  path: minimal.squashfs\n  type: fsimage-layered\n  variant: desktop\n";
+
+    fn req() -> UbuntuBuild {
+        UbuntuBuild {
+            iso: "/isos/ubuntu.iso".into(),
+            out: "/out/os.img".into(),
+            work: "/w".into(),
+            source: None,
+            lang: "en".into(),
+        }
+    }
+
+    fn host() -> FakeHost {
+        let mut h = FakeHost::default();
+        h.dir(
+            "/w/iso",
+            &[".disk", "EFI", "boot", "casper", "dists", "pool"],
+        );
+        h.dir(
+            "/w/iso/casper",
+            &[
+                "install-sources.yaml",
+                "minimal.en.squashfs",
+                "minimal.squashfs",
+                "minimal.standard.live.squashfs",
+                "vmlinuz",
+            ],
+        );
+        h.dir("/w/iso/dists", &["noble", "stable", "unstable"]);
+        h.dir(
+            "/w/iso/dists/noble",
+            &["Release", "Release.gpg", "main", "restricted"],
+        );
+        h.dir("/w/iso/pool", &["main"]);
+        h.dir(
+            "/w/root/boot",
+            &[
+                "grub",
+                "initrd.img-6.8.0-41-generic",
+                "vmlinuz-6.8.0-41-generic",
+            ],
+        );
+        h.dir("/w/root/etc/ssh", &["ssh_config", "ssh_host_ed25519_key"]);
+        h.dir(
+            "/w/root/var/lib/apt/lists",
+            &["_media_hitch-iso_dists_noble_Release", "lock"],
+        );
+        h.file(
+            "/w/iso/.disk/info",
+            "Ubuntu 24.04.1 LTS \"Noble Numbat\" - Release amd64 (20240827)",
+        );
+        h.file("/w/iso/casper/install-sources.yaml", SOURCES);
+        h.file("/w/root/etc/ssh/ssh_host_ed25519_key", "secret");
+        h.file(
+            "/w/root/var/lib/apt/lists/_media_hitch-iso_dists_noble_Release",
+            "x",
+        );
+        h.file("/w/root/boot/efi/EFI/BOOT/BOOTX64.EFI", "shim");
+        h.file(
+            "/w/root/boot/grub/grub.cfg",
+            "linux /boot/vmlinuz root=UUID=x ro ${hitch_root}",
+        );
+        h.answer("du ", "9663676416\t/w/merged\n");
+        h.answer("losetup --find", "/dev/loop7\n");
+        h.answer(
+            "chroot /w/root dpkg-query",
+            "ii  bash\nii  casper\nrc  ubiquity\nii  libc6\n",
+        );
+        h
+    }
+
+    fn run(h: &mut FakeHost) -> (Result<Built>, Vec<BuildEvent>) {
+        let mut events = Vec::new();
+        let r = build(&req(), h, &mut |e| events.push(e));
+        (r, events)
+    }
+
+    fn mounts_balanced(h: &FakeHost) {
+        let mounts = h.ran.iter().filter(|l| l.starts_with("mount ")).count();
+        let umounts = h.ran.iter().filter(|l| l.starts_with("umount ")).count();
+        assert_eq!(
+            mounts,
+            umounts,
+            "every mount is undone:\n{}",
+            h.ran.join("\n")
+        );
+    }
+
+    #[test]
+    fn builds_a_layered_ubuntu_iso() {
+        let mut h = host();
+        let (r, events) = run(&mut h);
+        let built = r.unwrap();
+        assert_eq!(built.system, "Ubuntu 24.04.1 LTS");
+        assert_eq!(built.size_bytes, togo::image_size_bytes(9663676416));
+
+        let steps = events
+            .iter()
+            .filter(|e| matches!(e, BuildEvent::Step { .. }))
+            .count();
+        assert_eq!(steps, STEPS.len());
+
+        // Layers stacked bottom-up, the live layer left out.
+        assert!(h.ran.contains(
+            &"mount -t squashfs -o loop,ro /w/iso/casper/minimal.squashfs /w/layers/0".into()
+        ));
+        assert!(h.ran.contains(
+            &"mount -t squashfs -o loop,ro /w/iso/casper/minimal.en.squashfs /w/layers/1".into()
+        ));
+        assert!(h.ran.contains(
+            &"mount -t overlay overlay -o ro,lowerdir=/w/layers/1:/w/layers/0 /w/merged".into()
+        ));
+        assert!(!h.ran.iter().any(|l| l.contains("live.squashfs")));
+
+        // Only installed live packages are purged.
+        assert!(
+            h.ran
+                .contains(&"chroot /w/root apt-get purge -y casper".into())
+        );
+
+        // Ordering that matters.
+        let pos = |p: &str| {
+            h.position(p)
+                .unwrap_or_else(|| panic!("missing `{p}`:\n{}", h.ran.join("\n")))
+        };
+        assert!(pos("sgdisk --clear") < pos("losetup --find"));
+        assert!(pos("cp -a /w/merged/. /w/root") < pos("chroot /w/root apt-get purge"));
+        assert!(pos("chroot /w/root debconf-set-selections") < pos("chroot /w/root apt-get -o"));
+        assert!(
+            pos("chroot /w/root update-initramfs -c -k 6.8.0-41-generic")
+                < pos("chroot /w/root update-grub")
+        );
+        assert!(pos("chroot /w/root grub-install") < pos("chroot /w/root update-grub"));
+        assert!(pos("umount /w/root") < pos("e2fsck -fn /dev/loop7p2"));
+        assert!(pos("e2fsck -fn /dev/loop7p2") < pos("losetup -d /dev/loop7"));
+        assert_eq!(h.ran.last().unwrap(), "umount /w/iso");
+        assert!(
+            h.ran
+                .iter()
+                .any(|l| l.contains("--removable") && l.contains("--no-nvram"))
+        );
+        assert!(!h.ran.iter().any(|l| l.contains("efibootmgr")));
+        mounts_balanced(&h);
+
+        // Files.
+        let f = |p: &str| h.files.get(p).unwrap_or_else(|| panic!("missing file {p}"));
+        assert_eq!(f("/w/root/etc/fstab"), &togo::fstab());
+        assert_eq!(f("/w/root/etc/machine-id"), "");
+        assert_eq!(h.modes["/w/root/etc/grub.d/01_hitch"], 0o755);
+        assert_eq!(h.modes["/w/root/usr/lib/hitch/hitch-firstboot"], 0o755);
+        assert!(f("/w/root/usr/lib/hitch/hitch-firstboot").starts_with("#!/bin/bash"));
+        assert_eq!(
+            h.links["/w/root/etc/systemd/system/multi-user.target.wants/hitch-firstboot.service"],
+            "/etc/systemd/system/hitch-firstboot.service"
+        );
+        assert!(!h.files.contains_key("/w/root/etc/ssh/ssh_host_ed25519_key"));
+        assert!(!h.files.contains_key("/w/root/usr/sbin/policy-rc.d"));
+        assert!(!h.files.contains_key("/w/root/etc/apt/hitch-iso.list"));
+        assert!(
+            !h.files
+                .contains_key("/w/root/var/lib/apt/lists/_media_hitch-iso_dists_noble_Release")
+        );
+    }
+
+    #[test]
+    fn iso_pool_installs_only_missing_boot_packages() {
+        let mut h = host();
+        run(&mut h).0.unwrap();
+        assert!(h.ran.contains(
+            &"chroot /w/root apt-get -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 install -y --no-install-recommends grub-efi-amd64-signed shim-signed".into()
+        ));
+
+        let mut h = host();
+        h.outputs.retain(|(p, _)| !p.contains("dpkg-query"));
+        h.answer(
+            "chroot /w/root dpkg-query",
+            "ii  grub-efi-amd64-signed\nii  shim-signed\n",
+        );
+        run(&mut h).0.unwrap();
+        assert!(!h.ran.iter().any(|l| l.contains("apt-get -o")));
+    }
+
+    #[test]
+    fn failure_unmounts_everything_and_removes_the_image() {
+        let mut h = host();
+        h.file("/out/os.img", "partial");
+        h.fail_on = Some("chroot /w/root update-grub".into());
+        let (r, events) = run(&mut h);
+        assert!(r.unwrap_err().to_string().contains("update-grub"));
+        mounts_balanced(&h);
+        let detach = h
+            .position("losetup -d /dev/loop7")
+            .expect("loop device detached");
+        assert!(h.position("umount /w/root").unwrap() < detach);
+        assert_eq!(h.ran.last().unwrap(), "umount /w/iso");
+        assert!(!h.files.contains_key("/out/os.img"));
+        assert!(!events.iter().any(|e| matches!(e, BuildEvent::Done { .. })));
+    }
+
+    #[test]
+    fn refuses_a_grub_config_without_hitch_settings() {
+        let mut h = host();
+        h.file(
+            "/w/root/boot/grub/grub.cfg",
+            "linux /boot/vmlinuz root=UUID=x ro",
+        );
+        let err = run(&mut h).0.unwrap_err().to_string();
+        assert!(err.contains("would not boot"), "{err}");
+        mounts_balanced(&h);
+    }
+
+    #[test]
+    fn refuses_non_amd64_and_non_casper_isos() {
+        let mut h = host();
+        h.file(
+            "/w/iso/.disk/info",
+            "Ubuntu 24.04 LTS \"Noble Numbat\" - Release arm64 (20240423)",
+        );
+        assert!(run(&mut h).0.unwrap_err().to_string().contains("arm64"));
+        mounts_balanced(&h);
+
+        let mut h = host();
+        h.dir("/w/iso", &[".disk", "EFI", "live"]);
+        assert!(
+            run(&mut h)
+                .0
+                .unwrap_err()
+                .to_string()
+                .contains("no casper folder")
+        );
+        mounts_balanced(&h);
+    }
+}

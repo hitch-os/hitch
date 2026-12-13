@@ -3,9 +3,10 @@
 # Runs once, as root, from hitch-firstboot.service, then disables itself.
 #
 # 1. New identity: machine-id, SSH host keys, hostname.
-# 2. Grow the root partition and filesystem to fill the drive.
-# 3. Create the user account from the EFI partition's hitch/firstboot.conf, if any.
-# 4. Delete the config (it holds a password hash) and disable this service.
+# 2. Pin fstab to this drive's own PARTUUIDs (the image names partitions by label).
+# 3. Grow the root partition and filesystem to fill the drive.
+# 4. Create the user account from the EFI partition's hitch/firstboot.conf, if any.
+# 5. Delete the config (it holds a password hash) and disable this service.
 #
 # firstboot.conf is plain `key=value` lines (no shell evaluation):
 #   hostname=lab-3
@@ -47,6 +48,7 @@ valid_username() { [[ $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
 valid_hostname() { [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; }
 valid_hash() { [[ $1 =~ ^\$(6|5|y|2b)\$[^:[:space:]]+$ ]]; }
 valid_full_name() { [[ $1 != *[:,$'\n']* ]]; }
+valid_partuuid() { [[ $1 =~ ^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$ ]]; }
 
 # --- steps ------------------------------------------------------------------
 
@@ -84,6 +86,34 @@ set_hostname() {
         sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$name/" /etc/hosts
     else
         printf '127.0.1.1\t%s\n' "$name" >> /etc/hosts
+    fi
+}
+
+# Point fstab's hitch-root and hitch-esp label entries at the given PARTUUIDs.
+rewrite_fstab() {
+    local fstab=$1 root_uuid=$2 esp_uuid=$3
+    if ! valid_partuuid "$root_uuid" || ! valid_partuuid "$esp_uuid"; then
+        return 1
+    fi
+    sed -i -e "s|^PARTLABEL=hitch-root\([[:space:]]\)|PARTUUID=$root_uuid\1|" \
+        -e "s|^PARTLABEL=hitch-esp\([[:space:]]\)|PARTUUID=$esp_uuid\1|" "$fstab"
+}
+
+# Every drive Hitch writes has the same partition labels but its own GPT GUIDs. Switch
+# fstab to this drive's GUIDs, so two Hitch drives in one PC never mount each other.
+pin_fstab() {
+    local fstab=/etc/fstab src dev disk esp root_uuid esp_uuid=""
+    grep -q '^PARTLABEL=hitch-' "$fstab" 2>/dev/null || return 0
+    src=$(findmnt -no SOURCE /) || return 0
+    dev=$(readlink -f "$src")
+    disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
+    root_uuid=$(lsblk -no PARTUUID "$dev")
+    esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
+    [[ -n $esp ]] && esp_uuid=$(lsblk -no PARTUUID "$esp")
+    if rewrite_fstab "$fstab" "$root_uuid" "$esp_uuid"; then
+        log "fstab now uses this drive's PARTUUIDs"
+    else
+        log "could not read this drive's PARTUUIDs; fstab keeps the partition labels"
     fi
 }
 
@@ -178,6 +208,7 @@ main() {
 
     new_identity
     set_hostname
+    pin_fstab
     grow_root
     create_user
     cleanup "$conf"
