@@ -1,10 +1,11 @@
 [workspace]
 resolver = "3"
-# More crates join as they are written: hitch-gui, hitch-cli.
+# More crates join as they are written: hitch-cli.
 members = [
     "crates/hitch-core",
     "crates/hitch-helper",
     "crates/hitch-builder",
+    "crates/hitch-gui",
 ]
 
 [workspace.package]

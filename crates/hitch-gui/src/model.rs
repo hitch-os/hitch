@@ -1,0 +1,534 @@
+//! The wizard's state and rules, without any UI: what may be picked, when "Next" is allowed,
+//! and the plan plus per-drive firstboot.conf files it produces. The helper re-checks all of
+//! it; these checks only keep the user from reaching a dead end.
+
+use hitch_core::catalog::Family;
+use hitch_core::firstboot::{self, Account, FirstbootConf};
+use hitch_core::plan::{AccountRow, AccountsMode, InstallMode, InstallPlan};
+use hitch_core::{Catalog, CatalogEntry, Drive, DriveId, MIN_TARGET_BYTES};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    System,
+    Drives,
+    Options,
+    Review,
+    Progress,
+    Done,
+}
+
+impl Screen {
+    /// The four steps shown in the header; Progress and Done have none.
+    pub const STEPS: [(Screen, &'static str); 4] = [
+        (Screen::System, "System"),
+        (Screen::Drives, "Drives"),
+        (Screen::Options, "Options"),
+        (Screen::Review, "Review"),
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Linux,
+    Windows,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    Download,
+    Iso(Option<PathBuf>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Accounts {
+    AskOnFirstBoot,
+    SameForAll,
+    PerDrive,
+}
+
+impl Accounts {
+    pub const ALL: [(Accounts, &'static str); 3] = [
+        (Accounts::AskOnFirstBoot, "Ask on first start"),
+        (Accounts::SameForAll, "Same for all drives"),
+        (Accounts::PerDrive, "One per drive"),
+    ];
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RowInput {
+    pub username: String,
+    pub password: String,
+}
+
+/// Why a drive can't be picked, or `None` if it can.
+pub fn drive_blocker(d: &Drive) -> Option<&'static str> {
+    if d.is_system_disk {
+        Some("Running this PC's system — can't be selected")
+    } else if d.size_bytes < MIN_TARGET_BYTES {
+        Some("Too small — needs at least 16 GB")
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Wizard {
+    pub catalog: Catalog,
+    pub screen: Screen,
+    pub tab: Tab,
+    pub search: String,
+    pub picked: Option<String>,
+    pub source: Source,
+    pub drives: Vec<Drive>,
+    /// In the order the user picked them; computer names follow this order.
+    pub selected: Vec<DriveId>,
+    pub mode: InstallMode,
+    pub accounts: Accounts,
+    pub username: String,
+    pub password: String,
+    pub force_change: bool,
+    pub admin: bool,
+    pub rows: Vec<RowInput>,
+    /// "lab" becomes lab-1, lab-2, ... (just "lab" for one drive). Empty: the distro's default.
+    pub hostname_base: String,
+    pub backed_up: bool,
+}
+
+impl Wizard {
+    pub fn new(catalog: Catalog) -> Self {
+        Wizard {
+            catalog,
+            screen: Screen::System,
+            tab: Tab::Linux,
+            search: String::new(),
+            picked: None,
+            source: Source::Download,
+            drives: Vec::new(),
+            selected: Vec::new(),
+            mode: InstallMode::Portable,
+            accounts: Accounts::AskOnFirstBoot,
+            username: String::new(),
+            password: String::new(),
+            force_change: true,
+            admin: true,
+            rows: Vec::new(),
+            hostname_base: String::new(),
+            backed_up: false,
+        }
+    }
+
+    pub fn entries(&self) -> Vec<&CatalogEntry> {
+        let q = self.search.trim().to_lowercase();
+        self.catalog
+            .entries
+            .iter()
+            .filter(|e| (e.family == Family::Windows) == (self.tab == Tab::Windows))
+            .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
+            .collect()
+    }
+
+    pub fn picked_entry(&self) -> Option<&CatalogEntry> {
+        self.picked.as_deref().and_then(|id| self.catalog.get(id))
+    }
+
+    pub fn pick(&mut self, id: &str) {
+        if let Some(e) = self.catalog.get(id) {
+            // Windows To Go only ever comes from the user's own ISO.
+            if e.family == Family::Windows && self.source == Source::Download {
+                self.source = Source::Iso(None);
+            }
+            self.picked = Some(id.to_string());
+        }
+    }
+
+    pub fn can_download(&self) -> bool {
+        self.picked_entry()
+            .is_none_or(|e| e.family != Family::Windows)
+    }
+
+    /// Replace the drive list (drives come and go); drop selections that are gone.
+    pub fn set_drives(&mut self, drives: Vec<Drive>) {
+        self.selected.retain(|id| {
+            drives
+                .iter()
+                .any(|d| &d.id == id && drive_blocker(d).is_none())
+        });
+        self.drives = drives;
+        self.sync_rows();
+    }
+
+    pub fn is_selected(&self, id: &DriveId) -> bool {
+        self.selected.contains(id)
+    }
+
+    pub fn toggle(&mut self, id: &DriveId) {
+        if let Some(i) = self.selected.iter().position(|s| s == id) {
+            self.selected.remove(i);
+        } else if self
+            .drives
+            .iter()
+            .any(|d| &d.id == id && drive_blocker(d).is_none())
+        {
+            self.selected.push(id.clone());
+        }
+        self.backed_up = false; // the set of drives to erase changed
+        self.sync_rows();
+    }
+
+    pub fn usb_drives(&self) -> Vec<&Drive> {
+        self.drives.iter().filter(|d| !d.is_internal()).collect()
+    }
+
+    pub fn internal_drives(&self) -> Vec<&Drive> {
+        self.drives.iter().filter(|d| d.is_internal()).collect()
+    }
+
+    pub fn select_all_usb(&mut self) {
+        let ids: Vec<DriveId> = self
+            .usb_drives()
+            .into_iter()
+            .filter(|d| drive_blocker(d).is_none())
+            .map(|d| d.id.clone())
+            .collect();
+        for id in ids {
+            if !self.selected.contains(&id) {
+                self.selected.push(id);
+            }
+        }
+        self.backed_up = false;
+        self.sync_rows();
+    }
+
+    pub fn selected_drives(&self) -> Vec<&Drive> {
+        self.selected
+            .iter()
+            .filter_map(|id| self.drives.iter().find(|d| &d.id == id))
+            .collect()
+    }
+
+    fn sync_rows(&mut self) {
+        self.rows
+            .resize_with(self.selected.len(), RowInput::default);
+    }
+
+    /// Computer name for the n-th selected drive (1-based).
+    pub fn hostname_for(&self, n: usize) -> Option<String> {
+        let base = self.hostname_base.trim();
+        if base.is_empty() {
+            None
+        } else if self.selected.len() == 1 {
+            Some(base.to_string())
+        } else {
+            Some(format!("{base}-{n}"))
+        }
+    }
+
+    /// What stops "Next" on the current screen, in words for the user.
+    pub fn blocker(&self) -> Option<String> {
+        match self.screen {
+            Screen::System => {
+                if self.picked.is_none() {
+                    return Some("Pick a system first.".into());
+                }
+                if self.source == Source::Iso(None) {
+                    return Some("Choose the ISO file to use.".into());
+                }
+                None
+            }
+            Screen::Drives => self
+                .selected
+                .is_empty()
+                .then(|| "Pick at least one drive.".into()),
+            Screen::Options => self.options_blocker(),
+            Screen::Review => {
+                (!self.backed_up).then(|| "Confirm that you've backed up these drives.".into())
+            }
+            Screen::Progress | Screen::Done => None,
+        }
+    }
+
+    fn options_blocker(&self) -> Option<String> {
+        if let Some(n) = self.hostname_for(self.selected.len().max(1))
+            && !firstboot::valid_hostname(&n)
+        {
+            return Some("Computer names may use letters, digits and '-'.".into());
+        }
+        let user = |u: &str, p: &str| -> Option<String> {
+            if !firstboot::valid_username(u) {
+                Some(format!(
+                    "\"{u}\" can't be a username: use lowercase letters, digits, '-' or '_'."
+                ))
+            } else if p.is_empty() {
+                Some(format!("Set a password for {u}."))
+            } else {
+                None
+            }
+        };
+        match self.accounts {
+            Accounts::AskOnFirstBoot => None,
+            Accounts::SameForAll => user(&self.username, &self.password),
+            Accounts::PerDrive => self
+                .rows
+                .iter()
+                .find_map(|r| user(&r.username, &r.password)),
+        }
+    }
+
+    pub fn next(&mut self) {
+        if self.blocker().is_some() {
+            return;
+        }
+        self.screen = match self.screen {
+            Screen::System => Screen::Drives,
+            Screen::Drives => Screen::Options,
+            Screen::Options => Screen::Review,
+            Screen::Review => Screen::Progress,
+            s => s,
+        };
+    }
+
+    pub fn back(&mut self) {
+        self.screen = match self.screen {
+            Screen::Drives => Screen::System,
+            Screen::Options => Screen::Drives,
+            Screen::Review => Screen::Options,
+            s => s,
+        };
+    }
+
+    /// The validated plan and one firstboot.conf per selected drive, in the same order.
+    /// Passwords are hashed here and never kept in the plan.
+    pub fn build_plan(&self) -> Result<(InstallPlan, Vec<FirstbootConf>), String> {
+        let entry = self.picked_entry().ok_or("no system picked")?;
+        let hash = |p: &str| firstboot::hash_password(p).map_err(|e| e.to_string());
+        let n = self.selected.len();
+        let mut confs = Vec::with_capacity(n);
+        let mut rows = Vec::new();
+        let same_hash = match self.accounts {
+            Accounts::SameForAll => Some(hash(&self.password)?),
+            _ => None,
+        };
+        for i in 0..n {
+            let hostname = self.hostname_for(i + 1);
+            let account = match self.accounts {
+                Accounts::AskOnFirstBoot => None,
+                Accounts::SameForAll => Some((self.username.clone(), same_hash.clone().unwrap())),
+                Accounts::PerDrive => {
+                    let r = &self.rows[i];
+                    let h = hash(&r.password)?;
+                    rows.push(AccountRow {
+                        username: r.username.clone(),
+                        password_hash: h.clone(),
+                        hostname: hostname.clone(),
+                    });
+                    Some((r.username.clone(), h))
+                }
+            };
+            let conf = FirstbootConf {
+                hostname,
+                account: account.map(|(username, password_hash)| Account {
+                    username,
+                    full_name: None,
+                    password_hash,
+                    admin: self.admin,
+                    force_password_change: self.force_change,
+                }),
+            };
+            conf.render().map_err(|e| e.to_string())?; // refuse anything the drive would reject
+            confs.push(conf);
+        }
+        let accounts = match self.accounts {
+            Accounts::AskOnFirstBoot => AccountsMode::AskOnFirstBoot,
+            Accounts::SameForAll => AccountsMode::SameForAll {
+                username: self.username.clone(),
+                password_hash: same_hash.unwrap(),
+                force_change: self.force_change,
+            },
+            Accounts::PerDrive => AccountsMode::PerDrive { rows },
+        };
+        let plan = InstallPlan {
+            catalog_id: entry.id.clone(),
+            iso_path: match &self.source {
+                Source::Iso(p) => p.as_ref().map(|p| p.display().to_string()),
+                Source::Download => None,
+            },
+            targets: self.selected.clone(),
+            mode: self.mode,
+            accounts,
+            hostname_pattern: (!self.hostname_base.trim().is_empty()).then(|| {
+                if n == 1 {
+                    self.hostname_base.trim().to_string()
+                } else {
+                    format!("{}-{{n}}", self.hostname_base.trim())
+                }
+            }),
+        };
+        // Downloads are not wired up yet, so only the ISO requirement is waived for them.
+        match plan.validate(&self.catalog, &self.drives) {
+            Ok(()) => {}
+            Err(hitch_core::plan::PlanError::IsoRequired) if self.source == Source::Download => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        Ok((plan, confs))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use hitch_core::Bus;
+
+    pub fn catalog() -> Catalog {
+        Catalog::from_toml(include_str!("../../../catalog/catalog.toml")).unwrap()
+    }
+
+    pub fn drive(id: &str, gb: u64, bus: Bus, system: bool) -> Drive {
+        Drive {
+            id: DriveId(id.into()),
+            model: format!("Drive {id}"),
+            size_bytes: gb * 1_000_000_000,
+            bus,
+            removable: bus == Bus::Usb,
+            is_system_disk: system,
+            mountpoints: vec![],
+            warnings: vec![],
+        }
+    }
+
+    fn wizard() -> Wizard {
+        let mut w = Wizard::new(catalog());
+        w.set_drives(vec![
+            drive("/dev/sdb", 64, Bus::Usb, false),
+            drive("/dev/sdc", 128, Bus::Usb, false),
+            drive("/dev/sdd", 8, Bus::Usb, false),
+            drive("/dev/nvme0n1", 1000, Bus::Nvme, true),
+        ]);
+        w
+    }
+
+    #[test]
+    fn walks_the_steps_only_when_each_is_complete() {
+        let mut w = wizard();
+        w.next();
+        assert_eq!(w.screen, Screen::System, "nothing picked yet");
+        w.pick("ubuntu-26.04-desktop");
+        w.next();
+        assert_eq!(w.screen, Screen::Drives);
+        w.next();
+        assert_eq!(w.screen, Screen::Drives, "no drive yet");
+        w.toggle(&DriveId("/dev/sdb".into()));
+        w.next();
+        w.next();
+        assert_eq!(w.screen, Screen::Review);
+        w.next();
+        assert_eq!(w.screen, Screen::Review, "backup not confirmed");
+        w.backed_up = true;
+        w.next();
+        assert_eq!(w.screen, Screen::Progress);
+    }
+
+    #[test]
+    fn system_and_small_drives_can_never_be_selected() {
+        let mut w = wizard();
+        w.toggle(&DriveId("/dev/nvme0n1".into()));
+        w.toggle(&DriveId("/dev/sdd".into()));
+        w.toggle(&DriveId("/dev/sdz".into()));
+        assert!(w.selected.is_empty());
+        w.select_all_usb();
+        assert_eq!(
+            w.selected,
+            vec![DriveId("/dev/sdb".into()), DriveId("/dev/sdc".into())]
+        );
+    }
+
+    #[test]
+    fn unplugged_drives_drop_out_of_the_selection() {
+        let mut w = wizard();
+        w.select_all_usb();
+        w.backed_up = true;
+        w.set_drives(vec![drive("/dev/sdc", 128, Bus::Usb, false)]);
+        assert_eq!(w.selected, vec![DriveId("/dev/sdc".into())]);
+        assert_eq!(w.rows.len(), 1);
+    }
+
+    #[test]
+    fn changing_drives_asks_for_the_backup_again() {
+        let mut w = wizard();
+        w.toggle(&DriveId("/dev/sdb".into()));
+        w.backed_up = true;
+        w.toggle(&DriveId("/dev/sdc".into()));
+        assert!(!w.backed_up);
+    }
+
+    #[test]
+    fn computer_names_follow_the_pick_order() {
+        let mut w = wizard();
+        w.hostname_base = "lab".into();
+        w.toggle(&DriveId("/dev/sdb".into()));
+        assert_eq!(w.hostname_for(1).as_deref(), Some("lab"));
+        w.toggle(&DriveId("/dev/sdc".into()));
+        assert_eq!(w.hostname_for(2).as_deref(), Some("lab-2"));
+        w.hostname_base = "bad name".into();
+        w.screen = Screen::Options;
+        assert!(w.blocker().is_some());
+    }
+
+    #[test]
+    fn accounts_are_checked_before_review() {
+        let mut w = wizard();
+        w.select_all_usb();
+        w.screen = Screen::Options;
+        w.accounts = Accounts::SameForAll;
+        w.username = "Student".into();
+        assert!(w.blocker().unwrap().contains("can't be a username"));
+        w.username = "student".into();
+        assert!(w.blocker().unwrap().contains("password"));
+        w.password = "pw".into();
+        assert_eq!(w.blocker(), None);
+        w.accounts = Accounts::PerDrive;
+        assert!(w.blocker().is_some(), "rows are empty");
+    }
+
+    #[test]
+    fn plan_hashes_passwords_and_gives_each_drive_its_config() {
+        let mut w = wizard();
+        w.pick("ubuntu-26.04-desktop");
+        w.select_all_usb();
+        w.hostname_base = "lab".into();
+        w.accounts = Accounts::PerDrive;
+        w.rows[0] = RowInput {
+            username: "amina".into(),
+            password: "one".into(),
+        };
+        w.rows[1] = RowInput {
+            username: "rafi".into(),
+            password: "two".into(),
+        };
+        let (plan, confs) = w.build_plan().unwrap();
+        assert_eq!(plan.targets.len(), 2);
+        assert_eq!(plan.hostname_pattern.as_deref(), Some("lab-{n}"));
+        assert_eq!(confs[1].hostname.as_deref(), Some("lab-2"));
+        let a = confs[0].account.as_ref().unwrap();
+        assert_eq!(a.username, "amina");
+        assert!(a.password_hash.starts_with("$6$"));
+        let text = confs[0].render().unwrap();
+        assert!(
+            !text.contains("one\n"),
+            "the plain password never reaches a drive"
+        );
+    }
+
+    #[test]
+    fn windows_needs_an_iso() {
+        let mut w = Wizard::new(catalog());
+        w.tab = Tab::Windows;
+        let id = w.entries().first().map(|e| e.id.clone());
+        if let Some(id) = id {
+            w.pick(&id);
+            assert!(!w.can_download());
+            assert_eq!(w.source, Source::Iso(None));
+            assert!(w.blocker().unwrap().contains("ISO"));
+        }
+    }
+}

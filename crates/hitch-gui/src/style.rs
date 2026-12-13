@@ -1,0 +1,301 @@
+//! Colours and widget styles, from the brand (`assets/brand/README.md`) and the mockups.
+
+use iced::widget::{button, checkbox, container, scrollable, text_input};
+use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font};
+
+pub const INK: Color = rgb(0x18181B);
+pub const PAPER: Color = rgb(0xF7F7F5);
+pub const TEAL: Color = rgb(0x0F766E);
+pub const TEAL_DARK: Color = rgb(0x115E59);
+pub const TEAL_TINT: Color = rgb(0xE6F2F1);
+pub const WHITE: Color = rgb(0xFFFFFF);
+pub const BORDER: Color = rgb(0xE4E4E0);
+pub const DASHED: Color = rgb(0xC9C9C3);
+pub const MUTED: Color = rgb(0x5B5B66);
+pub const FAINT: Color = rgb(0x6B6B75);
+pub const TRACK: Color = rgb(0xECECE8);
+pub const DANGER: Color = rgb(0xB42318);
+pub const DANGER_TINT: Color = rgb(0xFDECEA);
+pub const WARN_TINT: Color = rgb(0xFEF6E7);
+
+pub const fn rgb(hex: u32) -> Color {
+    Color::from_rgb8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+pub const SEMIBOLD: Font = Font {
+    weight: font::Weight::Semibold,
+    ..Font::DEFAULT
+};
+pub const MEDIUM: Font = Font {
+    weight: font::Weight::Medium,
+    ..Font::DEFAULT
+};
+
+/// Pastel card colour and its strong "selected" colour, per distro. Names only, no logos.
+pub fn card_colours(catalog_id: &str) -> (Color, Color) {
+    let table: [(&str, u32, u32); 9] = [
+        ("ubuntu", 0xF8DACB, 0xE95420),
+        ("fedora", 0xD4E7F6, 0x3A8FD6),
+        ("linuxmint", 0xDDEDCB, 0x559A2B),
+        ("zorin", 0xCFEAFA, 0x168ED0),
+        ("popos", 0xCFEBEF, 0x1C96A5),
+        ("cachyos", 0xC9EAE2, 0x0E9479),
+        ("nixos", 0xD9E1F3, 0x5277C3),
+        ("bazzite", 0xE3D9FA, 0x8B5CF6),
+        ("windows", 0xDCE6F0, 0x2B6CB0),
+    ];
+    table
+        .iter()
+        .find(|(p, _, _)| catalog_id.starts_with(p))
+        .map(|&(_, bg, sel)| (rgb(bg), rgb(sel)))
+        .unwrap_or((rgb(0xE7E7E3), INK))
+}
+
+fn radius(r: f32) -> Border {
+    Border {
+        radius: r.into(),
+        ..Border::default()
+    }
+}
+
+pub fn page(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(PAPER)),
+        text_color: Some(INK),
+        ..container::Style::default()
+    }
+}
+
+pub fn panel(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(WHITE)),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 14.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+pub fn tinted(bg: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(bg)),
+        border: radius(10.0),
+        ..container::Style::default()
+    }
+}
+
+pub fn dashed(_: &Theme) -> container::Style {
+    container::Style {
+        border: Border {
+            color: DASHED,
+            width: 1.5,
+            radius: 10.0.into(),
+        },
+        text_color: Some(MUTED),
+        ..container::Style::default()
+    }
+}
+
+pub fn chip(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color { a: 0.85, ..WHITE })),
+        border: radius(6.0),
+        text_color: Some(INK),
+        ..container::Style::default()
+    }
+}
+
+pub fn segment_track(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(TRACK)),
+        border: radius(10.0),
+        ..container::Style::default()
+    }
+}
+
+/// The distro cards on the first screen.
+pub fn card(
+    bg: Color,
+    sel: Color,
+    selected: bool,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| {
+        let base = if selected { sel } else { bg };
+        let background = match (selected, status) {
+            (false, button::Status::Hovered) => Color { a: 0.8, ..base },
+            _ => base,
+        };
+        button::Style {
+            background: Some(Background::Color(background)),
+            text_color: if selected { WHITE } else { INK },
+            border: radius(14.0),
+            ..button::Style::default()
+        }
+    }
+}
+
+pub fn primary(_: &Theme, status: button::Status) -> button::Style {
+    let bg = match status {
+        button::Status::Hovered | button::Status::Pressed => TEAL_DARK,
+        button::Status::Disabled => Color { a: 0.4, ..TEAL },
+        button::Status::Active => TEAL,
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: WHITE,
+        border: radius(10.0),
+        ..button::Style::default()
+    }
+}
+
+pub fn danger(_: &Theme, status: button::Status) -> button::Style {
+    let bg = match status {
+        button::Status::Disabled => Color { a: 0.35, ..DANGER },
+        _ => DANGER,
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: WHITE,
+        border: radius(10.0),
+        ..button::Style::default()
+    }
+}
+
+pub fn secondary(_: &Theme, status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(match status {
+            button::Status::Hovered => TRACK,
+            _ => WHITE,
+        })),
+        text_color: INK,
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 10.0.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+pub fn link(_: &Theme, status: button::Status) -> button::Style {
+    button::Style {
+        background: None,
+        text_color: match status {
+            button::Status::Hovered => TEAL_DARK,
+            _ => TEAL,
+        },
+        ..button::Style::default()
+    }
+}
+
+/// A segment of the Linux / Windows To Go switch.
+pub fn segment(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, _| button::Style {
+        background: active.then_some(Background::Color(WHITE)),
+        text_color: if active { INK } else { MUTED },
+        border: radius(8.0),
+        shadow: if active {
+            Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.08),
+                offset: Vector::new(0.0, 1.0),
+                blur_radius: 2.0,
+            }
+        } else {
+            Shadow::default()
+        },
+        ..button::Style::default()
+    }
+}
+
+/// A selectable option box (radio-like rows: source, install mode, build method).
+pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| button::Style {
+        background: Some(Background::Color(if selected {
+            TEAL_TINT
+        } else if status == button::Status::Hovered {
+            PAPER
+        } else {
+            WHITE
+        })),
+        text_color: INK,
+        border: Border {
+            color: if selected { TEAL } else { BORDER },
+            width: if selected { 1.5 } else { 1.0 },
+            radius: 10.0.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+/// A drive row; `blocked` rows are greyed out and can't be pressed.
+pub fn drive_row(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_, status| button::Style {
+        background: Some(Background::Color(match (selected, status) {
+            (true, _) => TEAL_TINT,
+            (false, button::Status::Hovered) => PAPER,
+            (false, button::Status::Disabled) => rgb(0xF3F3F0),
+            _ => WHITE,
+        })),
+        text_color: if status == button::Status::Disabled {
+            FAINT
+        } else {
+            INK
+        },
+        border: Border {
+            color: if selected { TEAL } else { BORDER },
+            width: if selected { 1.5 } else { 1.0 },
+            radius: 12.0.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
+    text_input::Style {
+        background: Background::Color(WHITE),
+        border: Border {
+            color: match status {
+                text_input::Status::Focused { .. } => TEAL,
+                _ => BORDER,
+            },
+            width: 1.0,
+            radius: 9.0.into(),
+        },
+        icon: MUTED,
+        placeholder: rgb(0x9A9AA3),
+        value: INK,
+        selection: Color { a: 0.25, ..TEAL },
+    }
+}
+
+pub fn check(_: &Theme, status: checkbox::Status) -> checkbox::Style {
+    let on = match status {
+        checkbox::Status::Active { is_checked }
+        | checkbox::Status::Hovered { is_checked }
+        | checkbox::Status::Disabled { is_checked } => is_checked,
+    };
+    checkbox::Style {
+        background: Background::Color(if on { TEAL } else { WHITE }),
+        icon_color: WHITE,
+        border: Border {
+            color: if on { TEAL } else { DASHED },
+            width: 1.5,
+            radius: 4.0.into(),
+        },
+        text_color: Some(INK),
+    }
+}
+
+/// Thin, quiet scrollbars that sit beside the content, not on it.
+pub fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
+    let mut s = scrollable::default(theme, status);
+    for rail in [&mut s.vertical_rail, &mut s.horizontal_rail] {
+        rail.background = None;
+        rail.border = Border::default();
+        rail.scroller.border = radius(3.0);
+        rail.scroller.background = Background::Color(DASHED);
+    }
+    s
+}

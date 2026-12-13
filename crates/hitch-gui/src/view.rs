@@ -1,0 +1,1161 @@
+//! The six screens, laid out like the mockups (1100×640).
+
+use crate::model::{Accounts, Screen, Source, Tab, drive_blocker};
+use crate::progress::DriveState;
+use crate::style::{self, BORDER, FAINT, INK, MEDIUM, MUTED, SEMIBOLD, TEAL, WHITE};
+use crate::{App, Message};
+use hitch_core::{Drive, InstallMode, SecureBoot};
+use iced::widget::{
+    Column, Row, button, checkbox, column, container, progress_bar, row, scrollable, space, svg,
+    text, text_input,
+};
+use iced::{Alignment, Element, Length, Padding};
+
+const WORDMARK: &[u8] = include_bytes!("../../../assets/brand/wordmark/hitch-wordmark-ink.svg");
+
+type E<'a> = Element<'a, Message>;
+
+pub fn view(app: &App) -> E<'_> {
+    let w = &app.wizard;
+    let body = match w.screen {
+        Screen::System => system(app),
+        Screen::Drives => drives(app),
+        Screen::Options => options(app),
+        Screen::Review => review(app),
+        Screen::Progress => progress(app),
+        Screen::Done => done(app),
+    };
+    container(column![header(app), body].height(Length::Fill))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(style::page)
+        .into()
+}
+
+fn scroll<'a>(content: impl Into<E<'a>>) -> scrollable::Scrollable<'a, Message> {
+    scrollable(content)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new()
+                .width(6)
+                .scroller_width(6)
+                .spacing(10),
+        ))
+        .style(style::scroll)
+}
+
+fn wordmark() -> E<'static> {
+    svg(svg::Handle::from_memory(WORDMARK))
+        .width(64)
+        .height(23)
+        .into()
+}
+
+fn header(app: &App) -> E<'_> {
+    let current = app.wizard.screen;
+    let mut steps = Row::new().spacing(28).align_y(Alignment::End);
+    if !matches!(current, Screen::Progress | Screen::Done) {
+        for (i, (s, label)) in Screen::STEPS.iter().enumerate() {
+            let on = *s == current;
+            let item = row![
+                text(format!("{}", i + 1))
+                    .size(13)
+                    .font(MEDIUM)
+                    .color(FAINT),
+                text(*label)
+                    .size(13)
+                    .font(if on { SEMIBOLD } else { style::MEDIUM })
+                    .color(if on { INK } else { FAINT }),
+            ]
+            .spacing(6);
+            let underline = container(space())
+                .width(Length::Fill)
+                .height(2)
+                .style(move |_| container::Style {
+                    background: on.then_some(TEAL.into()),
+                    ..container::Style::default()
+                });
+            steps = steps.push(column![item, underline].spacing(6).width(Length::Shrink));
+        }
+    }
+    let mut right = Row::new().spacing(10).align_y(Alignment::Center);
+    if app.demo {
+        right = right.push(
+            container(text("Demo — no drive is touched").size(12).font(MEDIUM))
+                .padding([4, 10])
+                .style(style::tinted(style::WARN_TINT)),
+        );
+    }
+    row![
+        row![wordmark(), steps].spacing(40).align_y(Alignment::End),
+        space::horizontal(),
+        right
+    ]
+    .align_y(Alignment::End)
+    .padding(Padding::from([22, 28]).bottom(0))
+    .into()
+}
+
+fn title<'a>(h: impl text::IntoFragment<'a>, sub: impl text::IntoFragment<'a>) -> E<'a> {
+    column![
+        text(h).size(26).font(SEMIBOLD),
+        text(sub).size(14).color(MUTED),
+    ]
+    .spacing(4)
+    .into()
+}
+
+fn context_line(app: &App) -> String {
+    let w = &app.wizard;
+    let name = w.picked_entry().map(|e| e.name.as_str()).unwrap_or("");
+    match w.selected.len() {
+        0 => name.to_string(),
+        1 => format!("{name} · 1 drive"),
+        n => format!("{name} · {n} drives"),
+    }
+}
+
+fn footer<'a>(left: E<'a>, buttons: Vec<E<'a>>) -> E<'a> {
+    let mut r = Row::new().spacing(10).align_y(Alignment::Center);
+    r = r.push(left).push(space::horizontal());
+    for b in buttons {
+        r = r.push(b);
+    }
+    r.padding([18, 28]).into()
+}
+
+fn primary<'a>(label: &'a str, msg: Option<Message>) -> E<'a> {
+    button(text(label).size(14).font(SEMIBOLD))
+        .padding([11, 22])
+        .style(style::primary)
+        .on_press_maybe(msg)
+        .into()
+}
+
+fn secondary<'a>(label: &'a str, msg: Message) -> E<'a> {
+    button(text(label).size(14).font(MEDIUM))
+        .padding([11, 20])
+        .style(style::secondary)
+        .on_press(msg)
+        .into()
+}
+
+/// The note left of the footer buttons: why Next is blocked, or a quiet hint.
+fn hint<'a>(app: &'a App, otherwise: &'a str) -> E<'a> {
+    match app.wizard.blocker() {
+        Some(b) => text(b).size(12).color(style::DANGER).into(),
+        None => text(otherwise).size(12).color(MUTED).into(),
+    }
+}
+
+fn next_msg(app: &App) -> Option<Message> {
+    app.wizard.blocker().is_none().then_some(Message::Next)
+}
+
+fn main_area<'a>(content: impl Into<E<'a>>) -> E<'a> {
+    container(content)
+        .padding(Padding::from([24, 28]).bottom(0))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+}
+
+// --- 1. System ---------------------------------------------------------------------------
+
+fn system(app: &App) -> E<'_> {
+    let w = &app.wizard;
+    let seg = |label: &'static str, tab: Tab| {
+        button(
+            text(label)
+                .size(13)
+                .font(if w.tab == tab { SEMIBOLD } else { MEDIUM }),
+        )
+        .padding([7, 16])
+        .style(style::segment(w.tab == tab))
+        .on_press(Message::Tab(tab))
+    };
+    let tabs = container(row![
+        seg("Linux", Tab::Linux),
+        seg("Windows To Go", Tab::Windows)
+    ])
+    .padding(3)
+    .style(style::segment_track);
+    let search = text_input("Search systems", &w.search)
+        .on_input(Message::Search)
+        .size(13)
+        .padding([9, 12])
+        .width(200)
+        .style(style::input);
+    let top = row![
+        title(
+            "What do you want to install?",
+            "Pick a system, or drop an ISO anywhere on this window."
+        ),
+        space::horizontal(),
+        tabs,
+        search
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
+
+    let entries = w.entries();
+    let mut grid = Column::new().spacing(14);
+    for chunk in entries.chunks(4) {
+        let mut r = Row::new().spacing(14);
+        for e in chunk {
+            r = r.push(card(app, e));
+        }
+        for _ in chunk.len()..4 {
+            r = r.push(space().width(Length::FillPortion(1)));
+        }
+        grid = grid.push(r);
+    }
+    if entries.is_empty() {
+        grid = grid.push(text("No system matches that search.").size(14).color(MUTED));
+    }
+
+    let selected = w
+        .picked_entry()
+        .map(|e| e.name.clone())
+        .unwrap_or_else(|| "Nothing yet".into());
+    let source_choice = |label: String, on: bool, msg: Option<Message>| {
+        button(text(label).size(13).font(MEDIUM))
+            .padding([10, 14])
+            .style(style::choice(on))
+            .on_press_maybe(msg)
+    };
+    let iso_label = match &w.source {
+        Source::Iso(Some(p)) => format!(
+            "ISO: {}",
+            p.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        _ => "Use my ISO…".into(),
+    };
+    let source = container(
+        row![
+            column![
+                text("SELECTED").size(12).font(SEMIBOLD).color(MUTED),
+                text(selected).size(15).font(SEMIBOLD),
+            ]
+            .spacing(2)
+            .width(190),
+            container(space())
+                .width(1)
+                .height(40)
+                .style(|_| container::Style {
+                    background: Some(BORDER.into()),
+                    ..container::Style::default()
+                }),
+            source_choice(
+                "Download for me".into(),
+                w.source == Source::Download,
+                w.can_download().then_some(Message::UseDownload)
+            ),
+            source_choice(
+                iso_label,
+                matches!(w.source, Source::Iso(_)),
+                Some(Message::ChooseIso)
+            ),
+            container(text("Or drop an ISO here — Hitch will recognise it").size(13))
+                .padding([10, 14])
+                .width(Length::Fill)
+                .style(style::dashed),
+        ]
+        .spacing(20)
+        .align_y(Alignment::Center),
+    )
+    .padding([16, 20])
+    .style(style::panel);
+
+    column![
+        main_area(column![top, scroll(grid).height(Length::Fill), source].spacing(18)),
+        footer(
+            hint(
+                app,
+                "Packages come straight from each distro's official servers."
+            ),
+            vec![primary("Next: choose drives", next_msg(app))]
+        )
+    ]
+    .into()
+}
+
+fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
+    let selected = app.wizard.picked.as_deref() == Some(e.id.as_str());
+    let (bg, sel) = style::card_colours(&e.id);
+    let fg = if selected { WHITE } else { INK };
+    let (name, version) = split_name(&e.name);
+    let sb = match e.secure_boot {
+        SecureBoot::Works => "Secure Boot ✓",
+        SecureBoot::NeedsKeyEnrollment => "Key per PC",
+        SecureBoot::MustBeOff => "Secure Boot off",
+    };
+    let mut chips = Row::new().spacing(6).push(
+        container(text(sb).size(11).font(MEDIUM))
+            .padding([3, 7])
+            .style(style::chip),
+    );
+    if e.support == hitch_core::Support::Experimental {
+        chips = chips.push(
+            container(text("Experimental").size(11).font(MEDIUM))
+                .padding([3, 7])
+                .style(style::chip),
+        );
+    }
+    let tick: E<'a> = if selected {
+        container(text("✓").size(12).font(SEMIBOLD).color(sel))
+            .center(22)
+            .style(|_| container::Style {
+                background: Some(WHITE.into()),
+                border: iced::Border {
+                    radius: 11.0.into(),
+                    ..iced::Border::default()
+                },
+                ..container::Style::default()
+            })
+            .into()
+    } else {
+        space().into()
+    };
+    button(
+        column![
+            row![
+                column![
+                    text(name).size(18).font(SEMIBOLD).color(fg),
+                    text(version).size(13).font(MEDIUM).color(fg),
+                ]
+                .spacing(3),
+                space::horizontal(),
+                tick
+            ],
+            space::vertical(),
+            chips
+        ]
+        .spacing(16),
+    )
+    .padding(Padding::from(20).bottom(18))
+    .width(Length::FillPortion(1))
+    .height(144)
+    .style(style::card(bg, sel, selected))
+    .on_press(Message::Pick(e.id.clone()))
+    .into()
+}
+
+/// "Ubuntu 26.04 LTS" -> ("Ubuntu", "26.04 LTS"); "Linux Mint (Cinnamon)" -> ("Linux Mint", "Cinnamon").
+fn split_name(name: &str) -> (String, String) {
+    if let Some((a, b)) = name.split_once(" (") {
+        return (a.to_string(), b.trim_end_matches(')').to_string());
+    }
+    match name.find(|c: char| c.is_ascii_digit()) {
+        Some(i) if i > 0 => (name[..i].trim().to_string(), name[i..].to_string()),
+        _ => match name.rsplit_once(' ') {
+            Some((a, b)) if ["Core", "Workstation", "Lite"].contains(&b) => {
+                (a.to_string(), b.to_string())
+            }
+            _ => (name.to_string(), "Latest release".to_string()),
+        },
+    }
+}
+
+// --- 2. Drives ---------------------------------------------------------------------------
+
+fn drives(app: &App) -> E<'_> {
+    let w = &app.wizard;
+    let usb = w.usb_drives();
+    let internal = w.internal_drives();
+    let top = row![
+        column![
+            text(context_line(app)).size(13).font(MEDIUM).color(TEAL),
+            title(
+                "Where should it go?",
+                "Pick one drive, or several to write them all at once. The list updates as you plug drives in."
+            )
+        ]
+        .spacing(6),
+        space::horizontal(),
+        button(text("Select all USB drives").size(13).font(MEDIUM))
+            .padding([9, 14])
+            .style(style::secondary)
+            .on_press(Message::SelectAllUsb)
+    ]
+    .align_y(Alignment::End);
+
+    let mut list = Column::new().spacing(8);
+    list = list.push(
+        row![
+            text("USB drives").size(12).font(SEMIBOLD).color(MUTED),
+            space::horizontal(),
+            text(format!("{} selected", w.selected.len()))
+                .size(12)
+                .color(MUTED),
+        ]
+        .padding([0, 2]),
+    );
+    if usb.is_empty() {
+        list = list.push(
+            container(text("Plug in a USB drive. It shows up here on its own.").size(13))
+                .padding(18)
+                .width(Length::Fill)
+                .style(style::dashed),
+        );
+    }
+    for d in usb {
+        list = list.push(drive_row(app, d));
+    }
+    if !internal.is_empty() {
+        list = list.push(space().height(8)).push(
+            row![
+                text(format!("Internal drives ({})", internal.len()))
+                    .size(12)
+                    .font(SEMIBOLD)
+                    .color(MUTED),
+                space::horizontal(),
+                text("Installs here erase the whole disk")
+                    .size(12)
+                    .color(style::DANGER),
+            ]
+            .padding([0, 2]),
+        );
+        for d in internal {
+            list = list.push(drive_row(app, d));
+        }
+    }
+    let mut body = column![top].spacing(18);
+    if let Some(e) = &app.drives_error {
+        body = body.push(
+            container(text(format!("Couldn't list drives: {e}")).size(13))
+                .padding([10, 14])
+                .width(Length::Fill)
+                .style(style::tinted(style::DANGER_TINT)),
+        );
+    }
+    body = body.push(scroll(list).height(Length::Fill));
+    column![
+        main_area(body),
+        footer(
+            hint(app, ""),
+            vec![
+                secondary("Back", Message::Back),
+                primary("Next: options", next_msg(app))
+            ]
+        )
+    ]
+    .into()
+}
+
+fn drive_detail(d: &Drive) -> String {
+    let bus = match d.bus {
+        hitch_core::Bus::Usb => "USB",
+        hitch_core::Bus::Sata => "SATA",
+        hitch_core::Bus::Nvme => "NVMe",
+        hitch_core::Bus::Other => "Drive",
+    };
+    let mut parts = vec![bus.to_string(), d.id.0.clone()];
+    if !d.mountpoints.is_empty() {
+        parts.push("in use — will be unmounted".into());
+    }
+    parts.join(" · ")
+}
+
+fn drive_row<'a>(app: &'a App, d: &'a Drive) -> E<'a> {
+    let blocked = drive_blocker(d);
+    let on = app.wizard.is_selected(&d.id);
+    let mut detail = drive_detail(d);
+    if let Some(b) = blocked {
+        detail = format!("{detail} · {b}");
+    }
+    let mut notes = Row::new().spacing(6);
+    for w in &d.warnings {
+        notes = notes.push(
+            container(text(w).size(11).font(MEDIUM))
+                .padding([3, 7])
+                .style(style::tinted(style::WARN_TINT)),
+        );
+    }
+    let mark = container(
+        text(if on { "✓" } else { "" })
+            .size(12)
+            .font(SEMIBOLD)
+            .color(WHITE),
+    )
+    .center(20)
+    .style(move |_| container::Style {
+        background: on.then_some(TEAL.into()),
+        border: iced::Border {
+            color: if on { TEAL } else { style::DASHED },
+            width: 1.5,
+            radius: 5.0.into(),
+        },
+        ..container::Style::default()
+    });
+    button(
+        row![
+            mark,
+            column![
+                text(d.model.trim()).size(15).font(SEMIBOLD),
+                text(detail).size(12).color(MUTED),
+            ]
+            .spacing(2),
+            space::horizontal(),
+            notes,
+            text(d.size_human()).size(15).font(SEMIBOLD),
+        ]
+        .spacing(14)
+        .align_y(Alignment::Center),
+    )
+    .padding([12, 16])
+    .width(Length::Fill)
+    .style(style::drive_row(on))
+    .on_press_maybe(
+        blocked
+            .is_none()
+            .then(|| Message::ToggleDrive(d.id.clone())),
+    )
+    .into()
+}
+
+// --- 3. Options --------------------------------------------------------------------------
+
+fn section<'a>(label: &'a str, content: impl Into<E<'a>>) -> E<'a> {
+    column![
+        text(label).size(12).font(SEMIBOLD).color(MUTED),
+        content.into()
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn option_box<'a>(head: &'a str, sub: &'a str, on: bool, msg: Message) -> E<'a> {
+    button(
+        column![
+            text(head).size(14).font(SEMIBOLD),
+            text(sub).size(12).color(MUTED)
+        ]
+        .spacing(2),
+    )
+    .padding([10, 14])
+    .width(Length::FillPortion(1))
+    .style(style::choice(on))
+    .on_press(msg)
+    .into()
+}
+
+fn options(app: &App) -> E<'_> {
+    let w = &app.wizard;
+    let mode = row![
+        option_box(
+            "Portable",
+            "Boots on any PC. Best for USB drives.",
+            w.mode == InstallMode::Portable,
+            Message::Mode(InstallMode::Portable)
+        ),
+        option_box(
+            "This PC only",
+            "Also adds it to this PC's boot menu.",
+            w.mode == InstallMode::ThisPc,
+            Message::Mode(InstallMode::ThisPc)
+        ),
+    ]
+    .spacing(10);
+
+    let mut acct_tabs = Row::new().spacing(0);
+    for (a, label) in Accounts::ALL {
+        acct_tabs = acct_tabs.push(
+            button(
+                text(label)
+                    .size(13)
+                    .font(if w.accounts == a { SEMIBOLD } else { MEDIUM }),
+            )
+            .padding([7, 14])
+            .style(style::segment(w.accounts == a))
+            .on_press(Message::Accounts(a)),
+        );
+    }
+    let acct_tabs = container(acct_tabs).padding(3).style(style::segment_track);
+    let flags = row![
+        checkbox(w.force_change)
+            .label("Ask for a new password at first login")
+            .on_toggle(Message::ForceChange)
+            .size(16)
+            .text_size(13)
+            .style(style::check),
+        checkbox(w.admin)
+            .label("Make this account an administrator")
+            .on_toggle(Message::Admin)
+            .size(16)
+            .text_size(13)
+            .style(style::check),
+    ]
+    .spacing(24);
+    let field = |placeholder: &'static str, value: &str, secure: bool, f: fn(String) -> Message| {
+        text_input(placeholder, value)
+            .on_input(f)
+            .secure(secure)
+            .size(13)
+            .padding([9, 12])
+            .style(style::input)
+    };
+    let account_body: E<'_> = match w.accounts {
+        Accounts::AskOnFirstBoot => text(
+            "Each drive's user picks their own name, password, language and keyboard the \
+             first time it starts, using the system's own setup screens.",
+        )
+        .size(13)
+        .color(MUTED)
+        .into(),
+        Accounts::SameForAll => column![
+            row![
+                field("Username", &w.username, false, Message::Username).width(220),
+                field("Password", &w.password, true, Message::Password).width(220),
+            ]
+            .spacing(10),
+            flags
+        ]
+        .spacing(10)
+        .into(),
+        Accounts::PerDrive => {
+            let mut rows = Column::new().spacing(6);
+            for (i, (d, r)) in w.selected_drives().into_iter().zip(&w.rows).enumerate() {
+                rows = rows.push(
+                    row![
+                        text(format!("{} {}", d.model.trim(), d.size_human()))
+                            .size(13)
+                            .width(220),
+                        text_input("Username", &r.username)
+                            .on_input(move |s| Message::RowUsername(i, s))
+                            .size(13)
+                            .padding([7, 10])
+                            .width(180)
+                            .style(style::input),
+                        text_input("Password", &r.password)
+                            .on_input(move |s| Message::RowPassword(i, s))
+                            .secure(true)
+                            .size(13)
+                            .padding([7, 10])
+                            .width(180)
+                            .style(style::input),
+                    ]
+                    .spacing(10)
+                    .align_y(Alignment::Center),
+                );
+            }
+            column![rows, flags].spacing(10).into()
+        }
+    };
+    let names = match (w.hostname_for(1), w.selected.len()) {
+        (None, _) => "Empty: each system's usual name".to_string(),
+        (Some(a), 1) => format!("Becomes {a}"),
+        (Some(_), n) => format!(
+            "Becomes {}",
+            (1..=n.min(3))
+                .filter_map(|i| w.hostname_for(i))
+                .collect::<Vec<_>>()
+                .join(", ")
+                + if n > 3 { ", …" } else { "" }
+        ),
+    };
+    let advanced = row![
+        column![
+            text("Computer names").size(13).font(SEMIBOLD),
+            row![
+                text_input("lab", &w.hostname_base)
+                    .on_input(Message::HostnameBase)
+                    .size(13)
+                    .padding([8, 12])
+                    .width(160)
+                    .style(style::input),
+                text(names).size(12).color(MUTED)
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+        ]
+        .spacing(6),
+        space::horizontal(),
+        column![
+            text("Work folder").size(13).font(SEMIBOLD),
+            text(app.work.display().to_string()).size(12).color(MUTED),
+        ]
+        .spacing(6)
+    ];
+
+    let body = column![
+        column![
+            text(context_line(app)).size(13).font(MEDIUM).color(TEAL),
+            title(
+                "A few choices",
+                "The defaults work for most people. You can just press Next."
+            )
+        ]
+        .spacing(6),
+        section("INSTALL MODE", mode),
+        section("USER ACCOUNT", column![acct_tabs, account_body].spacing(10)),
+        section(
+            "ADVANCED",
+            container(advanced).padding([12, 16]).style(style::panel)
+        ),
+    ]
+    .spacing(18);
+    column![
+        main_area(scroll(body).height(Length::Fill)),
+        footer(
+            hint(app, ""),
+            vec![
+                secondary("Back", Message::Back),
+                primary("Next: review", next_msg(app))
+            ]
+        )
+    ]
+    .into()
+}
+
+// --- 4. Review ---------------------------------------------------------------------------
+
+fn review(app: &App) -> E<'_> {
+    let w = &app.wizard;
+    let n = w.selected.len();
+    let name = w.picked_entry().map(|e| e.name.as_str()).unwrap_or("");
+    let drives_word = if n == 1 { "drive" } else { "drives" };
+    let account = match w.accounts {
+        Accounts::AskOnFirstBoot => "account chosen on first start".to_string(),
+        Accounts::SameForAll => format!("same account “{}” for all", w.username),
+        Accounts::PerDrive => "one account per drive".to_string(),
+    };
+    let mode = match w.mode {
+        InstallMode::Portable => "Portable",
+        InstallMode::ThisPc => "This PC only",
+    };
+    let source = match &w.source {
+        Source::Download => "downloaded from the official servers".to_string(),
+        Source::Iso(Some(p)) => format!(
+            "built from {}",
+            p.file_name().unwrap_or_default().to_string_lossy()
+        ),
+        Source::Iso(None) => String::new(),
+    };
+    let summary = format!("{mode} · {account} · {source}");
+
+    let headers = row![
+        text("Drive")
+            .size(12)
+            .font(SEMIBOLD)
+            .color(MUTED)
+            .width(Length::FillPortion(3)),
+        text("Size")
+            .size(12)
+            .font(SEMIBOLD)
+            .color(MUTED)
+            .width(Length::FillPortion(1)),
+        text("Computer name")
+            .size(12)
+            .font(SEMIBOLD)
+            .color(MUTED)
+            .width(Length::FillPortion(2)),
+        text("Account")
+            .size(12)
+            .font(SEMIBOLD)
+            .color(MUTED)
+            .width(Length::FillPortion(2)),
+    ];
+    let mut table = Column::new()
+        .spacing(0)
+        .push(container(headers).padding([10, 16]));
+    for (i, d) in w.selected_drives().into_iter().enumerate() {
+        let acct = match w.accounts {
+            Accounts::AskOnFirstBoot => "—".to_string(),
+            Accounts::SameForAll => w.username.clone(),
+            Accounts::PerDrive => w
+                .rows
+                .get(i)
+                .map(|r| r.username.clone())
+                .unwrap_or_default(),
+        };
+        table = table.push(
+            container(
+                row![
+                    column![
+                        text(d.model.trim()).size(14).font(SEMIBOLD),
+                        text(&d.id.0).size(12).color(MUTED)
+                    ]
+                    .width(Length::FillPortion(3)),
+                    text(d.size_human()).size(13).width(Length::FillPortion(1)),
+                    text(w.hostname_for(i + 1).unwrap_or_else(|| "—".into()))
+                        .size(13)
+                        .width(Length::FillPortion(2)),
+                    text(acct).size(13).width(Length::FillPortion(2)),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 16])
+            .style(|_| container::Style {
+                border: iced::Border {
+                    color: BORDER,
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..container::Style::default()
+            }),
+        );
+    }
+    let mut notes = Column::new().spacing(6);
+    if w.accounts != Accounts::AskOnFirstBoot && w.force_change {
+        notes = notes.push(
+            text("The new user will be asked to choose their own password the first time they log in.")
+                .size(13)
+                .color(MUTED),
+        );
+    }
+    if let Some(e) = w.picked_entry()
+        && e.secure_boot != SecureBoot::Works
+    {
+        notes = notes.push(text(e.secure_boot.badge()).size(13).color(MUTED));
+    }
+    if let Some(e) = &app.drives_error {
+        notes = notes.push(text(e).size(13).color(style::DANGER));
+    }
+
+    let confirm = checkbox(w.backed_up)
+        .label("I've backed up anything I need from them")
+        .on_toggle(Message::BackedUp)
+        .size(16)
+        .text_size(13)
+        .style(style::check);
+    let erase = button(text("Erase and install").size(14).font(SEMIBOLD))
+        .padding([11, 22])
+        .style(style::danger)
+        .on_press_maybe(w.backed_up.then_some(Message::Start));
+
+    let body = column![
+        column![
+            text(context_line(app)).size(13).font(MEDIUM).color(TEAL),
+            title(format!("Install {name} on {n} {drives_word}"), summary)
+        ]
+        .spacing(6),
+        container(scroll(table)).style(style::panel).max_height(300),
+        notes,
+    ]
+    .spacing(18);
+    column![
+        main_area(body),
+        footer(
+            row![
+                secondary("Back", Message::Back),
+                text(format!(
+                    "Everything on these {n} {drives_word} will be erased."
+                ))
+                .size(13)
+                .font(MEDIUM)
+                .color(style::DANGER),
+            ]
+            .spacing(14)
+            .align_y(Alignment::Center)
+            .into(),
+            vec![confirm.into(), erase.into()]
+        )
+    ]
+    .into()
+}
+
+// --- 5. Progress -------------------------------------------------------------------------
+
+fn bar<'a>(value: f32, colour: iced::Color, girth: f32) -> E<'a> {
+    progress_bar(0.0..=1.0, value)
+        .girth(girth)
+        .style(move |_| progress_bar::Style {
+            background: style::TRACK.into(),
+            bar: colour.into(),
+            border: iced::Border {
+                radius: (girth / 2.0).into(),
+                ..iced::Border::default()
+            },
+        })
+        .into()
+}
+
+fn progress(app: &App) -> E<'_> {
+    let Some(p) = &app.progress else {
+        return text("").into();
+    };
+    let pct = (p.fraction() * 100.0).round() as u32;
+    let failed = p.error.is_some();
+    let mut drives = Column::new().spacing(8);
+    for d in &p.drives {
+        let colour = match d.state {
+            DriveState::Failed => style::DANGER,
+            DriveState::Done => TEAL,
+            _ => style::TEAL_DARK,
+        };
+        drives = drives.push(
+            container(
+                column![
+                    row![
+                        column![
+                            text(&d.model).size(14).font(SEMIBOLD),
+                            text(format!(
+                                "{}{}",
+                                d.hostname
+                                    .as_ref()
+                                    .map(|h| format!("{h} · "))
+                                    .unwrap_or_default(),
+                                d.size
+                            ))
+                            .size(12)
+                            .color(MUTED)
+                        ]
+                        .spacing(2),
+                        space::horizontal(),
+                        text(d.speed_label()).size(12).color(MUTED),
+                        text(d.state_label()).size(13).font(MEDIUM),
+                    ]
+                    .spacing(14)
+                    .align_y(Alignment::Center),
+                    bar(d.fraction(), colour, 6.0)
+                ]
+                .spacing(10),
+            )
+            .padding([12, 16])
+            .style(style::panel),
+        );
+    }
+    let mut body = column![
+        column![
+            text(format!(
+                "{} · started {} min ago",
+                context_line(app),
+                p.started.elapsed().as_secs() / 60
+            ))
+            .size(13)
+            .font(MEDIUM)
+            .color(TEAL),
+            row![
+                title(p.headline(), p.detail()),
+                space::horizontal(),
+                text(format!("{pct}%")).size(26).font(SEMIBOLD)
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(6),
+        bar(
+            p.fraction(),
+            if failed { style::DANGER } else { TEAL },
+            10.0
+        ),
+    ]
+    .spacing(16);
+    if !p.building() || failed {
+        body = body.push(scroll(drives).height(Length::Fill));
+    } else {
+        body = body.push(
+            text(format!(
+                "Step {} of {}: {}",
+                p.step,
+                p.steps.max(1),
+                p.step_label
+            ))
+            .size(13)
+            .color(MUTED),
+        );
+    }
+    if let Some(slow) = p.slow_drive() {
+        body = body.push(
+            container(
+                text(format!(
+                    "The {} drive is slow. It will work, but it may feel sluggish when booted.",
+                    slow.model
+                ))
+                .size(13),
+            )
+            .padding([10, 14])
+            .width(Length::Fill)
+            .style(style::tinted(style::WARN_TINT)),
+        );
+    }
+    if app.show_log {
+        let mut log = Column::new().spacing(2);
+        for l in &p.log {
+            log = log.push(text(l).size(12).font(iced::Font::MONOSPACE).color(MUTED));
+        }
+        body = body.push(
+            container(scroll(log).anchor_bottom().height(110))
+                .padding(12)
+                .width(Length::Fill)
+                .style(style::panel),
+        );
+    }
+    let details = button(
+        text(if app.show_log {
+            "Hide details"
+        } else {
+            "Show details"
+        })
+        .size(13)
+        .font(MEDIUM),
+    )
+    .style(style::link)
+    .on_press(Message::ToggleLog);
+    let end: E<'_> = if failed && p.ended.is_some() {
+        secondary("Back to review", Message::Cancel)
+    } else {
+        secondary("Cancel", Message::Cancel)
+    };
+    column![main_area(body), footer(details.into(), vec![end])].into()
+}
+
+// --- 6. Done -----------------------------------------------------------------------------
+
+fn done(app: &App) -> E<'_> {
+    let Some(p) = &app.progress else {
+        return text("").into();
+    };
+    let w = &app.wizard;
+    let n = p.drives.len();
+    let name = w.picked_entry().map(|e| e.name.as_str()).unwrap_or("");
+    let mins = p.took().as_secs().div_ceil(60);
+    let mut list = Column::new().spacing(8);
+    for d in &p.drives {
+        list = list.push(
+            container(
+                row![
+                    text("✓").size(14).font(SEMIBOLD).color(TEAL),
+                    column![
+                        text(&d.model).size(14).font(SEMIBOLD),
+                        text(format!("{} · {}", d.target, d.size))
+                            .size(12)
+                            .color(MUTED)
+                    ]
+                    .spacing(2),
+                    space::horizontal(),
+                    text(d.hostname.clone().unwrap_or_default())
+                        .size(13)
+                        .font(MEDIUM),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 16])
+            .style(style::panel),
+        );
+    }
+    let account_line = match w.accounts {
+        Accounts::AskOnFirstBoot => {
+            "Each drive asks for its user's name and password the first time it starts.".to_string()
+        }
+        Accounts::SameForAll => format!(
+            "Account “{}” on every drive.{}",
+            w.username,
+            if w.force_change {
+                " A new password is set at first login."
+            } else {
+                ""
+            }
+        ),
+        Accounts::PerDrive => "Each drive has its own account.".to_string(),
+    };
+    let image = p
+        .image_bytes
+        .map(hitch_core::drive::human_bytes)
+        .unwrap_or_default();
+    let keep = checkbox(app.keep_image)
+        .label(format!(
+            "Keep the built image for next time ({image} in {})",
+            app.work.display()
+        ))
+        .on_toggle(Message::KeepImage)
+        .size(16)
+        .text_size(13)
+        .style(style::check);
+
+    let howto = column![
+        text("Starting a PC from a drive").size(14).font(SEMIBOLD),
+        text("1  Plug the drive in and turn the PC on.").size(13),
+        text("2  Tap the boot menu key straight away.").size(13),
+        text("3  Pick the drive from the list.").size(13),
+        space().height(6),
+        boot_keys(),
+        text(
+            "Not listed? Look for “Boot menu” on the screen as the PC starts, or check its manual."
+        )
+        .size(12)
+        .color(MUTED),
+    ]
+    .spacing(6);
+
+    let left = column![
+        column![
+            text("Finished").size(13).font(MEDIUM).color(TEAL),
+            title(
+                format!(
+                    "{n} {} ready",
+                    if n == 1 { "drive is" } else { "drives are" }
+                ),
+                format!(
+                    "{name}, {}. Each one was checked after writing. Took {mins} minute{}.",
+                    match w.mode {
+                        InstallMode::Portable => "portable",
+                        InstallMode::ThisPc => "for this PC",
+                    },
+                    if mins == 1 { "" } else { "s" }
+                )
+            )
+        ]
+        .spacing(6),
+        scroll(list).height(Length::Fill),
+        text(account_line).size(13).color(MUTED),
+        keep,
+    ]
+    .spacing(16)
+    .width(Length::FillPortion(3));
+    let right = container(howto)
+        .padding(18)
+        .width(Length::FillPortion(2))
+        .style(style::panel);
+    column![
+        main_area(row![left, right].spacing(24)),
+        footer(
+            text("You can unplug the drives now.")
+                .size(12)
+                .color(MUTED)
+                .into(),
+            vec![primary("Make more drives", Some(Message::MakeMore))]
+        )
+    ]
+    .into()
+}
+
+fn boot_keys<'a>() -> E<'a> {
+    let keys = [
+        ("Dell", "F12"),
+        ("HP", "F9 or Esc"),
+        ("Lenovo", "F12 or Novo"),
+        ("Acer", "F12"),
+        ("ASUS", "F8 or Esc"),
+        ("MSI", "F11"),
+        ("Apple Intel", "hold Option"),
+    ];
+    let mut c = Column::new().spacing(3);
+    for (brand, key) in keys {
+        c = c.push(
+            row![
+                text(brand).size(12).color(MUTED).width(100),
+                text(key).size(12).font(MEDIUM)
+            ]
+            .spacing(8),
+        );
+    }
+    c.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_name;
+
+    #[test]
+    fn card_names_split_into_name_and_version() {
+        let s = |n: &str| split_name(n);
+        assert_eq!(s("Ubuntu 26.04 LTS"), ("Ubuntu".into(), "26.04 LTS".into()));
+        assert_eq!(
+            s("Linux Mint (Cinnamon)"),
+            ("Linux Mint".into(), "Cinnamon".into())
+        );
+        assert_eq!(s("Zorin OS Core"), ("Zorin OS".into(), "Core".into()));
+        assert_eq!(s("CachyOS"), ("CachyOS".into(), "Latest release".into()));
+    }
+}

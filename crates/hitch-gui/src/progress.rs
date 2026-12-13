@@ -1,0 +1,459 @@
+//! What the Progress and Done screens show, built from the builder's and helper's events.
+
+use hitch_core::Drive;
+use hitch_core::drive::human_bytes;
+use hitch_core::protocol::{BuildEvent, HelperEvent, Phase};
+use std::time::{Duration, Instant};
+
+/// One event from a running job (the builder, then the helper), or how it ended.
+#[derive(Debug, Clone)]
+pub enum Event {
+    Build(BuildEvent),
+    Helper(HelperEvent),
+    /// A line for the details log that isn't from either tool.
+    Note(String),
+    Failed(String),
+    Finished,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DriveState {
+    Waiting,
+    Writing,
+    Verifying,
+    Personalizing,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub struct DriveProgress {
+    pub target: String,
+    pub model: String,
+    pub size: String,
+    pub hostname: Option<String>,
+    pub state: DriveState,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub bytes_per_sec: u64,
+    pub verified: bool,
+}
+
+impl DriveProgress {
+    pub fn fraction(&self) -> f32 {
+        match self.state {
+            DriveState::Waiting => 0.0,
+            DriveState::Done | DriveState::Personalizing => 1.0,
+            _ if self.total_bytes == 0 => 0.0,
+            // Writing is the first half when verifying, the whole bar otherwise.
+            DriveState::Writing => 0.5 * self.done_bytes as f32 / self.total_bytes as f32,
+            DriveState::Verifying => 0.5 + 0.5 * self.done_bytes as f32 / self.total_bytes as f32,
+            DriveState::Failed => self.done_bytes as f32 / self.total_bytes as f32,
+        }
+    }
+
+    pub fn state_label(&self) -> String {
+        match self.state {
+            DriveState::Waiting => "Waiting".into(),
+            DriveState::Writing => "Writing".into(),
+            DriveState::Verifying => "Checking".into(),
+            DriveState::Personalizing => "Finishing".into(),
+            DriveState::Done if self.verified => "Ready · checked".into(),
+            DriveState::Done => "Ready".into(),
+            DriveState::Failed => "Failed".into(),
+        }
+    }
+
+    pub fn speed_label(&self) -> String {
+        if matches!(self.state, DriveState::Writing | DriveState::Verifying)
+            && self.bytes_per_sec > 0
+        {
+            format!("{}/s", human_bytes(self.bytes_per_sec))
+        } else {
+            String::new()
+        }
+    }
+
+    /// Seconds left on this drive at its current speed.
+    pub fn seconds_left(&self) -> Option<u64> {
+        if self.bytes_per_sec == 0 || self.total_bytes == 0 {
+            return None;
+        }
+        let left = self.total_bytes.saturating_sub(self.done_bytes);
+        let passes_after = u64::from(self.state == DriveState::Writing); // the read-back check
+        Some((left + passes_after * self.total_bytes) / self.bytes_per_sec)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub started: Instant,
+    pub ended: Option<Instant>,
+    pub step: u32,
+    pub steps: u32,
+    pub step_label: String,
+    pub image_bytes: Option<u64>,
+    pub drives: Vec<DriveProgress>,
+    pub log: Vec<String>,
+    pub error: Option<String>,
+    pub finished: bool,
+}
+
+/// Share of the overall bar given to building the image; the rest is writing.
+const BUILD_SHARE: f32 = 0.4;
+const LOG_LINES: usize = 400;
+
+impl Progress {
+    pub fn new(drives: &[&Drive], hostnames: Vec<Option<String>>) -> Self {
+        Progress {
+            started: Instant::now(),
+            ended: None,
+            step: 0,
+            steps: 0,
+            step_label: "Starting".into(),
+            image_bytes: None,
+            drives: drives
+                .iter()
+                .zip(hostnames.into_iter().chain(std::iter::repeat(None)))
+                .map(|(d, hostname)| DriveProgress {
+                    target: d.id.0.clone(),
+                    model: d.model.trim().to_string(),
+                    size: d.size_human(),
+                    hostname,
+                    state: DriveState::Waiting,
+                    done_bytes: 0,
+                    total_bytes: 0,
+                    bytes_per_sec: 0,
+                    verified: false,
+                })
+                .collect(),
+            log: Vec::new(),
+            error: None,
+            finished: false,
+        }
+    }
+
+    fn log(&mut self, source: &str, line: impl AsRef<str>) {
+        let t = self.started.elapsed().as_secs();
+        self.log.push(format!(
+            "{:02}:{:02}  {source:<6} {}",
+            t / 60,
+            t % 60,
+            line.as_ref()
+        ));
+        if self.log.len() > LOG_LINES {
+            self.log.drain(..self.log.len() - LOG_LINES);
+        }
+    }
+
+    fn drive(&mut self, target: &str) -> Option<&mut DriveProgress> {
+        self.drives.iter_mut().find(|d| d.target == target)
+    }
+
+    pub fn apply(&mut self, event: Event) {
+        match event {
+            Event::Build(b) => match b {
+                BuildEvent::Step {
+                    index,
+                    total,
+                    label,
+                } => {
+                    self.step = index;
+                    self.steps = total;
+                    self.log("build", &label);
+                    self.step_label = label;
+                }
+                BuildEvent::Log { line } => self.log("build", line),
+                BuildEvent::Done { image, size_bytes } => {
+                    self.image_bytes = Some(size_bytes);
+                    self.step = self.steps;
+                    self.log(
+                        "build",
+                        format!("image ready: {image} ({})", human_bytes(size_bytes)),
+                    );
+                }
+                BuildEvent::Error { message } => self.fail(message),
+            },
+            Event::Helper(h) => self.apply_helper(h),
+            Event::Note(line) => self.log("hitch", line),
+            Event::Failed(message) => self.fail(message),
+            Event::Finished => {
+                self.finished = self.error.is_none();
+                self.ended = Some(Instant::now());
+            }
+        }
+    }
+
+    fn apply_helper(&mut self, h: HelperEvent) {
+        match h {
+            HelperEvent::Drives { .. } => {}
+            HelperEvent::Started {
+                target,
+                total_bytes,
+            } => {
+                self.log("write", format!("writing to {target}"));
+                if let Some(d) = self.drive(&target) {
+                    d.state = DriveState::Writing;
+                    d.total_bytes = total_bytes;
+                }
+            }
+            HelperEvent::Progress {
+                target,
+                phase,
+                done_bytes,
+                total_bytes,
+                bytes_per_sec,
+            } => {
+                if let Some(d) = self.drive(&target) {
+                    d.state = match phase {
+                        Phase::Writing => DriveState::Writing,
+                        Phase::Verifying => DriveState::Verifying,
+                    };
+                    d.done_bytes = done_bytes;
+                    d.total_bytes = total_bytes;
+                    d.bytes_per_sec = bytes_per_sec;
+                }
+            }
+            HelperEvent::Finished { target, verified } => {
+                self.log(
+                    "write",
+                    format!(
+                        "{target} written{}",
+                        if verified { " and checked" } else { "" }
+                    ),
+                );
+                if let Some(d) = self.drive(&target) {
+                    d.state = DriveState::Personalizing;
+                    d.verified = verified;
+                }
+            }
+            HelperEvent::Personalized {
+                target,
+                firstboot_conf,
+                ..
+            } => {
+                self.log(
+                    "write",
+                    format!(
+                        "{target}: new disk IDs{}",
+                        if firstboot_conf {
+                            ", first-start settings"
+                        } else {
+                            ""
+                        }
+                    ),
+                );
+                if let Some(d) = self.drive(&target) {
+                    d.state = DriveState::Done;
+                }
+            }
+            HelperEvent::Error { target, message } => {
+                if let Some(t) = &target
+                    && let Some(d) = self.drive(t)
+                {
+                    d.state = DriveState::Failed;
+                }
+                self.fail(match target {
+                    Some(t) => format!("{t}: {message}"),
+                    None => message,
+                });
+            }
+        }
+    }
+
+    fn fail(&mut self, message: String) {
+        self.log("error", &message);
+        if self.error.is_none() {
+            self.error = Some(message);
+        }
+    }
+
+    pub fn building(&self) -> bool {
+        self.image_bytes.is_none()
+    }
+
+    pub fn fraction(&self) -> f32 {
+        if self.finished {
+            return 1.0;
+        }
+        let build = if self.building() {
+            if self.steps == 0 {
+                0.0
+            } else {
+                (self.step.saturating_sub(1)) as f32 / self.steps as f32
+            }
+        } else {
+            1.0
+        };
+        let n = self.drives.len().max(1) as f32;
+        let write: f32 = self.drives.iter().map(DriveProgress::fraction).sum::<f32>() / n;
+        BUILD_SHARE * build + (1.0 - BUILD_SHARE) * write
+    }
+
+    pub fn headline(&self) -> &'static str {
+        if self.error.is_some() {
+            "Something went wrong"
+        } else if self.building() {
+            "Building the system"
+        } else {
+            "Copying to your drives"
+        }
+    }
+
+    pub fn detail(&self) -> String {
+        if let Some(e) = &self.error {
+            return e.clone();
+        }
+        if self.building() {
+            if self.steps > 0 {
+                return format!(
+                    "Step {} of {}: {}. You can keep using your PC.",
+                    self.step, self.steps, self.step_label
+                );
+            }
+            return "Getting ready…".into();
+        }
+        match self
+            .drives
+            .iter()
+            .filter_map(DriveProgress::seconds_left)
+            .max()
+        {
+            Some(s) if s >= 90 => format!(
+                "About {} minutes left. You can keep using your PC.",
+                s.div_ceil(60)
+            ),
+            Some(_) => "Less than two minutes left.".into(),
+            None => "You can keep using your PC.".into(),
+        }
+    }
+
+    pub fn took(&self) -> Duration {
+        self.ended.unwrap_or_else(Instant::now) - self.started
+    }
+
+    /// A drive writing much slower than the others (or than 15 MB/s), worth a word.
+    pub fn slow_drive(&self) -> Option<&DriveProgress> {
+        let writing: Vec<&DriveProgress> = self
+            .drives
+            .iter()
+            .filter(|d| d.state == DriveState::Writing && d.bytes_per_sec > 0)
+            .collect();
+        let best = writing.iter().map(|d| d.bytes_per_sec).max()?;
+        writing
+            .into_iter()
+            .find(|d| d.bytes_per_sec < 15_000_000 || d.bytes_per_sec * 3 < best)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::tests::drive;
+    use hitch_core::Bus;
+
+    fn progress() -> Progress {
+        let a = drive("/dev/sdb", 64, Bus::Usb, false);
+        let b = drive("/dev/sdc", 128, Bus::Usb, false);
+        Progress::new(&[&a, &b], vec![Some("lab-1".into()), Some("lab-2".into())])
+    }
+
+    fn step(i: u32) -> Event {
+        Event::Build(BuildEvent::Step {
+            index: i,
+            total: 10,
+            label: format!("step {i}"),
+        })
+    }
+
+    fn written(target: &str, phase: Phase, done: u64, speed: u64) -> Event {
+        Event::Helper(HelperEvent::Progress {
+            target: target.into(),
+            phase,
+            done_bytes: done,
+            total_bytes: 1000,
+            bytes_per_sec: speed,
+        })
+    }
+
+    #[test]
+    fn the_bar_only_moves_forward_through_a_whole_job() {
+        let mut p = progress();
+        let mut last = p.fraction();
+        let mut check = |p: &Progress| {
+            assert!(p.fraction() >= last, "{} < {last}", p.fraction());
+            last = p.fraction();
+        };
+        for i in 1..=10 {
+            p.apply(step(i));
+            check(&p);
+        }
+        p.apply(Event::Build(BuildEvent::Done {
+            image: "os.img".into(),
+            size_bytes: 1000,
+        }));
+        check(&p);
+        assert!(!p.building());
+        for t in ["/dev/sdb", "/dev/sdc"] {
+            p.apply(written(t, Phase::Writing, 500, 50_000_000));
+            check(&p);
+            p.apply(written(t, Phase::Verifying, 1000, 80_000_000));
+            check(&p);
+            p.apply(Event::Helper(HelperEvent::Finished {
+                target: t.into(),
+                verified: true,
+            }));
+            p.apply(Event::Helper(HelperEvent::Personalized {
+                target: t.into(),
+                disk_guid: "X".into(),
+                firstboot_conf: true,
+            }));
+            check(&p);
+        }
+        p.apply(Event::Finished);
+        assert!(p.finished);
+        assert_eq!(p.fraction(), 1.0);
+        assert_eq!(p.drives[1].state_label(), "Ready · checked");
+    }
+
+    #[test]
+    fn errors_stop_the_job_and_mark_the_drive() {
+        let mut p = progress();
+        p.apply(Event::Helper(HelperEvent::Error {
+            target: Some("/dev/sdc".into()),
+            message: "could not unmount".into(),
+        }));
+        p.apply(Event::Finished);
+        assert!(!p.finished);
+        assert_eq!(p.drives[1].state, DriveState::Failed);
+        assert_eq!(p.headline(), "Something went wrong");
+        assert!(p.detail().contains("/dev/sdc: could not unmount"));
+    }
+
+    #[test]
+    fn slow_drives_are_pointed_out() {
+        let mut p = progress();
+        p.apply(Event::Build(BuildEvent::Done {
+            image: "os.img".into(),
+            size_bytes: 1000,
+        }));
+        p.apply(written("/dev/sdb", Phase::Writing, 100, 90_000_000));
+        p.apply(written("/dev/sdc", Phase::Writing, 10, 9_000_000));
+        assert_eq!(p.slow_drive().unwrap().target, "/dev/sdc");
+    }
+
+    #[test]
+    fn the_log_keeps_the_newest_lines() {
+        let mut p = progress();
+        for i in 0..(LOG_LINES + 50) {
+            p.apply(Event::Note(format!("line {i}")));
+        }
+        assert_eq!(p.log.len(), LOG_LINES);
+        assert!(
+            p.log
+                .last()
+                .unwrap()
+                .ends_with(&format!("line {}", LOG_LINES + 49))
+        );
+    }
+}

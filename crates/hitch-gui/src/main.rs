@@ -1,0 +1,286 @@
+//! hitch: the desktop app. Six screens (System, Drives, Options, Review, Progress, Done) over
+//! the wizard model; the builder and the privileged helper do the actual work.
+//!
+//!   hitch-os            normal use (building and writing work on Linux for now)
+//!   hitch-os --demo     made-up drives and a simulated job, safe on any PC
+
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod jobs;
+mod model;
+mod progress;
+mod shots;
+mod style;
+mod view;
+
+use hitch_core::Catalog;
+use iced::{Event as UiEvent, Size, Subscription, Task, event, window};
+use model::{Accounts, Screen, Source, Tab, Wizard};
+use progress::Progress;
+use std::path::PathBuf;
+use std::time::Duration;
+
+pub struct App {
+    pub wizard: Wizard,
+    pub demo: bool,
+    pub drives_error: Option<String>,
+    pub progress: Option<Progress>,
+    pub show_log: bool,
+    pub keep_image: bool,
+    pub work: PathBuf,
+    pub shots: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Tab(Tab),
+    Search(String),
+    Pick(String),
+    UseDownload,
+    ChooseIso,
+    IsoChosen(Option<PathBuf>),
+    FileDropped(PathBuf),
+    RefreshDrives,
+    Drives(Result<Vec<hitch_core::Drive>, String>),
+    ToggleDrive(hitch_core::DriveId),
+    SelectAllUsb,
+    Mode(hitch_core::InstallMode),
+    Accounts(Accounts),
+    Username(String),
+    Password(String),
+    ForceChange(bool),
+    Admin(bool),
+    RowUsername(usize, String),
+    RowPassword(usize, String),
+    HostnameBase(String),
+    BackedUp(bool),
+    Next,
+    Back,
+    Start,
+    Job(progress::Event),
+    ToggleLog,
+    Cancel,
+    KeepImage(bool),
+    MakeMore,
+    /// `HITCH_SHOTS`: show scripted screen `n`, then save a screenshot of it.
+    Shot(usize),
+    Shotted(usize, window::Screenshot),
+}
+
+const CATALOG: &str = include_str!("../../../catalog/catalog.toml");
+
+impl App {
+    fn new() -> (App, Task<Message>) {
+        let shots = std::env::var_os("HITCH_SHOTS").map(PathBuf::from);
+        let demo = shots.is_some()
+            || std::env::args().any(|a| a == "--demo")
+            || std::env::var("HITCH_DEMO").is_ok_and(|v| v == "1");
+        let catalog = Catalog::from_toml(CATALOG).expect("the bundled catalog parses");
+        let work = std::env::var_os("HITCH_WORK")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("hitch"));
+        let app = App {
+            wizard: Wizard::new(catalog),
+            demo,
+            drives_error: None,
+            progress: None,
+            show_log: false,
+            keep_image: true,
+            work,
+            shots,
+        };
+        let first = if app.shots.is_some() {
+            Task::done(Message::Shot(0))
+        } else {
+            Task::none()
+        };
+        (app, Task::batch([refresh(demo), first]))
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        let w = &mut self.wizard;
+        match message {
+            Message::Tab(t) => w.tab = t,
+            Message::Search(s) => w.search = s,
+            Message::Pick(id) => w.pick(&id),
+            Message::UseDownload => {
+                if w.can_download() {
+                    w.source = Source::Download;
+                }
+            }
+            Message::ChooseIso => {
+                w.source = Source::Iso(match &w.source {
+                    Source::Iso(p) => p.clone(),
+                    Source::Download => None,
+                });
+                return Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Choose an ISO")
+                            .add_filter("Disc image", &["iso"])
+                            .pick_file()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    Message::IsoChosen,
+                );
+            }
+            Message::IsoChosen(Some(p)) | Message::FileDropped(p)
+                if w.screen == Screen::System && is_iso(&p) =>
+            {
+                w.source = Source::Iso(Some(p));
+            }
+            Message::IsoChosen(_) | Message::FileDropped(_) => {}
+            Message::RefreshDrives => return refresh(self.demo),
+            Message::Drives(Ok(d)) => {
+                self.drives_error = None;
+                w.set_drives(d);
+            }
+            Message::Drives(Err(e)) => self.drives_error = Some(e),
+            Message::ToggleDrive(id) => w.toggle(&id),
+            Message::SelectAllUsb => w.select_all_usb(),
+            Message::Mode(m) => w.mode = m,
+            Message::Accounts(a) => w.accounts = a,
+            Message::Username(s) => w.username = s,
+            Message::Password(s) => w.password = s,
+            Message::ForceChange(b) => w.force_change = b,
+            Message::Admin(b) => w.admin = b,
+            Message::RowUsername(i, s) => {
+                if let Some(r) = w.rows.get_mut(i) {
+                    r.username = s;
+                }
+            }
+            Message::RowPassword(i, s) => {
+                if let Some(r) = w.rows.get_mut(i) {
+                    r.password = s;
+                }
+            }
+            Message::HostnameBase(s) => w.hostname_base = s,
+            Message::BackedUp(b) => w.backed_up = b,
+            Message::Next => w.next(),
+            Message::Back => w.back(),
+            Message::Start => return self.start(),
+            Message::Job(ev) => {
+                let done = matches!(ev, progress::Event::Finished);
+                if let Some(p) = &mut self.progress {
+                    p.apply(ev);
+                    if done && p.finished {
+                        self.wizard.screen = Screen::Done;
+                    }
+                }
+            }
+            Message::ToggleLog => self.show_log = !self.show_log,
+            Message::Cancel => {
+                // Dropping the job's task kills the tools (kill_on_drop); the helper leaves a
+                // half-written drive that simply has to be written again.
+                self.progress = None;
+                self.wizard.screen = Screen::Review;
+                self.wizard.backed_up = false;
+                return Task::none();
+            }
+            Message::KeepImage(b) => self.keep_image = b,
+            Message::Shot(n) => return shots::show(self, n),
+            Message::Shotted(n, s) => return shots::save(self, n, s),
+            Message::MakeMore => {
+                if !self.keep_image {
+                    let _ = std::fs::remove_file(self.work.join("os.img"));
+                }
+                self.progress = None;
+                self.wizard.backed_up = false;
+                self.wizard.selected.clear();
+                self.wizard.screen = Screen::Drives;
+                return refresh(self.demo);
+            }
+        }
+        Task::none()
+    }
+
+    fn start(&mut self) -> Task<Message> {
+        if self.wizard.blocker().is_some() {
+            return Task::none();
+        }
+        let (plan, confs) = match self.wizard.build_plan() {
+            Ok(p) => p,
+            Err(e) => {
+                self.drives_error = Some(e);
+                return Task::none();
+            }
+        };
+        let Some(entry) = self.wizard.picked_entry() else {
+            return Task::none();
+        };
+        let mut targets = Vec::new();
+        for (t, c) in plan.targets.iter().zip(&confs) {
+            match c.render() {
+                Ok(text) => targets.push((t.0.clone(), text)),
+                Err(e) => {
+                    self.drives_error = Some(e.to_string());
+                    return Task::none();
+                }
+            }
+        }
+        let job = jobs::Job {
+            demo: self.demo,
+            family: entry.family,
+            iso: plan.iso_path.as_ref().map(PathBuf::from),
+            work: self.work.clone(),
+            targets,
+        };
+        let hostnames = (1..=plan.targets.len())
+            .map(|n| self.wizard.hostname_for(n))
+            .collect();
+        self.progress = Some(Progress::new(&self.wizard.selected_drives(), hostnames));
+        self.show_log = false;
+        self.wizard.screen = Screen::Progress;
+        Task::run(jobs::run(job), Message::Job)
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let drops = event::listen_with(|e, _, _| match e {
+            UiEvent::Window(window::Event::FileDropped(p)) => Some(Message::FileDropped(p)),
+            _ => None,
+        });
+        // "The list updates as you plug drives in."
+        if self.wizard.screen == Screen::Drives {
+            Subscription::batch([
+                drops,
+                iced::time::every(Duration::from_secs(2)).map(|_| Message::RefreshDrives),
+            ])
+        } else {
+            drops
+        }
+    }
+}
+
+fn is_iso(p: &std::path::Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"))
+}
+
+fn refresh(demo: bool) -> Task<Message> {
+    Task::perform(jobs::list_drives(demo), Message::Drives)
+}
+
+fn main() -> iced::Result {
+    let icon = window::icon::from_file_data(
+        include_bytes!("../../../assets/brand/icon/png/hitch-256.png"),
+        None,
+    )
+    .ok();
+    iced::application(App::new, App::update, view::view)
+        .title(|app: &App| match app.wizard.screen {
+            Screen::System => "Hitch – choose a system".to_string(),
+            Screen::Drives => "Hitch – choose drives".into(),
+            Screen::Options => "Hitch – options".into(),
+            Screen::Review => "Hitch – review".into(),
+            Screen::Progress => "Hitch – installing".into(),
+            Screen::Done => "Hitch – done".into(),
+        })
+        .subscription(App::subscription)
+        .window(window::Settings {
+            size: Size::new(1100.0, 640.0),
+            min_size: Some(Size::new(960.0, 600.0)),
+            icon,
+            ..window::Settings::default()
+        })
+        .run()
+}
