@@ -49,6 +49,8 @@ pub enum Message {
     RefreshDrives,
     Drives(Result<Vec<hitch_core::Drive>, String>),
     WorkFree(Option<u64>),
+    ChooseWork,
+    WorkChosen(Option<PathBuf>),
     ToggleDrive(hitch_core::DriveId),
     SelectAllUsb,
     Mode(hitch_core::InstallMode),
@@ -93,6 +95,7 @@ impl App {
         let catalog = Catalog::from_toml(CATALOG).expect("the bundled catalog parses");
         let work = std::env::var_os("HITCH_WORK")
             .map(PathBuf::from)
+            .or_else(saved_work_folder)
             .unwrap_or_else(|| std::env::temp_dir().join("hitch"));
         let app = App {
             wizard: Wizard::new(catalog),
@@ -164,6 +167,29 @@ impl App {
             }
             Message::Drives(Err(e)) => self.drives_error = Some(e),
             Message::WorkFree(f) => w.work_free = f,
+            Message::ChooseWork => {
+                return dialog(
+                    || {
+                        rfd::FileDialog::new()
+                            .set_title("Where should Hitch keep its work files?")
+                            .pick_folder()
+                    },
+                    Message::WorkChosen,
+                );
+            }
+            Message::WorkChosen(None) => {}
+            Message::WorkChosen(Some(p)) => {
+                // A whole drive (H:\) gets a folder of its own rather than files at its root.
+                let p = if p.parent().is_none() {
+                    p.join("hitch")
+                } else {
+                    p
+                };
+                save_work_folder(&p);
+                self.work = p;
+                w.work_free = None;
+                return work_free(self.work.clone());
+            }
             Message::ToggleDrive(id) => w.toggle(&id),
             Message::SelectAllUsb => w.select_all_usb(),
             Message::Mode(m) => w.mode = m,
@@ -357,6 +383,32 @@ fn dialog<T: Send + 'static>(
 
 fn is_iso(p: &std::path::Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("iso"))
+}
+
+/// Where the chosen work folder is remembered: `%APPDATA%\hitch\work-folder` on Windows,
+/// `$XDG_CONFIG_HOME/hitch/work-folder` (or `~/.config/…`) elsewhere.
+fn settings_file() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+    }?;
+    Some(base.join("hitch").join("work-folder"))
+}
+
+fn saved_work_folder() -> Option<PathBuf> {
+    let text = std::fs::read_to_string(settings_file()?).ok()?;
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.into())
+}
+
+fn save_work_folder(p: &std::path::Path) {
+    if let Some(f) = settings_file() {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, format!("{}\n", p.display()));
+    }
 }
 
 /// Free space where the work folder is (or will be), measured off the UI thread.

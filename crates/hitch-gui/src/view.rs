@@ -738,7 +738,15 @@ fn options(app: &App) -> E<'_> {
         .spacing(6),
         space::horizontal(),
         column![
-            text("Work folder").size(13).font(SEMIBOLD),
+            row![
+                text("Work folder").size(13).font(SEMIBOLD),
+                button(text("Change…").size(12).font(MEDIUM))
+                    .padding([2, 8])
+                    .style(style::link)
+                    .on_press(Message::ChooseWork),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
             text(app.work.display().to_string()).size(12).color(MUTED),
             text(match (w.work_free, w.work_needed()) {
                 (Some(f), Some(n)) => format!(
