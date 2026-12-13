@@ -1,11 +1,17 @@
 #!/bin/bash
-# Build a Hitch image from an official Ubuntu ISO, treat it the way the writer treats a
-# drive, and boot it in QEMU with UEFI firmware and Secure Boot on.
+# Build a Hitch image from an official ISO, treat it the way the writer treats a drive, and
+# boot it in QEMU with UEFI firmware and Secure Boot on.
 #
-#   ci/boot-test.sh <hitch-build> <hitch-helper> [release] [flavour]
-#   e.g. ci/boot-test.sh target/release/hitch-build target/release/hitch-helper 24.04 live-server
+#   ci/boot-test.sh <hitch-build> <hitch-helper> [distro] [release] [flavour]
+#   e.g. ci/boot-test.sh target/release/hitch-build target/release/hitch-helper ubuntu 24.04 desktop
 #
-# Needs: root (via sudo) for the build, KVM, qemu-system-x86, ovmf, openssl.
+#   distro   release (empty: newest)   flavour (empty: default)
+#   ubuntu   24.04, 26.04, ...         live-server | desktop
+#   mint     22.3, ...                 cinnamon | mate | xfce
+#   zorin    18, ...                   Core | Lite | Education
+#   pop      24.04, 22.04              intel | nvidia
+#
+# Needs: root (via sudo) for the build, KVM, qemu-system-x86, ovmf, openssl, curl, jq.
 # Passes when the first boot logs that it set the hostname, pinned fstab, grew the root
 # partition and created the account, with Secure Boot enabled.
 
@@ -13,8 +19,9 @@ set -euo pipefail
 
 build_bin=$(realpath "$1")
 helper_bin=$(realpath "$2")
-release=${3:-24.04}
-flavour=${4:-live-server}
+distro=${3:-ubuntu}
+release=${4:-}
+flavour=${5:-}
 work=${WORK:-$PWD/boot-test}
 timeout_s=${BOOT_TIMEOUT:-900}
 
@@ -23,14 +30,47 @@ cd "$work"
 
 say() { printf '\n== %s\n' "$*"; }
 
-# --- 1. The official ISO, checked against Ubuntu's published checksums -------------------
-say "Fetching Ubuntu $release $flavour"
-base="https://releases.ubuntu.com/$release"
-curl -fsSL "$base/SHA256SUMS" -o SHA256SUMS
-iso=$(grep -oE "ubuntu-$release(\.[0-9]+)?-$flavour-amd64\.iso" SHA256SUMS | sort -V | tail -n1)
-[[ -n $iso ]] || { echo "no $flavour ISO listed for $release"; exit 1; }
+# Newest version directory listed in an index page, e.g. "22.3/".
+newest_dir() {
+    curl -fsSL "$1" | grep -oE 'href="[0-9][0-9.]*/"' | grep -oE '[0-9][0-9.]*[0-9]|[0-9]+' | sort -V | tail -n1
+}
+
+# --- 1. The official ISO, checked against the distro's published checksums --------------
+case $distro in
+    ubuntu)
+        release=${release:-24.04} flavour=${flavour:-live-server}
+        base="https://releases.ubuntu.com/$release"
+        curl -fsSL "$base/SHA256SUMS" -o SUMS
+        iso=$(grep -oE "ubuntu-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+        ;;
+    mint)
+        root=https://mirrors.kernel.org/linuxmint/stable
+        release=${release:-$(newest_dir "$root/")} flavour=${flavour:-cinnamon}
+        base="$root/$release"
+        curl -fsSL "$base/sha256sum.txt" -o SUMS
+        iso=$(grep -oE "linuxmint-$release-$flavour-64bit\.iso" SUMS | head -n1)
+        ;;
+    zorin)
+        root=https://mirrors.edge.kernel.org/zorinos-isos
+        release=${release:-$(newest_dir "$root/")} flavour=${flavour:-Core}
+        base="$root/$release"
+        curl -fsSL "$base/SHA256SUMS.txt" -o SUMS
+        iso=$(grep -oE "Zorin-OS-$release(\.[0-9]+)*-$flavour-64-bit(-r[0-9]+)?\.iso" SUMS |
+            sort -V | tail -n1)
+        ;;
+    pop)
+        release=${release:-24.04} flavour=${flavour:-intel}
+        curl -fsSL "https://api.pop-os.org/builds/$release/$flavour" -o build.json
+        url=$(jq -r .url build.json)
+        iso=${url##*/} base=${url%/*}
+        printf '%s  %s\n' "$(jq -r .sha_sum build.json)" "$iso" > SUMS
+        ;;
+    *) echo "unknown distro $distro"; exit 2 ;;
+esac
+say "Fetching $distro $release $flavour"
+[[ -n $iso ]] || { echo "no $flavour ISO listed for $distro $release"; exit 1; }
 [[ -f $iso ]] || curl -fL --retry 3 -o "$iso" "$base/$iso"
-grep -E " \*?$iso\$" SHA256SUMS | sha256sum -c -
+grep -E " \*?$iso\$" SUMS | sha256sum -c -
 
 # --- 2. Build ----------------------------------------------------------------------------
 say "Building os.img from $iso"

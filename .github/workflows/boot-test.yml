@@ -1,23 +1,26 @@
 name: Boot test
 
-# Builds a real image from an official Ubuntu ISO and boots it in QEMU (UEFI, Secure Boot,
-# USB stick, new GPT GUIDs). Heavy (downloads an ISO), so it only runs when started by hand.
+# Builds a real image from an official ISO and boots it in QEMU (UEFI, Secure Boot, USB
+# stick, new GPT GUIDs). Heavy (downloads an ISO), so it only runs when started by hand.
 on:
   workflow_dispatch:
     inputs:
+      distro:
+        description: ubuntu, mint, zorin or pop
+        default: ubuntu
       release:
-        description: Ubuntu release on releases.ubuntu.com
-        default: "24.04"
+        description: Release (empty for the newest; ubuntu defaults to 24.04)
+        default: ""
       flavour:
-        description: ISO flavour (live-server or desktop)
-        default: live-server
+        description: Flavour (empty for the default; see ci/boot-test.sh)
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   ubuntu:
-    name: Ubuntu ${{ inputs.release }} ${{ inputs.flavour }}
+    name: ${{ inputs.distro }} ${{ inputs.release }} ${{ inputs.flavour }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     steps:
@@ -32,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs openssl
+            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs openssl jq curl
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -46,7 +49,7 @@ jobs:
           WORK: ${{ runner.temp }}/boot-test
         run: >-
           ci/boot-test.sh target/release/hitch-build target/release/hitch-helper
-          "${{ inputs.release }}" "${{ inputs.flavour }}"
+          "${{ inputs.distro }}" "${{ inputs.release }}" "${{ inputs.flavour }}"
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
