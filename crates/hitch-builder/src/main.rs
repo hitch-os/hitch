@@ -34,9 +34,13 @@ enum Cmd {
         /// Install source from the ISO's install-sources.yaml, e.g. ubuntu-desktop.
         #[arg(long)]
         source: Option<String>,
-        /// Language whose layers to include.
+        /// The system's language: a locale such as de_DE, or a bare code (en, de). Picks the
+        /// language layers and packs kept, and the system locale.
         #[arg(long, default_value = "en")]
         lang: String,
+        /// Keyboard layouts (XKB), e.g. de or us,ru. Default: the ISO's own setting.
+        #[arg(long)]
+        keyboard: Option<String>,
         /// Folder for mount points (default: a new one in the temp folder).
         #[arg(long)]
         work: Option<PathBuf>,
@@ -66,6 +70,8 @@ enum Cmd {
         source: Option<String>,
         #[arg(long, default_value = "en")]
         lang: String,
+        #[arg(long)]
+        keyboard: Option<String>,
         /// Folder for the VM's config disk and logs (default: next to --out).
         #[arg(long)]
         work: Option<PathBuf>,
@@ -115,6 +121,7 @@ fn run(cli: Cli) -> Result<()> {
             force,
             source,
             lang,
+            keyboard,
             work,
             kernel_args,
             memory,
@@ -155,6 +162,9 @@ fn run(cli: Cli) -> Result<()> {
                 None => out.with_extension("vm"),
             };
             let mut args = vec!["--lang".to_string(), lang];
+            if let Some(k) = keyboard {
+                args.extend(["--keyboard".to_string(), k]);
+            }
             if let Some(s) = source {
                 args.extend(["--source".to_string(), s]);
             }
@@ -194,6 +204,7 @@ fn run(cli: Cli) -> Result<()> {
             force,
             source,
             lang,
+            keyboard,
             work,
             kernel_args,
         } => {
@@ -221,6 +232,7 @@ fn run(cli: Cli) -> Result<()> {
                 work: work.clone(),
                 source,
                 lang,
+                keyboard,
                 kernel_args,
                 out_device,
             };

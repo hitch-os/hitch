@@ -9,6 +9,7 @@
 //! - **Single** (older Ubuntu, Mint, Zorin, Pop!_OS): one `filesystem.squashfs`, plus an
 //!   optional `filesystem.manifest-remove` listing packages that only the live session needs.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// What `.disk/info` says, e.g. `Ubuntu 24.04.1 LTS "Noble Numbat" - Release amd64 (20240827)`.
@@ -242,6 +243,47 @@ pub fn may_remove(pkg: &str, lang: &str) -> bool {
     !KEEP_PREFIXES.iter().any(|p| pkg.starts_with(p)) && !is_language_pack_for(pkg, lang)
 }
 
+/// Language packs to add for `locale` (`de_DE`), going by what the system has for English:
+/// the base packs always, the desktop's, LibreOffice's, Firefox's, ... when those are there.
+/// Packages already installed are left out; English needs none.
+pub fn language_packs_wanted(locale: &str, installed: &BTreeSet<String>) -> Vec<String> {
+    let code = hitch_core::lang::pack_code(locale);
+    if code == "en" {
+        return Vec::new();
+    }
+    let region = locale.to_lowercase().replace('_', "-"); // pt-br, zh-cn
+    let has = |prefix: &str| installed.iter().any(|p| p.starts_with(prefix));
+    let mut v = vec![
+        format!("language-pack-{code}"),
+        format!("language-pack-{code}-base"),
+    ];
+    if has("language-pack-gnome-") {
+        v.push(format!("language-pack-gnome-{code}"));
+        v.push(format!("language-pack-gnome-{code}-base"));
+    }
+    if has("language-pack-kde-") {
+        v.push(format!("language-pack-kde-{code}"));
+    }
+    if has("firefox") {
+        v.push(format!("firefox-locale-{code}"));
+    }
+    if has("thunderbird") {
+        v.push(format!("thunderbird-locale-{code}"));
+    }
+    if has("libreoffice-core") {
+        for f in ["libreoffice-l10n-", "libreoffice-help-"] {
+            v.push(format!("{f}{code}"));
+            v.push(format!("{f}{region}"));
+        }
+    }
+    if has("gnome-user-docs") {
+        v.push(format!("gnome-user-docs-{code}"));
+    }
+    v.dedup();
+    v.retain(|p| !installed.contains(p));
+    v
+}
+
 /// `language-pack-en`, `libreoffice-l10n-en-gb`, `hunspell-en-us`, `firefox-locale-en`, ...
 fn is_language_pack_for(pkg: &str, lang: &str) -> bool {
     const FAMILIES: &[&str] = &[
@@ -445,6 +487,37 @@ mod tests {
         assert_eq!(
             parse_manifest_remove("casper\nubiquity 24.04.1\n\nlupin-casper\n"),
             names(&["casper", "ubiquity", "lupin-casper"])
+        );
+    }
+
+    #[test]
+    fn language_packs_follow_what_english_has() {
+        let installed: BTreeSet<String> = [
+            "language-pack-en",
+            "language-pack-kde-en",
+            "firefox",
+            "libreoffice-core",
+            "language-pack-pt-base",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(
+            language_packs_wanted("pt_BR", &installed),
+            [
+                "language-pack-pt",
+                "language-pack-kde-pt",
+                "firefox-locale-pt",
+                "libreoffice-l10n-pt",
+                "libreoffice-l10n-pt-br",
+                "libreoffice-help-pt",
+                "libreoffice-help-pt-br",
+            ]
+        );
+        assert!(language_packs_wanted("en_GB", &installed).is_empty());
+        assert_eq!(
+            language_packs_wanted("zh_CN", &BTreeSet::new()),
+            ["language-pack-zh-hans", "language-pack-zh-hans-base"]
         );
     }
 }

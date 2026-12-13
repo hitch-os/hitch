@@ -8,6 +8,7 @@ pub mod download;
 pub mod drive;
 pub mod firstboot;
 pub mod gpt;
+pub mod lang;
 pub mod plan;
 pub mod protocol;
 

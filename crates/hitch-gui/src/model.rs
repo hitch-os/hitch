@@ -99,6 +99,8 @@ pub struct Wizard {
     pub work_free: Option<u64>,
     /// Show per-drive passwords in the clear (after generating them, to hand them out).
     pub show_passwords: bool,
+    /// The system's language and keyboard.
+    pub language: hitch_core::lang::Language,
 }
 
 /// A password that is easy to read out and type: three groups of four, e.g. `kvb7-m2qa-x9rt`.
@@ -195,6 +197,7 @@ impl Wizard {
             backed_up: false,
             work_free: None,
             show_passwords: false,
+            language: hitch_core::lang::LANGUAGES[0],
         }
     }
 

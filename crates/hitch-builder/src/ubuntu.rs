@@ -61,8 +61,10 @@ pub struct UbuntuBuild {
     pub work: PathBuf,
     /// Install source id from the ISO's `install-sources.yaml` (default: the ISO's default).
     pub source: Option<String>,
-    /// Language whose layers are added, e.g. "en".
+    /// The system's language: a locale (`de_DE`) or a bare code (`en`); see `hitch_core::lang`.
     pub lang: String,
+    /// XKB keyboard layouts (`de`, `us,ru`); `None` keeps the ISO's.
+    pub keyboard: Option<String>,
     /// Extra kernel command-line arguments, e.g. `console=ttyS0` for a test VM.
     pub kernel_args: Vec<String>,
     /// `out` is a block device at least as big as the image (the builder VM's output disk):
@@ -355,6 +357,18 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
             bail!("kernel argument {a:?} has characters Hitch does not pass to GRUB");
         }
     }
+    let locale = hitch_core::lang::full_locale(&req.lang)
+        .or_else(|| {
+            (req.lang.contains('_') && hitch_core::lang::is_plain(&req.lang))
+                .then_some(req.lang.as_str())
+        })
+        .ok_or_else(|| anyhow!("unknown language {:?}", req.lang))?;
+    let lang = hitch_core::lang::pack_code(locale);
+    if let Some(k) = &req.keyboard
+        && !hitch_core::lang::is_plain(k)
+    {
+        bail!("keyboard layout {k:?} has characters Hitch does not write");
+    }
     let work = &req.work;
     let iso = join(work, "iso");
     let root = join(work, "root");
@@ -380,9 +394,8 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     let sources = cx
         .host
         .read_to_string(&join(&casper_dir, "install-sources.yaml"))?;
-    let layout =
-        casper::select_layout(&files, sources.as_deref(), req.source.as_deref(), &req.lang)
-            .map_err(|e| anyhow!("{e}"))?;
+    let layout = casper::select_layout(&files, sources.as_deref(), req.source.as_deref(), lang)
+        .map_err(|e| anyhow!("{e}"))?;
     cx.log(format!("{system}: layers {}", layout.layers.join(" + ")));
 
     // 2. Mount the layers, stacked.
@@ -543,7 +556,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     }
     let remove: Vec<String> = remove
         .intersection(&installed)
-        .filter(|p| casper::may_remove(p, &req.lang) && !protected.contains(*p))
+        .filter(|p| casper::may_remove(p, lang) && !protected.contains(*p))
         .cloned()
         .collect();
     if remove.is_empty() {
@@ -585,6 +598,14 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         0o755,
     )?;
     cx.run(chroot(&root, &["debconf-set-selections"]).stdin(togo::debconf_selections()))?;
+    if let Some(k) = &req.keyboard {
+        cx.log(format!("keyboard: {k}"));
+        cx.host.write_file(
+            &join(&root, "etc/default/keyboard"),
+            &hitch_core::lang::keyboard_file(k),
+            0o644,
+        )?;
+    }
 
     // 7. Kernel and boot packages the squashfs lacks, offline from the ISO's own pool
     //    (Ubuntu's installer adds them the same way).
@@ -597,12 +618,17 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .copied()
         .filter(|p| !installed.contains(*p))
         .collect();
-    let bootloader = if no_kernel || !missing.is_empty() {
-        install_from_iso(cx, &iso, &root, &missing, no_kernel)?
+    let packs = casper::language_packs_wanted(locale, &installed);
+    let bootloader = if no_kernel || !missing.is_empty() || !packs.is_empty() {
+        if missing.is_empty() && !no_kernel {
+            cx.log("kernel and boot packages are already installed");
+        }
+        install_from_iso(cx, &iso, &root, &missing, no_kernel, &packs)?
     } else {
         cx.log("kernel and boot packages are already installed");
         Bootloader::Signed
     };
+    set_locale(cx, &root, locale)?;
 
     // 8. Initramfs with generic drivers, for every installed kernel.
     cx.step();
@@ -753,15 +779,39 @@ fn dpkg_status(cx: &mut Ctx, root: &Path) -> Result<(BTreeSet<String>, BTreeSet<
 
 /// Install packages offline from the ISO's signed package pool, plus a kernel when
 /// `kernel` is set (the ISO's own choice: an HWE kernel if it has one).
+/// The system locale: generated, and set as the default.
+fn set_locale(cx: &mut Ctx, root: &Path, locale: &str) -> Result<()> {
+    if !cx.host.exists(&join(root, "usr/sbin/locale-gen")) {
+        cx.log("this system has no locale-gen: its language setting is kept");
+        return Ok(());
+    }
+    let utf8 = format!("{locale}.UTF-8");
+    cx.log(format!("language: {utf8}"));
+    cx.run(chroot(root, &["locale-gen", &utf8]))?;
+    cx.run(chroot(root, &["update-locale", &format!("LANG={utf8}")]))?;
+    Ok(())
+}
+
+/// Boot packages and a kernel the system lacks (required), and language packs (optional:
+/// those the pool has), from the ISO's own package pool.
 fn install_from_iso(
     cx: &mut Ctx,
     iso: &Path,
     root: &Path,
     pkgs: &[&str],
     kernel: bool,
+    packs: &[String],
 ) -> Result<Bootloader> {
     let dists = join(iso, "dists");
     if !cx.host.exists(&dists) || !cx.host.exists(&join(iso, "pool")) {
+        if pkgs.is_empty() && !kernel {
+            cx.log(format!(
+                "the ISO has no package pool for {}: the system offers to download its \
+                 language support once it is online",
+                packs.join(", ")
+            ));
+            return Ok(Bootloader::Signed);
+        }
         let mut lacks: Vec<&str> = pkgs.to_vec();
         if kernel {
             lacks.push("a kernel");
@@ -830,7 +880,12 @@ fn install_from_iso(
     let mut wanted: Vec<String> = pkgs.iter().map(|p| p.to_string()).collect();
     wanted.extend(kernel_pkg.iter().cloned());
     let mut bootloader = Bootloader::Signed;
-    if let Err(e) = cx.run(install(&wanted)) {
+    let result = if wanted.is_empty() {
+        Ok(String::new())
+    } else {
+        cx.run(install(&wanted))
+    };
+    if let Err(e) = result {
         // No signed shim in the pool (Pop!_OS boots with systemd-boot and no Secure Boot):
         // plain GRUB from the pool or the system itself, if there is one.
         let pool = cx.run(apt("apt-cache", &["pkgnames", "shim"]))?;
@@ -854,6 +909,27 @@ fn install_from_iso(
             cx.run(install(&wanted))?;
         }
         bootloader = Bootloader::Unsigned;
+    }
+
+    if !packs.is_empty() {
+        let pool = cx.run(apt("apt-cache", &["pkgnames"]))?;
+        let pool: BTreeSet<&str> = pool.lines().map(str::trim).collect();
+        let (have, lack): (Vec<String>, Vec<String>) = packs
+            .iter()
+            .cloned()
+            .partition(|p| pool.contains(p.as_str()));
+        if !lack.is_empty() {
+            cx.log(format!(
+                "not on this ISO: {} (the system offers to download them once it is online)",
+                lack.join(", ")
+            ));
+        }
+        if !have.is_empty() {
+            cx.log(format!("installing language support: {}", have.join(", ")));
+            if let Err(e) = cx.run(install(&have)) {
+                cx.log(format!("language support could not be installed: {e:#}"));
+            }
+        }
     }
 
     cx.host.remove_file(&join(root, ISO_APT_LIST))?;
@@ -885,6 +961,7 @@ mod tests {
             work: "/w".into(),
             source: None,
             lang: "en".into(),
+            keyboard: None,
             kernel_args: vec![],
             out_device: false,
         }
@@ -1165,6 +1242,74 @@ mod tests {
             h.ran.is_empty(),
             "nothing runs before the arguments are checked"
         );
+    }
+
+    #[test]
+    fn a_german_build_gets_its_locale_keyboard_and_language_packs() {
+        let mut h = host();
+        h.outputs.retain(|(p, _)| !p.contains("dpkg-query"));
+        h.answer(
+            "chroot /w/root dpkg-query",
+            "ii  bash\nii  casper\nii  shim-signed\nii  grub-efi-amd64-signed\n\
+             ii  language-pack-en\nii  language-pack-gnome-en\nii  libreoffice-core\n",
+        );
+        h.file("/w/root/usr/sbin/locale-gen", "");
+        let apt = "chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list \
+                   -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames";
+        h.answer(
+            apt,
+            "language-pack-de\nlanguage-pack-de-base\nlanguage-pack-gnome-de\nbash\n",
+        );
+        let mut r = req();
+        r.lang = "de_DE".into();
+        r.keyboard = Some("de".into());
+        let mut events = Vec::new();
+        build(&r, &mut h, &mut |e| events.push(e)).unwrap();
+
+        let install = h
+            .ran
+            .iter()
+            .find(|l| l.contains("install -y --no-install-recommends language-pack-de"))
+            .expect("language packs installed");
+        assert!(install.ends_with(
+            "install -y --no-install-recommends language-pack-de language-pack-de-base \
+             language-pack-gnome-de"
+        ));
+        let logs: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                BuildEvent::Log { line } => Some(line.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            logs.iter()
+                .any(|l| l.starts_with("not on this ISO: language-pack-gnome-de-base")),
+            "{logs:#?}"
+        );
+        let generated = h.position("chroot /w/root locale-gen de_DE.UTF-8").unwrap();
+        assert!(
+            h.position("chroot /w/root update-locale LANG=de_DE.UTF-8")
+                .unwrap()
+                > generated
+        );
+        let kb = h
+            .written
+            .iter()
+            .find(|(p, _)| p == "/w/root/etc/default/keyboard")
+            .expect("keyboard written");
+        assert!(kb.1.contains("XKBLAYOUT=\"de\""));
+        mounts_balanced(&h);
+    }
+
+    #[test]
+    fn unknown_languages_and_odd_keyboards_are_refused() {
+        let mut r = req();
+        r.lang = "klingon".into();
+        assert!(build(&r, &mut host(), &mut |_| {}).is_err());
+        let mut r = req();
+        r.keyboard = Some("de\"; rm".into());
+        assert!(build(&r, &mut host(), &mut |_| {}).is_err());
     }
 
     #[test]

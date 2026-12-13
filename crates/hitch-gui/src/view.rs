@@ -8,8 +8,8 @@ use crate::style::{self, BORDER, FAINT, INK, MEDIUM, MUTED, SEMIBOLD, TEAL, WHIT
 use crate::{App, Message};
 use hitch_core::{Drive, InstallMode, SecureBoot};
 use iced::widget::{
-    Column, Row, button, checkbox, column, container, progress_bar, row, scrollable, space, svg,
-    text, text_input,
+    Column, Row, button, checkbox, column, container, pick_list, progress_bar, row, scrollable,
+    space, svg, text, text_input,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -720,6 +720,27 @@ fn options(app: &App) -> E<'_> {
                 + if n > 3 { ", …" } else { "" }
         ),
     };
+    let language = row![
+        pick_list(
+            hitch_core::lang::LANGUAGES,
+            Some(w.language),
+            Message::Language
+        )
+        .text_size(13)
+        .padding([8, 12])
+        .width(220)
+        .style(style::pick)
+        .menu_style(style::pick_menu),
+        text(format!(
+            "Keyboard: {}. Language support the ISO lacks is offered for download once the \
+             system is online.",
+            w.language.keyboard.replace(',', " + ")
+        ))
+        .size(12)
+        .color(MUTED)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
     let advanced = row![
         column![
             text("Computer names").size(13).font(SEMIBOLD),
@@ -773,6 +794,7 @@ fn options(app: &App) -> E<'_> {
         ]
         .spacing(6),
         section("INSTALL MODE", mode),
+        section("LANGUAGE", language),
         section("USER ACCOUNT", column![acct_tabs, account_body].spacing(10)),
         section(
             "ADVANCED",
@@ -817,7 +839,7 @@ fn review(app: &App) -> E<'_> {
         ),
         Source::Iso(None) => String::new(),
     };
-    let summary = format!("{mode} · {account} · {source}");
+    let summary = format!("{mode} · {} · {account} · {source}", w.language.name);
 
     let headers = row![
         text("Drive")

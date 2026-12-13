@@ -25,6 +25,7 @@ pub struct Job {
     pub work: PathBuf,
     /// (target, rendered firstboot.conf), in the order the drives were picked.
     pub targets: Vec<(String, String)>,
+    pub language: hitch_core::lang::Language,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -140,6 +141,10 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         "--out".into(),
         image.display().to_string(),
         "--force".into(),
+        "--lang".into(),
+        job.language.locale.into(),
+        "--keyboard".into(),
+        job.language.keyboard.into(),
     ]);
     let _ = tx
         .send(Event::Note(format!("building from {}", iso.display())))

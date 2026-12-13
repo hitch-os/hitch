@@ -72,6 +72,7 @@ pub enum Message {
     SaveAccounts,
     Saved(Option<Result<PathBuf, String>>),
     HostnameBase(String),
+    Language(hitch_core::lang::Language),
     BackedUp(bool),
     Next,
     Back,
@@ -223,6 +224,7 @@ impl App {
                 }
             }
             Message::HostnameBase(s) => w.hostname_base = s,
+            Message::Language(l) => w.language = l,
             Message::GeneratePasswords => w.generate_passwords(),
             Message::ShowPasswords(b) => w.show_passwords = b,
             Message::ImportCsv => {
@@ -357,6 +359,7 @@ impl App {
             download: entry.download.clone(),
             work: self.work.clone(),
             targets,
+            language: self.wizard.language,
         };
         let hostnames = (1..=plan.targets.len())
             .map(|n| self.wizard.hostname_for(n))
