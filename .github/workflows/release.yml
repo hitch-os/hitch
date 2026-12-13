@@ -57,16 +57,15 @@ jobs:
           for round in 1 2 3 4 5 6 7 8 9 10; do
               missing=$(cd "$dir" && PATH=/usr/bin ./hitch-ntldd.exe -R ./qemu-system-x86_64.exe |
                   awk -F' => ' '$2 ~ /not found/ { gsub(/^[ \t]+/, "", $1); print $1 }' | sort -u)
-              [ -z "$missing" ] && break
-              echo "round $round, copying: $missing"
+              # Only what MSYS2 provides; the rest are Windows' own (API sets and system
+              # DLLs that ntldd cannot resolve from here but Windows always does).
+              copy=""
               for name in $missing; do
-                  if [ -f "/ucrt64/bin/$name" ]; then
-                      cp "/ucrt64/bin/$name" "$dir/"
-                  else
-                      echo "::error::QEMU needs $name, which MSYS2 does not have in /ucrt64/bin"
-                      exit 1
-                  fi
+                  if [ -f "/ucrt64/bin/$name" ]; then copy="$copy $name"; fi
               done
+              [ -z "$copy" ] && break
+              echo "round $round, copying:$copy"
+              for name in $copy; do cp "/ucrt64/bin/$name" "$dir/"; done
           done
           rm "$dir/hitch-ntldd.exe"
           (cd "$dir" && PATH=/usr/bin ./qemu-system-x86_64.exe --version) | tee qemu-version.txt
