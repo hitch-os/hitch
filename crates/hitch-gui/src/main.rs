@@ -352,6 +352,14 @@ fn refresh(demo: bool) -> Task<Message> {
 }
 
 fn main() -> iced::Result {
+    // On Windows, wgpu's default probe loads the Vulkan and OpenGL backends together, which
+    // crashes some drivers at startup (access violation). DirectX 12 with Vulkan as fallback
+    // covers every supported PC; an explicit WGPU_BACKEND still wins.
+    #[cfg(windows)]
+    if std::env::var_os("WGPU_BACKEND").is_none() {
+        // SAFETY: first thing in main, before any other thread exists.
+        unsafe { std::env::set_var("WGPU_BACKEND", "dx12,vulkan") };
+    }
     let icon = window::icon::from_file_data(
         include_bytes!("../../../assets/brand/icon/png/hitch-256.png"),
         None,
