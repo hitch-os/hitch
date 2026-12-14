@@ -238,25 +238,25 @@ fn build_root(req: &FedoraBuild, cx: &mut Ctx) -> Result<Built> {
                 .arg(&req.out),
         )?;
     }
-    cx.run(
-        Cmd::new("sgdisk")
-            .args([
-                "--clear",
-                &format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB),
-                "--typecode=1:ef00",
-                &format!("--change-name=1:{}", togo::ESP_LABEL),
-                "--new=2:0:0",
-                "--typecode=2:8304",
-                &format!("--change-name=2:{}", togo::ROOT_LABEL),
-            ])
-            .arg(&req.out),
-    )?;
+    // Attach loop device with --sizelimit BEFORE partitioning so block-device outputs (the
+    // Windows builder VM's output disk) get partitions sized to `size`, not the full disk.
     let mut losetup = Cmd::new("losetup").args(["--find", "--show", "--partscan"]);
     if req.out_device {
         losetup = losetup.args(["--sizelimit", &size.to_string()]);
     }
     let loop_dev = cx.run(losetup.arg(&req.out))?.trim().to_string();
     cx.undo.push(Undo::Loop(loop_dev.clone()));
+    cx.run(Cmd::new("sgdisk").args([
+        "--clear",
+        &format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB),
+        "--typecode=1:ef00",
+        &format!("--change-name=1:{}", togo::ESP_LABEL),
+        "--new=2:0:0",
+        "--typecode=2:8304",
+        &format!("--change-name=2:{}", togo::ROOT_LABEL),
+        &loop_dev,
+    ]))?;
+    let _ = cx.run(Cmd::new("partx").args(["-u", &loop_dev]));
     let _ = cx.run(Cmd::new("udevadm").arg("settle"));
     let esp_part = format!("{loop_dev}p1");
     let root_part = format!("{loop_dev}p2");

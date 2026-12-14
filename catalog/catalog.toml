@@ -73,17 +73,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = ["44"]
+tested = ["45", "44"]
 
 [[entry]]
 id = "fedora-kde"
 group = "fedora"
 name = "Fedora {version} KDE Plasma"
+# Boot test (account=ask, 2026-12-14, run 49382203243): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 11
 homepage = "https://fedoraproject.org/kde/download"
 
@@ -96,17 +97,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-xfce"
 group = "fedora"
 name = "Fedora {version} Xfce"
+# Boot test (account=ask, 2026-12-14, run 49385745311): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://fedoraproject.org/spins/xfce/download"
 
@@ -119,7 +121,7 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-cinnamon"
@@ -217,11 +219,12 @@ tested = []
 id = "fedora-budgie"
 group = "fedora"
 name = "Fedora {version} Budgie"
+# Boot test (account=ask, 2026-12-14, run 49385774369): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://fedoraproject.org/spins/budgie/download"
 
@@ -234,17 +237,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-cosmic"
 group = "fedora"
 name = "Fedora {version} COSMIC"
+# Boot test (account=ask, 2026-12-14, run 49385766384): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://fedoraproject.org/spins/cosmic/download"
 
@@ -257,7 +261,7 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-sway"

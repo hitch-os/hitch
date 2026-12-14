@@ -346,6 +346,7 @@ for ((i = 0; i < timeout_s; i += 5)); do
     kill -0 "$qemu" 2>/dev/null || { result=exited; break; }
 done
 # Desktops: wait for the probe's report on the first start, then take a screenshot.
+# Servers with account=ask: wait for Hitch's account prompt to finish creating the account.
 if [[ $result == finished && $flavour != *server* ]]; then
     for ((i = 0; i < 360; i += 5)); do
         grep -q 'hitch-ci: probe done' serial.log && break
@@ -362,6 +363,12 @@ s.close()
 PY
     sleep 2
     [[ -f first-start.png ]] && echo "screenshot: first-start.png"
+elif [[ $result == finished && $account == ask ]]; then
+    for ((i = 0; i < 120; i += 3)); do
+        grep -q 'Created the account ci' prompt.log && break
+        kill -0 "$qemu" 2>/dev/null || break
+        sleep 3
+    done
 fi
 sleep 5
 kill "$qemu" 2>/dev/null || true
