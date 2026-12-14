@@ -1051,10 +1051,15 @@ fn install_from_iso(
     if kernel {
         let names = cx.run(apt("apt-cache", &["pkgnames", "linux-generic"]))?;
         let names: Vec<String> = names.lines().map(|l| l.trim().to_string()).collect();
-        let k = togo::pick_kernel_package(&names)
-            .ok_or_else(|| anyhow!("the ISO's package pool has no generic kernel"))?;
-        cx.log(format!("installing kernel {k}"));
-        kernel_pkg.push(k);
+        match togo::pick_kernel_package(&names) {
+            Some(k) => {
+                cx.log(format!("installing kernel {k}"));
+                kernel_pkg.push(k);
+            }
+            // Ubuntu Studio 24.04: no kernel in the pool, but its modules are installed and
+            // the kernel itself is casper/vmlinuz, which step 8 takes.
+            None => cx.log("the ISO's package pool has no generic kernel"),
+        }
     }
     let install = |pkgs: &[String]| {
         let mut args = vec!["install", "-y", "--no-install-recommends"];
