@@ -8,11 +8,14 @@ on:
       url:
         description: ISO URL (a SHA256SUMS file must sit in the same folder)
         default: https://releases.ubuntu.com/26.04/ubuntu-26.04.1-desktop-amd64.iso
+      sha256:
+        description: The ISO's SHA-256, for ISOs without a SHA256SUMS beside them (Pop!_OS's API gives it)
+        default: ""
       paths:
         description: Space-separated paths (globs) to extract from every layer
         default: usr/share/gnome-initial-setup etc/gnome-initial-setup usr/libexec/gnome-initial-setup
       script:
-        description: Shell run in the extracted tree (cwd = tree)
+        description: Shell run in the extracted tree (cwd = tree; the ISO is mounted at ../iso; sbverify is there)
         default: find . -maxdepth 4 | head -100
 
 permissions:
@@ -26,11 +29,16 @@ jobs:
       - name: Fetch and check
         env:
           URL: ${{ inputs.url }}
+          SHA: ${{ inputs.sha256 }}
         run: |
           set -euo pipefail
-          sudo apt-get install -y -qq squashfs-tools >/dev/null
+          sudo apt-get install -y -qq squashfs-tools sbsigntool >/dev/null
           name=${URL##*/}
-          curl -fsSL "${URL%/*}/SHA256SUMS" -o SUMS
+          if [[ -n $SHA ]]; then
+              echo "$SHA  $name" > SUMS
+          else
+              curl -fsSL "${URL%/*}/SHA256SUMS" -o SUMS
+          fi
           curl -fL --retry 5 --retry-all-errors -s -o "$name" "$URL"
           grep -E " \*?$name\$" SUMS | sha256sum -c -
           mkdir iso && sudo mount -o loop,ro "$name" iso
