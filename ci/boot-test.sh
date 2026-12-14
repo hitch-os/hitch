@@ -133,7 +133,7 @@ case $distro in
         curl -fsSL "$base/$sums_file" -o SUMS
         iso=$(grep -oE "Fedora-$flavour-Live-$release-[0-9.]+\.x86_64\.iso" SUMS | sort -V | tail -n1)
         # Convert BSD-style `SHA256 (file) = hash` to GNU `hash  file` for sha256sum -c.
-        awk -F'[()= ]+' '/^SHA256 \(/ { print $4 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
+        awk -F'[()= ]+' '/^SHA256 \(/ { print $3 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
         ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
