@@ -408,6 +408,13 @@ impl<Message> overlay::Overlay<Message, Theme, iced::Renderer> for MenuOverlay<'
         if local_shell.is_event_captured() {
             shell.capture_event();
         }
+        if local_shell.is_layout_invalid() {
+            shell.invalidate_layout();
+        }
+        if local_shell.are_widgets_invalid() {
+            shell.invalidate_widgets();
+        }
+        shell.request_redraw_at(local_shell.redraw_request());
         if !msgs.is_empty() {
             *self.is_open = false;
             for m in msgs {

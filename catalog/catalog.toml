@@ -49,7 +49,7 @@ signed_by = "ubuntu-cdimage"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/ubuntu/"
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["24.04"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "fedora-workstation"
@@ -127,11 +127,12 @@ tested = ["44"]
 id = "fedora-cinnamon"
 group = "fedora"
 name = "Fedora {version} Cinnamon"
+# Boot test (account=ask, 2026-12-14, run 49385755659): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://fedoraproject.org/spins/cinnamon/download"
 
@@ -144,17 +145,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-mate"
 group = "fedora"
 name = "Fedora {version} MATE-Compiz"
+# Boot test (account=ask, 2026-12-14, run 49387833107): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://fedoraproject.org/spins/mate/download"
 
@@ -167,17 +169,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-lxqt"
 group = "fedora"
 name = "Fedora {version} LXQt"
+# Boot test (account=ask, 2026-12-14, run 49387843381): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 9
 homepage = "https://fedoraproject.org/spins/lxqt/download"
 
@@ -190,17 +193,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-lxde"
 group = "fedora"
 name = "Fedora {version} LXDE"
+# Boot test (account=ask, 2026-12-14, run 49387853854): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 9
 homepage = "https://fedoraproject.org/spins/lxde/download"
 
@@ -213,7 +217,7 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-budgie"
@@ -267,11 +271,12 @@ tested = ["44"]
 id = "fedora-sway"
 group = "fedora"
 name = "Fedora {version} Sway"
+# Boot test (account=ask, 2026-12-14, run 49387865260): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 9
 homepage = "https://fedoraproject.org/spins/sway/download"
 
@@ -284,17 +289,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-i3"
 group = "fedora"
 name = "Fedora {version} i3"
+# Boot test (account=ask, 2026-12-14, run 49387875896): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 9
 homepage = "https://fedoraproject.org/spins/i3/download"
 
@@ -307,17 +313,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-miraclewm"
 group = "fedora"
 name = "Fedora {version} MiracleWM"
+# Boot test (account=ask, 2026-12-14, run 49387886325): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 9
 homepage = "https://fedoraproject.org/spins/miraclewm/download"
 
@@ -330,17 +337,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-soas"
 group = "fedora"
 name = "Fedora {version} SoaS"
+# Boot test (account=ask, 2026-12-14, run 49387897957): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 9
 homepage = "https://fedoraproject.org/spins/soas/download"
 
@@ -353,17 +361,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-kde-mobile"
 group = "fedora"
 name = "Fedora {version} KDE Mobile"
+# Boot test (account=ask, 2026-12-14, run 49387906809): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://fedoraproject.org/spins/kde-mobile/download"
 
@@ -376,7 +385,7 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-security"
