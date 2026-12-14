@@ -258,8 +258,8 @@ log_secure_boot() {
 # The language and keyboard Hitch set, for the log (read as text, never sourced).
 log_language() {
     local lang kb
-    lang=$(sed -n 's/^LANG=//p' /etc/default/locale 2>/dev/null | tr -d '"' | head -n1)
-    kb=$(sed -n 's/^XKBLAYOUT=//p' /etc/default/keyboard 2>/dev/null | tr -d '"' | head -n1)
+    lang=$(sed -n 's/^LANG=//p' /etc/default/locale /etc/locale.conf 2>/dev/null | tr -d '"' | head -n1)
+    kb=$(sed -n 's/^XKBLAYOUT=//p' /etc/default/keyboard /etc/vconsole.conf 2>/dev/null | tr -d '"' | head -n1)
     log "language ${lang:-unset}, keyboard ${kb:-unset}"
 }
 

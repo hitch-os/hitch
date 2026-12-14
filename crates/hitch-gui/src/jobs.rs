@@ -107,6 +107,7 @@ fn builder_subcommand(family: Family) -> Option<&'static str> {
     match family {
         Family::Casper => Some("ubuntu"),
         Family::DebianLive => Some("debian"),
+        Family::FedoraLive => Some("fedora"),
         _ => None,
     }
 }
@@ -114,7 +115,7 @@ fn builder_subcommand(family: Family) -> Option<&'static str> {
 async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String> {
     if builder_subcommand(job.family).is_none() {
         return Err(
-            "Hitch can build Ubuntu, Linux Mint, Zorin OS, Pop!_OS, Debian and Kali Linux so far."
+            "Hitch can build Ubuntu, Linux Mint, Zorin OS, Pop!_OS, Debian, Kali Linux and Fedora so far."
                 .into(),
         );
     }
@@ -1049,7 +1050,7 @@ mod tests {
     fn builder_subcommand_maps_supported_families() {
         assert_eq!(builder_subcommand(Family::Casper), Some("ubuntu"));
         assert_eq!(builder_subcommand(Family::DebianLive), Some("debian"));
-        assert_eq!(builder_subcommand(Family::FedoraLive), None);
+        assert_eq!(builder_subcommand(Family::FedoraLive), Some("fedora"));
         assert_eq!(builder_subcommand(Family::Arch), None);
     }
 

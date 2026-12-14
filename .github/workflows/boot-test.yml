@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       distro:
-        description: ubuntu, debian, lmde, kali, mint, zorin, pop, or a flavour (kubuntu, xubuntu, lubuntu, ubuntu-mate, ubuntu-budgie, ubuntustudio, ubuntu-unity, ubuntucinnamon, edubuntu, ubuntukylin)
+        description: ubuntu, debian, lmde, kali, fedora, mint, zorin, pop, or a flavour (kubuntu, xubuntu, lubuntu, ubuntu-mate, ubuntu-budgie, ubuntustudio, ubuntu-unity, ubuntucinnamon, edubuntu, ubuntukylin)
         default: ubuntu
       release:
         description: Release (empty for the newest; ubuntu defaults to 24.04)
@@ -51,7 +51,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs squashfs-tools uidmap openssl jq curl aria2
+            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs squashfs-tools erofs-utils uidmap openssl jq curl aria2
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \

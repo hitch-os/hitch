@@ -125,6 +125,16 @@ case $distro in
         iso=$(grep -oE "kali-linux-[0-9.a-z]+-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
         torrent="$base/$iso.torrent"
         ;;
+    fedora)
+        release=${release:-44} flavour=${flavour:-Workstation}
+        # Fedora's AWS CloudFront mirror is fast and reliable on GitHub Actions runners.
+        base="https://d2lzkl7pfhq30w.cloudfront.net/pub/fedora/linux/releases/$release/$flavour/x86_64/iso"
+        sums_file=$(curl -fsSL "$base/" | grep -oE 'Fedora-[A-Za-z0-9._-]+-CHECKSUM' | head -n1)
+        curl -fsSL "$base/$sums_file" -o SUMS
+        iso=$(grep -oE "Fedora-$flavour-Live-$release-[0-9.]+\.x86_64\.iso" SUMS | sort -V | tail -n1)
+        # Convert BSD-style `SHA256 (file) = hash` to GNU `hash  file` for sha256sum -c.
+        awk -F'[()= ]+' '/^SHA256 \(/ { print $4 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
+        ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
 say "Fetching $distro $release $flavour"
@@ -149,6 +159,7 @@ grep -E " \*?$iso\$" SUMS | sha256sum -c -
 # --- 2. Build ----------------------------------------------------------------------------
 build_subcmd=ubuntu
 [[ $distro == debian || $distro == kali || $distro == lmde ]] && build_subcmd=debian
+[[ $distro == fedora ]] && build_subcmd=fedora
 if [[ ${BUILDER:-native} == vm ]]; then
     say "Fetching Alpine's virt ISO for the builder VM"
     alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64

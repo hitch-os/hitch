@@ -58,7 +58,7 @@ until apk add --no-progress $(cat /mnt/hitch/packages); do
     [ "$tries" -ge 5 ] && fail "the builder VM could not install its tools (is this PC online?)"
     sleep 5
 done
-for m in loop squashfs overlay isofs ext4 vfat; do
+for m in loop squashfs erofs overlay isofs ext4 vfat; do
     modprobe "$m" 2>/dev/null || true
 done
 
@@ -73,7 +73,7 @@ if [ -r /mnt/hitch/builder ]; then
     IFS= read -r builder </mnt/hitch/builder
 fi
 case "$builder" in
-    ubuntu|debian) ;;
+    ubuntu|debian|fedora) ;;
     *) fail "unknown builder: $builder" ;;
 esac
 
