@@ -260,12 +260,19 @@ impl Progress {
             HelperEvent::Personalized {
                 target,
                 firstboot_conf,
+                fs_uuid,
+                fs_uuid_kept,
                 ..
             } => {
+                let fs = match (fs_uuid, fs_uuid_kept) {
+                    (Some(_), _) => ", own filesystem ID".to_string(),
+                    (None, Some(why)) => format!(" (filesystem ID shared: {why})"),
+                    (None, None) => String::new(),
+                };
                 self.log(
                     "write",
                     format!(
-                        "{target}: new disk IDs{}",
+                        "{target}: new disk IDs{fs}{}",
                         if firstboot_conf {
                             ", first-start settings"
                         } else {
@@ -514,6 +521,8 @@ mod tests {
                 target: t.into(),
                 disk_guid: "X".into(),
                 firstboot_conf: true,
+                fs_uuid: None,
+                fs_uuid_kept: None,
             }));
             check(&p);
         }
@@ -546,6 +555,8 @@ mod tests {
             target: "/dev/sdb".into(),
             disk_guid: "x".into(),
             firstboot_conf: true,
+            fs_uuid: None,
+            fs_uuid_kept: None,
         }));
         p.apply(Event::Helper(HelperEvent::Error {
             target: None,

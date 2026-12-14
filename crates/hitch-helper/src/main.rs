@@ -219,10 +219,16 @@ fn write_one(d: &Drive, image: &Path, verify: bool, conf: Option<&FirstbootConf>
 }
 
 fn emit_personalized(target: &str, p: personalize::Personalized) {
+    let (fs_uuid, fs_uuid_kept) = match p.fs_uuid {
+        Ok(u) => (Some(u), None),
+        Err(why) => (None, Some(why.to_string())),
+    };
     emit(HelperEvent::Personalized {
         target: target.to_string(),
         disk_guid: p.disk_guid,
         firstboot_conf: p.firstboot_conf,
+        fs_uuid,
+        fs_uuid_kept,
     });
 }
 

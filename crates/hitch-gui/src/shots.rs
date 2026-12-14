@@ -86,6 +86,8 @@ pub fn show(app: &mut App, n: usize) -> Task<Message> {
                         target: t.into(),
                         disk_guid: String::new(),
                         firstboot_conf: true,
+                        fs_uuid: None,
+                        fs_uuid_kept: None,
                     }));
                 }
                 p.apply(Event::Finished);

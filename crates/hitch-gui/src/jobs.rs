@@ -870,6 +870,8 @@ async fn demo_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
                             target: t,
                             disk_guid: "00000000-0000-4000-8000-000000000000".into(),
                             firstboot_conf: true,
+                            fs_uuid: None,
+                            fs_uuid_kept: None,
                         }))
                         .await;
                 }

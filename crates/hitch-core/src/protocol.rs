@@ -28,6 +28,12 @@ pub enum HelperEvent {
         target: String,
         disk_guid: String,
         firstboot_conf: bool,
+        /// The root filesystem's new UUID (absent: it kept the image's, see `fs_uuid_kept`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fs_uuid: Option<String>,
+        /// Why the root filesystem kept the image's UUID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fs_uuid_kept: Option<String>,
     },
     /// Something went wrong; the helper exits non-zero after this.
     Error {
@@ -85,6 +91,32 @@ impl HelperEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn personalized_lines_without_a_filesystem_id_still_parse() {
+        let old =
+            r#"{"event":"personalized","target":"/dev/sdb","disk_guid":"x","firstboot_conf":true}"#;
+        match HelperEvent::from_line(old).unwrap() {
+            HelperEvent::Personalized {
+                fs_uuid,
+                fs_uuid_kept,
+                ..
+            } => {
+                assert_eq!((fs_uuid, fs_uuid_kept), (None, None));
+            }
+            e => panic!("{e:?}"),
+        }
+        let e = HelperEvent::Personalized {
+            target: "/dev/sdb".into(),
+            disk_guid: "x".into(),
+            firstboot_conf: false,
+            fs_uuid: Some("u".into()),
+            fs_uuid_kept: None,
+        };
+        let line = e.to_line();
+        assert!(!line.contains("fs_uuid_kept"));
+        assert_eq!(HelperEvent::from_line(&line).unwrap(), e);
+    }
 
     #[test]
     fn round_trips_progress() {
