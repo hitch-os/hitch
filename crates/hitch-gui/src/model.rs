@@ -111,6 +111,8 @@ pub struct Wizard {
     pub show_passwords: bool,
     /// The system's language and keyboard.
     pub language: hitch_core::lang::Language,
+    /// The drives' time zone (this PC's by default).
+    pub timezone: &'static str,
 }
 
 /// A password that is easy to read out and type: three groups of four, e.g. `kvb7-m2qa-x9rt`.
@@ -217,6 +219,7 @@ impl Wizard {
             work_free: None,
             show_passwords: false,
             language: hitch_core::lang::LANGUAGES[0],
+            timezone: "UTC",
         }
     }
 
@@ -595,6 +598,7 @@ impl Wizard {
             };
             let conf = FirstbootConf {
                 ask_account: hitch_asks,
+                timezone: Some(self.timezone.to_string()),
                 hostname,
                 account: account.map(|(username, password_hash)| Account {
                     username,
@@ -705,6 +709,11 @@ pub(crate) mod tests {
         let (_, confs) = w.build_plan().unwrap();
         assert!(confs[0].ask_account && confs[0].account.is_none());
         assert!(confs[0].render().unwrap().contains("account=ask"));
+        // Every drive gets the time zone (UTC unless changed).
+        assert_eq!(confs[0].timezone.as_deref(), Some("UTC"));
+        w.timezone = hitch_core::tz::find("Asia/Dhaka").unwrap();
+        let (_, confs) = w.build_plan().unwrap();
+        assert!(confs[0].render().unwrap().contains("timezone=Asia/Dhaka\n"));
         // Ubuntu's own setup makes the account: nothing for Hitch to ask.
         w.pick("ubuntu-desktop@26.04");
         assert!(w.system_asks_for_account());

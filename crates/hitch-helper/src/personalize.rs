@@ -175,6 +175,7 @@ pub(crate) mod tests {
     fn conf() -> FirstbootConf {
         FirstbootConf {
             ask_account: false,
+            timezone: None,
             hostname: Some("lab-1".into()),
             account: Some(Account {
                 username: "student".into(),

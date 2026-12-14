@@ -63,6 +63,23 @@ check grep -q "^PARTUUID=$root_uuid	/	ext4" "$fstab"
 check grep -q "^PARTUUID=$esp_uuid	/boot/efi	vfat" "$fstab"
 check grep -q '^PARTLABEL=hitch-rootfs	/srv' "$fstab"
 
+# Time zones: a known name is linked, anything else is left alone.
+tzroot=$(mktemp -d)
+mkdir -p "$tzroot/zi/Asia" "$tzroot/etc"
+: >"$tzroot/zi/Asia/Dhaka"
+ZONEINFO=$tzroot/zi
+unset CONF; declare -A CONF=([timezone]=Asia/Dhaka)
+set_timezone "$tzroot" 2>/dev/null
+check [ "$(cat "$tzroot/etc/timezone")" = "Asia/Dhaka" ]
+check [ -e "$tzroot/etc/localtime" ]  # (a copy, not a link, under Git Bash)
+rm -f "$tzroot/etc/timezone" "$tzroot/etc/localtime"
+for bad in '../../etc/shadow' 'Europe/Nowhere' 'Asia/Dhaka;reboot'; do
+    unset CONF; declare -A CONF=([timezone]=$bad)
+    set_timezone "$tzroot" 2>/dev/null
+    check_not [ -e "$tzroot/etc/timezone" ]
+done
+rm -rf "$tzroot"
+
 # The SecureBoot EFI variable: 4 attribute bytes, then the state.
 sb=$(mktemp)
 printf '\x06\x00\x00\x00\x01' >"$sb"

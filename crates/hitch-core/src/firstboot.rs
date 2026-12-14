@@ -14,6 +14,8 @@ pub const CONF_PATH: &str = "hitch/firstboot.conf";
 pub struct FirstbootConf {
     pub hostname: Option<String>,
     pub account: Option<Account>,
+    /// IANA time zone, e.g. "Asia/Dhaka" (systems without their own setup stay on UTC).
+    pub timezone: Option<String>,
     /// No account given: Hitch asks for it on screen before the login screen
     /// (`account=ask`), for systems whose own first start cannot create one.
     pub ask_account: bool,
@@ -39,6 +41,8 @@ pub enum FirstbootError {
         "hostname '{0}' must be letters, digits and '-', at most 63 characters, not starting or ending with '-'"
     )]
     Hostname(String),
+    #[error("time zone '{0}' is not a zone name such as Europe/Berlin")]
+    Timezone(String),
     #[error("full name may not contain ':', ',' or line breaks")]
     FullName,
     #[error("password hash is not a crypt(3) hash")]
@@ -96,6 +100,12 @@ impl FirstbootConf {
             }
             writeln!(out, "hostname={h}").unwrap();
         }
+        if let Some(z) = &self.timezone {
+            if !crate::tz::valid(z) {
+                return Err(FirstbootError::Timezone(z.clone()));
+            }
+            writeln!(out, "timezone={z}").unwrap();
+        }
         if let Some(a) = &self.account {
             if !valid_username(&a.username) {
                 return Err(FirstbootError::Username(a.username.clone()));
@@ -150,6 +160,8 @@ impl FirstbootConf {
             match k {
                 "hostname" if valid_hostname(v) => conf.hostname = Some(v.to_string()),
                 "hostname" => return Err(FirstbootError::Hostname(v.to_string())),
+                "timezone" if crate::tz::valid(v) => conf.timezone = Some(v.to_string()),
+                "timezone" => return Err(FirstbootError::Timezone(v.to_string())),
                 "username" if valid_username(v) => user = Some(v.to_string()),
                 "username" => return Err(FirstbootError::Username(v.to_string())),
                 "password_hash" if valid_hash(v) => hash = Some(v.to_string()),
@@ -222,6 +234,7 @@ mod tests {
     fn renders_a_full_config() {
         let conf = FirstbootConf {
             ask_account: false,
+            timezone: None,
             hostname: Some("lab-3".into()),
             account: Some(Account {
                 username: "student".into(),
@@ -243,6 +256,7 @@ mod tests {
     fn rejects_unsafe_values() {
         let mut conf = FirstbootConf {
             ask_account: false,
+            timezone: None,
             hostname: Some("bad host".into()),
             account: None,
         };
@@ -271,12 +285,27 @@ mod tests {
             hostname: Some("lab-3".into()),
             account: None,
             ask_account: true,
+            timezone: None,
         };
         let text = conf.render().unwrap();
         assert!(text.contains("account=ask\n"));
         assert_eq!(FirstbootConf::parse(&text).unwrap(), conf);
         assert!(FirstbootConf::parse("account=later\n").is_err());
         assert!(FirstbootConf::parse("account=ask\nusername=a\npassword_hash=$6$s$h\n").is_err());
+    }
+
+    #[test]
+    fn time_zones_are_names_not_paths() {
+        assert!(FirstbootConf::parse("timezone=Europe/Berlin\n").is_ok());
+        assert!(matches!(
+            FirstbootConf::parse("timezone=../../etc/shadow\n"),
+            Err(FirstbootError::Timezone(_))
+        ));
+        let conf = FirstbootConf {
+            timezone: Some("x/../y".into()),
+            ..Default::default()
+        };
+        assert!(matches!(conf.render(), Err(FirstbootError::Timezone(_))));
     }
 
     /// The boot-time script's own tests, so CI runs them with `cargo test` on Linux.
@@ -302,6 +331,7 @@ mod tests {
     fn parse_round_trips_and_is_strict() {
         let conf = FirstbootConf {
             ask_account: false,
+            timezone: Some("Asia/Dhaka".into()),
             hostname: Some("lab-3".into()),
             account: Some(Account {
                 username: "student".into(),

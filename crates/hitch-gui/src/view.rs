@@ -855,6 +855,19 @@ fn options(app: &App) -> E<'_> {
                 + if n > 3 { ", …" } else { "" }
         ),
     };
+    let time_zone = row![
+        pick_list(hitch_core::tz::all(), Some(w.timezone), Message::Timezone)
+            .text_size(13)
+            .padding([8, 12])
+            .width(220)
+            .style(style::pick)
+            .menu_style(style::pick_menu),
+        text("Time zone. The clock is set to it on first start.")
+            .size(12)
+            .color(MUTED)
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center);
     let language = row![
         pick_list(
             hitch_core::lang::LANGUAGES,
@@ -931,7 +944,10 @@ fn options(app: &App) -> E<'_> {
         ]
         .spacing(6),
         section("INSTALL MODE", mode),
-        section("LANGUAGE", language),
+        section(
+            "LANGUAGE AND TIME",
+            column![language, time_zone].spacing(10)
+        ),
         section("USER ACCOUNT", account_section),
         section(
             "ADVANCED",

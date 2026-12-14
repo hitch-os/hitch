@@ -12,6 +12,7 @@ pub mod lang;
 pub mod plan;
 pub mod protocol;
 pub mod releases;
+pub mod tz;
 
 pub use catalog::{Catalog, CatalogEntry, SecureBoot, SourceKind, Support};
 pub use drive::{Bus, Drive, DriveId};

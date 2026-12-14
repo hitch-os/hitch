@@ -80,6 +80,7 @@ pub enum Message {
     Saved(Option<Result<PathBuf, String>>),
     HostnameBase(String),
     Language(hitch_core::lang::Language),
+    Timezone(&'static str),
     BackedUp(bool),
     Next,
     Back,
@@ -140,6 +141,13 @@ impl App {
         // which must not depend on the network).
         let mut tasks = vec![refresh(demo), first];
         if app.shots.is_none() {
+            // This PC's time zone, if it is one of the listed names.
+            if let Some(z) = iana_time_zone::get_timezone()
+                .ok()
+                .and_then(|z| hitch_core::tz::find(&z))
+            {
+                app.wizard.timezone = z;
+            }
             if let Some(known) = load_releases() {
                 app.wizard.set_catalog(app.base_catalog.expand(&known));
             }
@@ -253,6 +261,7 @@ impl App {
             }
             Message::HostnameBase(s) => w.hostname_base = s,
             Message::Language(l) => w.language = l,
+            Message::Timezone(z) => w.timezone = z,
             Message::GeneratePasswords => w.generate_passwords(),
             Message::ShowPasswords(b) => w.show_passwords = b,
             Message::ImportCsv => {

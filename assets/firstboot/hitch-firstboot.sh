@@ -15,6 +15,7 @@
 #   admin=yes|no
 #   force_password_change=yes|no
 #   full_name=Student Three
+#   timezone=Asia/Dhaka         (IANA name; must exist under /usr/share/zoneinfo)
 #   account=ask                 (no account given: ask for it on screen before the login
 #                                screen, via hitch-account.service)
 
@@ -44,7 +45,7 @@ read_conf() {
         key=${line%%=*}
         value=${line#*=}
         case $key in
-            hostname|username|password_hash|admin|force_password_change|full_name|account) CONF[$key]=$value ;;
+            hostname|username|password_hash|admin|force_password_change|full_name|account|timezone) CONF[$key]=$value ;;
             *) log "ignoring unknown key '$key'" ;;
         esac
     done < "$file"
@@ -54,6 +55,7 @@ valid_username() { [[ $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
 valid_hostname() { [[ $1 =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; }
 valid_hash() { [[ $1 =~ ^\$(6|5|y|2b)\$[^:[:space:]]+$ ]]; }
 valid_full_name() { [[ $1 != *[:,$'\n']* ]]; }
+valid_timezone() { [[ $1 =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+){0,2}$ ]]; }
 valid_partuuid() { [[ $1 =~ ^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$ ]]; }
 
 # --- steps ------------------------------------------------------------------
@@ -80,6 +82,21 @@ new_identity() {
         rm -f /etc/ssh/ssh_host_*
         command -v ssh-keygen >/dev/null && ssh-keygen -A >/dev/null
     fi
+}
+
+ZONEINFO=${ZONEINFO:-/usr/share/zoneinfo}
+
+# The time zone (systems without their own setup would otherwise stay on UTC).
+set_timezone() {
+    local tz=${CONF[timezone]:-} root=${1:-}
+    [[ -z $tz ]] && return 0
+    if ! valid_timezone "$tz" || [[ ! -f $ZONEINFO/$tz ]]; then
+        log "unknown time zone '$tz', keeping the default"
+        return 0
+    fi
+    log "time zone $tz"
+    ln -sf "$ZONEINFO/$tz" "$root/etc/localtime"
+    printf '%s\n' "$tz" >"$root/etc/timezone"
 }
 
 set_hostname() {
@@ -284,6 +301,7 @@ main() {
 
     new_identity
     set_hostname
+    set_timezone
     pin_fstab
     grow_root
     create_user

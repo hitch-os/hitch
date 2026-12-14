@@ -145,11 +145,11 @@ hash=$(openssl passwd -6 'hitch-ci-password')
 system_setup=no
 [[ $distro == ubuntu && $flavour == desktop ]] && system_setup=yes
 if [[ $account == ask && $system_setup == yes ]]; then
-    printf '%s\n' "hostname=hitch-ci" > firstboot.conf
+    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" > firstboot.conf
 elif [[ $account == ask ]]; then
-    printf '%s\n' "hostname=hitch-ci" "account=ask" > firstboot.conf
+    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" "account=ask" > firstboot.conf
 else
-    printf '%s\n' "hostname=hitch-ci" "username=ci" "password_hash=$hash" "admin=yes" \
+    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" "username=ci" "password_hash=$hash" "admin=yes" \
         "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
 fi
 "$helper_bin" personalize --image-file os.img --firstboot firstboot.conf | tee personalize.log
@@ -283,6 +283,7 @@ expect() {
 }
 expect "hitch-firstboot: Secure Boot is $secure_boot" "Secure Boot was $secure_boot"
 expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
+expect 'hitch-firstboot: time zone Asia/Dhaka' "time zone from firstboot.conf"
 expect "hitch-firstboot: fstab now uses this drive's PARTUUIDs" "fstab pinned to the new GUIDs"
 expect 'hitch-firstboot: growing ' "root partition grown"
 if [[ $account == ask && $system_setup == yes ]]; then
