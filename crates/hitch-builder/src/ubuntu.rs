@@ -248,14 +248,14 @@ impl Ctx<'_> {
     }
 
     /// Recursively bind-mount an API filesystem (for user namespaces, where `/dev` and `/sys`
-    /// carry locked submounts).
+    /// carry locked submounts). Submounts inherited by `--rbind` are `MNT_LOCKED` inside a
+    /// user namespace and cannot be unmounted one by one (`umount -R` fails); `umount --lazy`
+    /// detaches the whole subtree in one call.
     fn mount_api_recursive(&mut self, args: &[&str], target: &Path) -> Result<()> {
         self.host.create_dir_all(target)?;
         self.run(Cmd::new("mount").args(args).arg(s(target)))?;
-        self.undo.push_with_fallback(
-            Cmd::new("umount").args(["-R", &s(target)]),
-            Cmd::new("umount").args(["--lazy", "-R", &s(target)]),
-        );
+        self.undo
+            .push(Cmd::new("umount").args(["--lazy", &s(target)]));
         Ok(())
     }
 }
