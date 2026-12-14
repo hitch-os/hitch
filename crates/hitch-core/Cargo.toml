@@ -16,3 +16,4 @@ toml.workspace = true
 thiserror.workspace = true
 sha-crypt = { version = "0.6", features = ["getrandom"] }
 getrandom = "0.4"
+pgp = { version = "0.22", default-features = false }

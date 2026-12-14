@@ -254,18 +254,38 @@ async fn download(
     tx: &mut mpsc::Sender<Event>,
 ) -> Result<PathBuf, String> {
     let http = client()?;
-    let index_url = spec.index_url().map_err(|e| e.to_string())?;
-    let index = http
-        .get(index_url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not reach {index_url}: {e}"))?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
+    let index = fetch_index(&http, spec).await?;
+    if let Some(k) = &spec.signed_by {
+        let _ = tx
+            .send(Event::Note(format!(
+                "checksum list signed by the distro's key ({k})"
+            )))
+            .await;
+    }
     let iso: IsoFile = spec.resolve(&index).map_err(|e| e.to_string())?;
     fetch_checked(&http, &iso, work, tx).await
+}
+
+/// The checksum list (or API answer); a signed list only once its signature checks out.
+async fn fetch_index(http: &reqwest::Client, spec: &DownloadSpec) -> Result<String, String> {
+    let get = async |url: &str| {
+        http.get(url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("could not reach {url}: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| e.to_string())
+    };
+    let index_url = spec.index_url().map_err(|e| e.to_string())?;
+    let index = get(index_url).await?;
+    if let (Some(key), Some(sig_url)) = (&spec.signed_by, spec.signature_url()) {
+        let sig = get(&sig_url).await?;
+        hitch_core::download::verify_signature(key, &index, &sig)
+            .map_err(|e| format!("{index_url}: {e}. Hitch will not use it."))?;
+    }
+    String::from_utf8(index.to_vec()).map_err(|_| format!("{index_url} is not text"))
 }
 
 /// Alpine's virt ISO for the builder VM, from Alpine's own server, checked like a distro ISO.
@@ -665,8 +685,9 @@ mod tests {
         let http = client().unwrap();
         for e in &cat.entries {
             let Some(spec) = &e.download else { continue };
-            let url = spec.index_url().unwrap();
-            let text = http.get(url).send().await.unwrap().text().await.unwrap();
+            let text = fetch_index(&http, spec)
+                .await
+                .unwrap_or_else(|err| panic!("{}: {err}", e.id));
             let iso = spec
                 .resolve(&text)
                 .unwrap_or_else(|err| panic!("{}: {err}", e.id));

@@ -18,6 +18,7 @@ homepage = "https://ubuntu.com/download/desktop"
 sums = "https://releases.ubuntu.com/26.04/SHA256SUMS"
 prefix = "ubuntu-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "fedora-workstation"
@@ -42,6 +43,7 @@ homepage = "https://linuxmint.com/download.php"
 [entry.download]
 sums = "https://mirrors.kernel.org/linuxmint/stable/22.3/sha256sum.txt"
 prefix = "linuxmint-22.3-cinnamon-64bit.iso"
+signed_by = "linuxmint"
 
 [[entry]]
 id = "zorin-core"
@@ -85,6 +87,7 @@ homepage = "https://kubuntu.org/download/"
 sums = "https://cdimage.ubuntu.com/kubuntu/releases/26.04/release/SHA256SUMS"
 prefix = "kubuntu-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "xubuntu-26.04-desktop"
@@ -100,6 +103,7 @@ homepage = "https://xubuntu.org/download/"
 sums = "https://cdimage.ubuntu.com/xubuntu/releases/26.04/release/SHA256SUMS"
 prefix = "xubuntu-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "lubuntu-26.04-desktop"
@@ -115,6 +119,7 @@ homepage = "https://lubuntu.me/downloads/"
 sums = "https://cdimage.ubuntu.com/lubuntu/releases/26.04/release/SHA256SUMS"
 prefix = "lubuntu-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "ubuntu-mate-24.04-desktop"
@@ -130,6 +135,7 @@ homepage = "https://ubuntu-mate.org/download/"
 sums = "https://cdimage.ubuntu.com/ubuntu-mate/releases/24.04/release/SHA256SUMS"
 prefix = "ubuntu-mate-24.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "ubuntu-budgie-26.04-desktop"
@@ -145,6 +151,7 @@ homepage = "https://ubuntubudgie.org/downloads/"
 sums = "https://cdimage.ubuntu.com/ubuntu-budgie/releases/26.04/release/SHA256SUMS"
 prefix = "ubuntu-budgie-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "ubuntustudio-26.04-desktop"
@@ -160,6 +167,7 @@ homepage = "https://ubuntustudio.org/download/"
 sums = "https://cdimage.ubuntu.com/ubuntustudio/releases/26.04/release/SHA256SUMS"
 prefix = "ubuntustudio-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "ubuntu-unity-26.04-desktop"
@@ -175,6 +183,7 @@ homepage = "https://ubuntuunity.org/download/"
 sums = "https://cdimage.ubuntu.com/ubuntu-unity/releases/26.04/release/SHA256SUMS"
 prefix = "ubuntu-unity-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "ubuntucinnamon-26.04-desktop"
@@ -190,6 +199,7 @@ homepage = "https://ubuntucinnamon.org/download/"
 sums = "https://cdimage.ubuntu.com/ubuntucinnamon/releases/26.04/release/SHA256SUMS"
 prefix = "ubuntucinnamon-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "edubuntu-26.04-desktop"
@@ -205,6 +215,7 @@ homepage = "https://www.edubuntu.org/download/"
 sums = "https://cdimage.ubuntu.com/edubuntu/releases/26.04/release/SHA256SUMS"
 prefix = "edubuntu-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "ubuntukylin-26.04-desktop"
@@ -220,6 +231,7 @@ homepage = "https://www.ubuntukylin.com/downloads/"
 sums = "https://cdimage.ubuntu.com/ubuntukylin/releases/26.04/release/SHA256SUMS"
 prefix = "ubuntukylin-26.04"
 suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
 
 [[entry]]
 id = "cachyos"

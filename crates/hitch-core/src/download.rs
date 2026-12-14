@@ -2,7 +2,9 @@
 //! names the distro's own checksum list (or API), so a new point release needs no new app.
 //!
 //! Hitch downloads straight from the distro's servers and never hosts images. The checksum
-//! comes from the same server over HTTPS; checking the distros' GPG signatures is planned.
+//! list comes from the same server over HTTPS and, where the distro signs it (Ubuntu and its
+//! flavours, Linux Mint), its OpenPGP signature is checked against the distro's key, which
+//! Hitch carries (`assets/keys/`): a tampered mirror cannot pass off another ISO.
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +23,46 @@ pub struct DownloadSpec {
     /// Pop!_OS publishes builds through an API that answers with the URL and checksum.
     #[serde(default)]
     pub pop_api: Option<String>,
+    /// The key (see [`KEYS`]) whose detached signature, at `sums` + `.gpg`, the checksum list
+    /// must carry.
+    #[serde(default)]
+    pub signed_by: Option<String>,
+}
+
+/// The distros' signing keys, by the name catalog entries use.
+pub const KEYS: &[(&str, &str)] = &[
+    // Ubuntu CD Image Automatic Signing Key (2012), 8439 38DF 228D 22F7 B374 2BC0 D94A A3F0 EFE2 1092
+    (
+        "ubuntu-cdimage",
+        include_str!("../../../assets/keys/ubuntu-cdimage.asc"),
+    ),
+    // Linux Mint ISO Signing Key, 27DE B156 44C6 B3CF 3BD7 D291 300F 846B A25B AE09
+    (
+        "linuxmint",
+        include_str!("../../../assets/keys/linuxmint.asc"),
+    ),
+];
+
+/// Check `data` against a detached OpenPGP signature (binary or armored) by the named key.
+pub fn verify_signature(key: &str, data: &[u8], sig: &[u8]) -> Result<(), DownloadError> {
+    use pgp::composed::{Deserializable, DetachedSignature, SignedPublicKey};
+    let bad = |e: &dyn std::fmt::Display| DownloadError::Signature(e.to_string());
+    let armored = KEYS
+        .iter()
+        .find(|(n, _)| *n == key)
+        .map(|(_, k)| *k)
+        .ok_or_else(|| DownloadError::Signature(format!("Hitch has no key named {key}")))?;
+    let (public, _) = SignedPublicKey::from_string(armored).map_err(|e| bad(&e))?;
+    let signature = if sig.starts_with(b"-----BEGIN") {
+        DetachedSignature::from_armor_single(sig)
+            .map_err(|e| bad(&e))?
+            .0
+    } else {
+        DetachedSignature::from_bytes(sig).map_err(|e| bad(&e))?
+    };
+    signature
+        .verify(&public, data)
+        .map_err(|_| DownloadError::Signature(format!("the checksum list is not signed by {key}")))
 }
 
 /// One ISO to fetch.
@@ -42,9 +84,17 @@ pub enum DownloadError {
     NoSource,
     #[error("refusing a non-HTTPS download address: {0}")]
     NotHttps(String),
+    #[error("signature check failed: {0}")]
+    Signature(String),
 }
 
 impl DownloadSpec {
+    /// The checksum list's signature, if the distro signs it.
+    pub fn signature_url(&self) -> Option<String> {
+        self.signed_by.as_ref()?;
+        Some(format!("{}.gpg", self.sums.as_deref()?))
+    }
+
     /// The first URL to fetch: the checksum list, or the API.
     pub fn index_url(&self) -> Result<&str, DownloadError> {
         let url = self
@@ -230,6 +280,7 @@ mod tests {
             prefix: "ubuntu-26.04".into(),
             suffix: "-desktop-amd64.iso".into(),
             pop_api: None,
+            signed_by: Some("ubuntu-cdimage".into()),
         }
     }
 
@@ -275,6 +326,7 @@ mod tests {
             sums: None,
             prefix: String::new(),
             suffix: String::new(),
+            signed_by: None,
         };
         let json = format!(
             r#"{{"version":"24.04","url":"https://iso.pop-os.org/24.04/amd64/intel/20/pop-os_24.04_amd64_intel_20.iso","sha_sum":"{H1}","build":"20"}}"#
@@ -309,5 +361,39 @@ mod tests {
             }
         }
         assert!(cat.get("ubuntu-26.04-desktop").unwrap().download.is_some());
+    }
+
+    #[test]
+    fn real_signed_lists_verify_and_tampered_ones_do_not() {
+        let ubuntu = include_bytes!("../testdata/ubuntu-26.04-SHA256SUMS");
+        let ubuntu_sig = include_bytes!("../testdata/ubuntu-26.04-SHA256SUMS.gpg");
+        let mint = include_bytes!("../testdata/mint-22.3-sha256sum.txt");
+        let mint_sig = include_bytes!("../testdata/mint-22.3-sha256sum.txt.gpg");
+        verify_signature("ubuntu-cdimage", ubuntu, ubuntu_sig).unwrap();
+        verify_signature("linuxmint", mint, mint_sig).unwrap();
+
+        // One changed byte, the wrong key, an unknown key: all refused.
+        let mut tampered = ubuntu.to_vec();
+        tampered[0] ^= 1;
+        assert!(verify_signature("ubuntu-cdimage", &tampered, ubuntu_sig).is_err());
+        assert!(verify_signature("linuxmint", ubuntu, ubuntu_sig).is_err());
+        assert!(verify_signature("nobody", ubuntu, ubuntu_sig).is_err());
+    }
+
+    #[test]
+    fn signed_entries_name_a_known_key() {
+        let cat = crate::Catalog::from_toml(include_str!("../../../catalog/catalog.toml")).unwrap();
+        for e in &cat.entries {
+            if let Some(d) = &e.download
+                && let Some(k) = &d.signed_by
+            {
+                assert!(
+                    KEYS.iter().any(|(n, _)| n == k),
+                    "{}: unknown key {k}",
+                    e.id
+                );
+                assert!(d.signature_url().is_some(), "{}", e.id);
+            }
+        }
     }
 }
