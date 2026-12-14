@@ -396,6 +396,7 @@ jobs:
             prerelease+=(--prerelease)
           fi
           gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "Hitch ${GITHUB_REF_NAME}" \
             --generate-notes \
             "${prerelease[@]}" \
