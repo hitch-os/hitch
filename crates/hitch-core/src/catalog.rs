@@ -20,6 +20,10 @@ pub struct CatalogEntry {
     pub id: String,
     /// Display name, e.g. "Ubuntu 26.04 LTS".
     pub name: String,
+    /// Entries sharing a group (a distro and its flavours) show as one card; the first in
+    /// the catalog leads it.
+    #[serde(default)]
+    pub group: Option<String>,
     /// Distro family, used to pick an adapter.
     pub family: Family,
     pub source: SourceKind,

@@ -291,13 +291,44 @@ fn system(app: &App) -> E<'_> {
         ),
         _ => "Use my ISO…".into(),
     };
+    // A distro with flavours: the flavour is picked here, the grid shows one card for them.
+    let group = w.picked_entry().map(|e| w.group_of(e)).unwrap_or_default();
+    let (chosen, chosen_width): (E<'_>, Length) = if group.len() > 1 {
+        let flavours: Vec<Flavour> = group
+            .iter()
+            .map(|e| Flavour {
+                id: e.id.clone(),
+                name: e.name.clone(),
+            })
+            .collect();
+        let current = flavours
+            .iter()
+            .find(|f| w.picked.as_deref() == Some(f.id.as_str()))
+            .cloned();
+        (
+            pick_list(flavours, current, |f: Flavour| Message::Pick(f.id))
+                .text_size(14)
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(style::pick)
+                .menu_style(style::pick_menu)
+                .into(),
+            250.into(),
+        )
+    } else {
+        (text(selected).size(15).font(SEMIBOLD).into(), 190.into())
+    };
     let mut source_row = row![
         column![
             text("SELECTED").size(12).font(SEMIBOLD).color(MUTED),
-            text(selected).size(15).font(SEMIBOLD),
+            chosen
         ]
-        .spacing(2)
-        .width(if app.narrow { Length::Fill } else { 190.into() }),
+        .spacing(if group.len() > 1 { 6 } else { 2 })
+        .width(if app.narrow {
+            Length::Fill
+        } else {
+            chosen_width
+        }),
         container(space())
             .width(1)
             .height(40)
@@ -342,6 +373,19 @@ fn system(app: &App) -> E<'_> {
     .into()
 }
 
+/// One entry of the flavour picker.
+#[derive(Debug, Clone, PartialEq)]
+struct Flavour {
+    id: String,
+    name: String,
+}
+
+impl std::fmt::Display for Flavour {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
 fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
     let selected = app.wizard.picked.as_deref() == Some(e.id.as_str());
     let (bg, sel) = style::card_colours(&e.id);
@@ -359,6 +403,18 @@ fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
             .padding([3, 7])
             .style(style::chip),
     );
+    let flavours = app.wizard.group_of(e).len();
+    if flavours > 1 && app.wizard.search.trim().is_empty() {
+        chips = chips.push(
+            container(
+                text(format!("{} flavours", flavours - 1))
+                    .size(11)
+                    .font(MEDIUM),
+            )
+            .padding([3, 7])
+            .style(style::chip),
+        );
+    }
     if e.support == hitch_core::Support::Experimental {
         chips = chips.push(
             container(text("Experimental").size(11).font(MEDIUM))

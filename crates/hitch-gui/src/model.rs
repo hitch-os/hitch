@@ -204,14 +204,46 @@ impl Wizard {
         }
     }
 
+    /// The cards to show. A group (a distro and its flavours) is one card, standing for the
+    /// picked member if one is picked, else for the group's first entry. A search lists every
+    /// matching entry on its own.
     pub fn entries(&self) -> Vec<&CatalogEntry> {
         let q = self.search.trim().to_lowercase();
+        let picked = self.picked_entry();
+        let mut seen = Vec::new();
         self.catalog
             .entries
             .iter()
             .filter(|e| (e.family == Family::Windows) == (self.tab == Tab::Windows))
             .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
+            .filter_map(|e| {
+                let Some(g) = e.group.as_deref().filter(|_| q.is_empty()) else {
+                    return Some(e);
+                };
+                if seen.contains(&g) {
+                    return None;
+                }
+                seen.push(g);
+                Some(
+                    picked
+                        .filter(|p| p.group.as_deref() == Some(g))
+                        .unwrap_or(e),
+                )
+            })
             .collect()
+    }
+
+    /// Every entry in `e`'s group, in catalog order (just `e` when it has none).
+    pub fn group_of<'a>(&'a self, e: &'a CatalogEntry) -> Vec<&'a CatalogEntry> {
+        match e.group.as_deref() {
+            Some(g) => self
+                .catalog
+                .entries
+                .iter()
+                .filter(|x| x.group.as_deref() == Some(g))
+                .collect(),
+            None => vec![e],
+        }
     }
 
     pub fn picked_entry(&self) -> Option<&CatalogEntry> {
@@ -578,6 +610,29 @@ pub(crate) mod tests {
         w.use_iso("/isos/my-own-respin.iso".into());
         assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon"));
         assert!(matches!(w.source, Source::Iso(Some(_))));
+    }
+
+    #[test]
+    fn ubuntu_and_its_flavours_are_one_card() {
+        let mut w = wizard();
+        let ids = |w: &Wizard| w.entries().iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        let cards = ids(&w);
+        assert!(cards.contains(&"ubuntu-26.04-desktop".to_string()));
+        assert!(!cards.iter().any(|id| id.starts_with("kubuntu")));
+        let ubuntu = w.catalog.get("ubuntu-26.04-desktop").unwrap();
+        assert_eq!(w.group_of(ubuntu).len(), 11);
+        assert_eq!(w.group_of(ubuntu)[0].id, "ubuntu-26.04-desktop");
+        // The card stands for the picked flavour, in the same place.
+        let at = cards.iter().position(|id| id == "ubuntu-26.04-desktop");
+        w.pick("kubuntu-26.04-desktop");
+        let now = ids(&w);
+        assert_eq!(now.len(), cards.len());
+        assert_eq!(now.iter().position(|id| id == "kubuntu-26.04-desktop"), at);
+        // A search finds flavours one by one.
+        w.search = "ubuntu".into();
+        assert_eq!(w.entries().len(), 11);
+        w.search = "kubuntu".into();
+        assert_eq!(ids(&w), ["kubuntu-26.04-desktop"]);
     }
 
     #[test]
