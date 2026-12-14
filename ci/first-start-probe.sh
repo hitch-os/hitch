@@ -17,6 +17,7 @@ sleep 60
 # People with accounts (uid 1000 and up, as installers make them).
 users=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { printf "%s ", $1 }')
 say "accounts: ${users:-none}"
+for u in $users; do say "password $(passwd -S "$u" 2>/dev/null)"; done
 
 # A setup that makes the first account, if one is running.
 pids=$(pgrep -d, -f 'gnome-initial-setup|cosmic-initial-setup|plasma-setup|kde-initial|oem-config|initial-setup')

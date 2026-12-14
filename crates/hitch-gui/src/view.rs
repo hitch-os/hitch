@@ -736,9 +736,6 @@ fn options(app: &App) -> E<'_> {
 
     let mut acct_tabs = Row::new().spacing(0);
     for (a, label) in Accounts::ALL {
-        if a == Accounts::AskOnFirstBoot && !w.can_ask_on_first_boot() {
-            continue; // this system's own setup cannot create the account
-        }
         acct_tabs = acct_tabs.push(
             button(
                 text(label)
@@ -775,10 +772,13 @@ fn options(app: &App) -> E<'_> {
             .style(style::input)
     };
     let account_body: E<'_> = match w.accounts {
-        Accounts::AskOnFirstBoot => text(
+        Accounts::AskOnFirstBoot => text(if w.system_asks_for_account() {
             "Each drive's user picks their own name, password, language and keyboard the \
-             first time it starts, using the system's own setup screens.",
-        )
+             first time it starts, using the system's own setup screens."
+        } else {
+            "Each drive's user picks their own name and password the first time it starts, \
+             on a short Hitch screen before the login screen."
+        })
         .size(13)
         .color(MUTED)
         .into(),
@@ -919,19 +919,7 @@ fn options(app: &App) -> E<'_> {
         .spacing(6)
     ];
 
-    let mut account_section = column![acct_tabs].spacing(10);
-    if !w.can_ask_on_first_boot()
-        && let Some(e) = w.picked_entry()
-    {
-        account_section = account_section.push(
-            text(format!(
-                "{}'s own first-start setup can't create the first account, so it is set here.",
-                split_name(&e.name).0
-            ))
-            .size(13)
-            .color(MUTED),
-        );
-    }
+    let account_section = column![acct_tabs].spacing(10);
     let account_section = account_section.push(account_body);
     let body = column![
         column![

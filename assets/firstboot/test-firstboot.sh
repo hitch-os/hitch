@@ -63,5 +63,43 @@ check grep -q "^PARTUUID=$root_uuid	/	ext4" "$fstab"
 check grep -q "^PARTUUID=$esp_uuid	/boot/efi	vfat" "$fstab"
 check grep -q '^PARTLABEL=hitch-rootfs	/srv' "$fstab"
 
+# account=ask without a username leaves the mark for hitch-account; with one, it does not.
+ask_dir=$(mktemp -d)
+ASK_MARK=$ask_dir/ask-account
+unset CONF; declare -A CONF=([account]=ask)
+skip_setup_wizards() { :; }
+create_user 2>/dev/null
+check [ -e "$ASK_MARK" ]
+rm -f "$ASK_MARK"
+unset CONF; declare -A CONF=()
+create_user 2>/dev/null
+check_not [ -e "$ASK_MARK" ]
+
+# hitch-account: the questions, with typing mistakes on the way. useradd and chpasswd are
+# stand-ins that record what they were given.
+(
+    # shellcheck source-path=SCRIPTDIR source=hitch-account.sh
+    source "$here/hitch-account.sh"
+    MARK=$ask_dir/ask-account
+    LOG=/dev/null
+    : >"$MARK"
+    id() { [[ $1 == root ]]; }
+    getent() { [[ $2 == sudo || $2 == adm ]]; }
+    useradd() { printf '%s\n' "$*" >"$ask_dir/useradd"; }
+    chpasswd() { cat >"$ask_dir/chpasswd"; }
+    sleep() { :; }
+    # Bad name, bad username, taken username, empty password, mismatch, then right.
+    printf '%s\n' 'A:B' 'Ada Lovelace' 'Ada!' 'Ada Lovelace' 'root' \
+        'Ada Lovelace' '' '' 'Ada Lovelace' '' 'one' 'two' 'Ada Lovelace' '' 'secret' 'secret' |
+        main >"$ask_dir/screen"
+)
+check grep -q 'Created the account ada' "$ask_dir/screen"
+check grep -qx -- '--create-home --shell /bin/bash --comment Ada Lovelace --groups sudo,adm ada' "$ask_dir/useradd"
+check grep -qx 'ada:secret' "$ask_dir/chpasswd"
+check_not [ -e "$ask_dir/ask-account" ]
+check_not grep -q secret "$ask_dir/screen"
+check [ "$(bash -c "source '$here/hitch-account.sh'; suggest_username 'Élodie 3'")" = "lodie" ]
+rm -rf "$ask_dir"
+
 if [ $fail -eq 0 ]; then echo "firstboot tests: ok"; fi
 exit $fail

@@ -1,0 +1,103 @@
+#!/bin/bash
+# hitch-account: asks for the first account on the screen, before the login screen, for
+# systems whose own first start cannot create one (Kubuntu, Mint, Zorin, Pop!_OS, ...).
+# hitch-firstboot leaves /var/lib/hitch/ask-account when firstboot.conf says `account=ask`;
+# hitch-account.service runs this on tty1 while that file exists.
+#
+# The password is typed here and handed straight to chpasswd (which hashes it); it is never
+# written anywhere in plain text.
+
+set -uo pipefail
+
+MARK=/var/lib/hitch/ask-account
+LOG=/var/log/hitch-firstboot.log
+
+log() { printf '%s hitch-account: %s\n' "$(date -Is)" "$*" >>"$LOG"; }
+
+valid_username() { [[ $1 =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
+valid_full_name() { [[ $1 != *[:,]* ]]; }
+
+# "Ada Lovelace" -> "ada"
+suggest_username() {
+    local first=${1%% *}
+    first=$(printf '%s' "${first,,}" | tr -cd 'a-z0-9_-')
+    [[ $first =~ ^[a-z_] ]] || first=user
+    printf '%s' "${first:0:32}"
+}
+
+# Groups an installer gives the first account, where the system has them.
+account_groups() {
+    local g out=()
+    for g in sudo wheel adm cdrom dip plugdev lpadmin sambashare; do
+        getent group "$g" >/dev/null && out+=("$g")
+    done
+    (IFS=,; printf '%s' "${out[*]}")
+}
+
+# Read one line into the caller's variable named $1 after printing prompt $2; fails at end
+# of input.
+ask() {
+    printf '%s' "$2"
+    IFS= read -r "$1"
+}
+
+ask_secret() {
+    printf '%s' "$2"
+    IFS= read -rs "$1"
+    local rc=$?
+    printf '\n'
+    return $rc
+}
+
+main() {
+    [[ -e $MARK ]] || exit 0
+    local name user suggestion pass again
+    printf '\033[2J\033[H'
+    printf '%s\n\n' "Welcome. Create the account you will log in with."
+    while :; do
+        ask name "Your name: " || exit 1
+        if ! valid_full_name "$name"; then
+            printf '%s\n' "Please leave out ':' and ','."
+            continue
+        fi
+        suggestion=$(suggest_username "$name")
+        ask user "Username [$suggestion]: " || exit 1
+        user=${user:-$suggestion}
+        if ! valid_username "$user"; then
+            printf '%s\n' "Use lowercase letters, digits, '-' or '_', starting with a letter."
+            continue
+        fi
+        if id "$user" >/dev/null 2>&1; then
+            printf '%s\n' "$user is taken by the system; pick another username."
+            continue
+        fi
+        ask_secret pass "Password: " || exit 1
+        if [[ -z $pass ]]; then
+            printf '%s\n' "The password cannot be empty."
+            continue
+        fi
+        ask_secret again "Password again: " || exit 1
+        if [[ $pass != "$again" ]]; then
+            printf '%s\n\n' "The passwords differ; let's try again."
+            continue
+        fi
+        break
+    done
+
+    log "creating user $user"
+    if ! useradd --create-home --shell /bin/bash ${name:+--comment "$name"} \
+        --groups "$(account_groups)" "$user"; then
+        printf '%s\n' "Could not create the account; it will be asked again at the next start."
+        exit 1
+    fi
+    printf '%s:%s\n' "$user" "$pass" | chpasswd
+    unset pass again
+    rm -f "$MARK"
+    log "created user $user"
+    printf '\n%s\n' "Created the account $user. Starting the desktop..."
+    sleep 2
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

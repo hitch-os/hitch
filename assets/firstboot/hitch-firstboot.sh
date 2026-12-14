@@ -15,11 +15,14 @@
 #   admin=yes|no
 #   force_password_change=yes|no
 #   full_name=Student Three
+#   account=ask                 (no account given: ask for it on screen before the login
+#                                screen, via hitch-account.service)
 
 set -uo pipefail
 
 LOG=/var/log/hitch-firstboot.log
 DONE_MARK=/var/lib/hitch/firstboot-done
+ASK_MARK=${ASK_MARK:-/var/lib/hitch/ask-account}
 CONF_CANDIDATES=(/boot/efi/hitch/firstboot.conf /efi/hitch/firstboot.conf /boot/hitch/firstboot.conf)
 
 log() { printf '%s hitch-firstboot: %s\n' "$(date -Is)" "$*" | tee -a "$LOG" >&2; }
@@ -38,7 +41,7 @@ read_conf() {
         key=${line%%=*}
         value=${line#*=}
         case $key in
-            hostname|username|password_hash|admin|force_password_change|full_name) CONF[$key]=$value ;;
+            hostname|username|password_hash|admin|force_password_change|full_name|account) CONF[$key]=$value ;;
             *) log "ignoring unknown key '$key'" ;;
         esac
     done < "$file"
@@ -155,7 +158,15 @@ admin_group() {
 
 create_user() {
     local user=${CONF[username]:-} hash=${CONF[password_hash]:-} name=${CONF[full_name]:-}
-    [[ -z $user ]] && { log "no account preset; the system's own setup will ask"; return 0; }
+    if [[ -z $user ]]; then
+        if [[ ${CONF[account]:-} == ask ]]; then
+            log "no account preset; asking for it before the login screen"
+            mkdir -p "$(dirname "$ASK_MARK")" && : >"$ASK_MARK"
+        else
+            log "no account preset; the system's own setup will ask"
+        fi
+        return 0
+    fi
     valid_username "$user" || { log "invalid username '$user', skipping account"; return 0; }
     valid_hash "$hash" || { log "missing or invalid password hash, skipping account"; return 0; }
     [[ -n $name ]] && ! valid_full_name "$name" && name=""

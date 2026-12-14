@@ -24,7 +24,7 @@ on:
         description: Keyboard layouts, e.g. de (empty to keep the ISO's)
         default: ""
       account:
-        description: preset (Hitch creates the account) or ask (the system's first start must offer to)
+        description: preset (Hitch creates the account) or ask (Ask on first start - the system's own setup, or Hitch's prompt where it has none)
         default: preset
 
 permissions:
@@ -82,5 +82,6 @@ jobs:
             ${{ runner.temp }}/boot-test/build.log
             ${{ runner.temp }}/boot-test/serial.log
             ${{ runner.temp }}/boot-test/first-start.png
+            ${{ runner.temp }}/boot-test/prompt.log
             ${{ runner.temp }}/boot-test/os.vm/
           if-no-files-found: ignore

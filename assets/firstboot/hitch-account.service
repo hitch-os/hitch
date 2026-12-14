@@ -1,0 +1,24 @@
+[Unit]
+Description=Hitch: ask for the first account before the login screen
+# Only when firstboot.conf said `account=ask` and the system's own setup cannot make it.
+ConditionPathExists=/var/lib/hitch/ask-account
+After=hitch-firstboot.service systemd-user-sessions.service
+Before=display-manager.service
+# It has the screen to itself until it is done.
+Conflicts=getty@tty1.service
+
+[Service]
+Type=oneshot
+# The boot splash would cover the prompt.
+ExecStartPre=-/bin/plymouth quit
+ExecStart=/usr/lib/hitch/hitch-account
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

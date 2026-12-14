@@ -14,6 +14,9 @@ pub const CONF_PATH: &str = "hitch/firstboot.conf";
 pub struct FirstbootConf {
     pub hostname: Option<String>,
     pub account: Option<Account>,
+    /// No account given: Hitch asks for it on screen before the login screen
+    /// (`account=ask`), for systems whose own first start cannot create one.
+    pub ask_account: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +118,8 @@ impl FirstbootConf {
                 yes_no(a.force_password_change)
             )
             .unwrap();
+        } else if self.ask_account {
+            out.push_str("account=ask\n");
         }
         Ok(out)
     }
@@ -153,10 +158,19 @@ impl FirstbootConf {
                 "full_name" => return Err(FirstbootError::FullName),
                 "admin" => admin = parse_yes_no(k, v)?,
                 "force_password_change" => force = parse_yes_no(k, v)?,
+                "account" if v == "ask" => conf.ask_account = true,
+                "account" => {
+                    return Err(FirstbootError::Malformed("account must be ask".into()));
+                }
                 _ => return Err(FirstbootError::Malformed(format!("unknown key '{k}'"))),
             }
         }
         match (user, hash) {
+            (Some(_), Some(_)) if conf.ask_account => {
+                return Err(FirstbootError::Malformed(
+                    "account=ask cannot come with an account".into(),
+                ));
+            }
             (Some(username), Some(password_hash)) => {
                 conf.account = Some(Account {
                     username,
@@ -207,6 +221,7 @@ mod tests {
     #[test]
     fn renders_a_full_config() {
         let conf = FirstbootConf {
+            ask_account: false,
             hostname: Some("lab-3".into()),
             account: Some(Account {
                 username: "student".into(),
@@ -227,6 +242,7 @@ mod tests {
     #[test]
     fn rejects_unsafe_values() {
         let mut conf = FirstbootConf {
+            ask_account: false,
             hostname: Some("bad host".into()),
             account: None,
         };
@@ -247,6 +263,20 @@ mod tests {
             a.password_hash = "plaintext".into();
         }
         assert_eq!(conf.render(), Err(FirstbootError::Hash));
+    }
+
+    #[test]
+    fn ask_on_screen_is_its_own_line_and_never_comes_with_an_account() {
+        let conf = FirstbootConf {
+            hostname: Some("lab-3".into()),
+            account: None,
+            ask_account: true,
+        };
+        let text = conf.render().unwrap();
+        assert!(text.contains("account=ask\n"));
+        assert_eq!(FirstbootConf::parse(&text).unwrap(), conf);
+        assert!(FirstbootConf::parse("account=later\n").is_err());
+        assert!(FirstbootConf::parse("account=ask\nusername=a\npassword_hash=$6$s$h\n").is_err());
     }
 
     /// The boot-time script's own tests, so CI runs them with `cargo test` on Linux.
@@ -271,6 +301,7 @@ mod tests {
     #[test]
     fn parse_round_trips_and_is_strict() {
         let conf = FirstbootConf {
+            ask_account: false,
             hostname: Some("lab-3".into()),
             account: Some(Account {
                 username: "student".into(),

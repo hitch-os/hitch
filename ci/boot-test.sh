@@ -11,9 +11,11 @@
 #   zorin    18, ...                   Core | Lite | Education
 #   pop      26.04, 24.04              generic | nvidia | intel (24.04 only)
 #
-# HITCH_ACCOUNT=ask presets no account ("Ask on first start") and checks that the system's
-# own first start offers to create one. Desktops also get a screenshot (first-start.png) of
-# what the first start shows.
+# HITCH_ACCOUNT=ask presets no account ("Ask on first start"), as the app does: Ubuntu
+# desktop's own first start must offer to create one; every other system gets `account=ask`
+# and Hitch's own prompt (hitch-account), which this test answers over a second serial port
+# (prompt.log), then checks the account exists before the login screen. Desktops also get a
+# screenshot (first-start.png) of what the first start shows.
 #
 # BUILDER=vm builds in the builder VM (QEMU + Alpine, as on Windows) instead of natively;
 # GUEST must then name a static (musl) hitch-build for inside the VM.
@@ -135,8 +137,13 @@ fi
 # --- 3. What the writer does to each drive, with the helper's own code -----------------
 say "New GPT GUIDs and a first-boot config (hitch-helper personalize), a bigger drive"
 hash=$(openssl passwd -6 'hitch-ci-password')
-if [[ $account == ask ]]; then
+# Whose first start can make the first account itself (catalog: setup_creates_account).
+system_setup=no
+[[ $distro == ubuntu && $flavour == desktop ]] && system_setup=yes
+if [[ $account == ask && $system_setup == yes ]]; then
     printf '%s\n' "hostname=hitch-ci" > firstboot.conf
+elif [[ $account == ask ]]; then
+    printf '%s\n' "hostname=hitch-ci" "account=ask" > firstboot.conf
 else
     printf '%s\n' "hostname=hitch-ci" "username=ci" "password_hash=$hash" "admin=yes" \
         "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
@@ -167,6 +174,10 @@ UNIT
 sudo mkdir -p mnt/etc/systemd/system/graphical.target.wants
 sudo ln -sf /etc/systemd/system/hitch-ci-probe.service \
     mnt/etc/systemd/system/graphical.target.wants/hitch-ci-probe.service
+# Hitch's account prompt on the second serial port, where this test can answer it.
+sudo mkdir -p mnt/etc/systemd/system/hitch-account.service.d
+printf '[Service]\nTTYPath=/dev/ttyS1\n' |
+    sudo tee mnt/etc/systemd/system/hitch-account.service.d/ci.conf >/dev/null
 sudo umount mnt
 sudo losetup -d "$loop"
 
@@ -195,9 +206,38 @@ qemu-system-x86_64 \
     -drive if=none,id=stick,format=raw,file=os.img \
     -device usb-storage,drive=stick,removable=on \
     -nic user,model=virtio-net-pci \
-    -vga std -display none -monitor unix:monitor.sock,server,nowait -serial file:serial.log &
+    -vga std -display none -monitor unix:monitor.sock,server,nowait -serial file:serial.log \
+    -chardev socket,id=prompt,path=prompt.sock,server=on,wait=off -serial chardev:prompt &
 qemu=$!
 trap 'kill "$qemu" 2>/dev/null || true' EXIT
+
+# Answer Hitch's account prompt like a person would (only asked with account=ask).
+: > prompt.log
+python3 - <<'PY' &
+import os, socket, time
+for _ in range(100):
+    if os.path.exists("prompt.sock"):
+        break
+    time.sleep(0.2)
+s = socket.socket(socket.AF_UNIX)
+s.connect("prompt.sock")
+answers = [(b"Your name: ", b"Hitch CI"), (b"Username [", b"ci"),
+           (b"Password: ", b"hitch-ci-password"), (b"Password again: ", b"hitch-ci-password")]
+seen = b""
+with open("prompt.log", "ab", buffering=0) as log:
+    while True:
+        data = s.recv(4096)
+        if not data:
+            break
+        log.write(data)
+        seen += data
+        if answers and answers[0][0] in seen:
+            seen = seen[seen.index(answers[0][0]) + len(answers[0][0]):]
+            time.sleep(0.5)
+            s.sendall(answers.pop(0)[1] + b"\r")
+        if b"Created the account" in seen:
+            break
+PY
 
 result=timeout
 for ((i = 0; i < timeout_s; i += 5)); do
@@ -240,9 +280,22 @@ expect "hitch-firstboot: Secure Boot is $secure_boot" "Secure Boot was $secure_b
 expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
 expect "hitch-firstboot: fstab now uses this drive's PARTUUIDs" "fstab pinned to the new GUIDs"
 expect 'hitch-firstboot: growing ' "root partition grown"
-if [[ $account == ask ]]; then
+if [[ $account == ask && $system_setup == yes ]]; then
     expect "hitch-firstboot: no account preset" "no account preset"
     expect 'hitch-ci: first-account setup running' "the first start offers to create the account"
+elif [[ $account == ask ]]; then
+    expect "hitch-firstboot: no account preset; asking for it before the login screen" \
+        "no account preset, Hitch asks"
+    if grep -q 'Created the account ci' prompt.log; then
+        echo "ok:   Hitch's prompt created the account"
+    else
+        echo "FAIL: Hitch's prompt created the account"; fail=1
+        say "Account prompt (prompt.log)"; cat -v prompt.log | tail -n 30
+    fi
+    if [[ $flavour != *server* ]]; then
+        expect 'hitch-ci: accounts: ci' "the account exists at the login screen"
+        expect 'hitch-ci: password ci P ' "it has a password"
+    fi
 else
     expect 'hitch-firstboot: creating user ci' "account created"
 fi

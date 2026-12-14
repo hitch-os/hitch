@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 const FIRSTBOOT_SH: &str = include_str!("../../../assets/firstboot/hitch-firstboot.sh");
 const FIRSTBOOT_UNIT: &str = include_str!("../../../assets/firstboot/hitch-firstboot.service");
+const ACCOUNT_SH: &str = include_str!("../../../assets/firstboot/hitch-account.sh");
+const ACCOUNT_UNIT: &str = include_str!("../../../assets/firstboot/hitch-account.service");
 
 /// Where the ISO's package pool appears inside the chroot.
 const ISO_IN_CHROOT: &str = "/media/hitch-iso";
@@ -716,15 +718,26 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         FIRSTBOOT_SH,
         0o755,
     )?;
-    let unit = "etc/systemd/system/hitch-firstboot.service";
-    h.write_file(&join(&root, unit), FIRSTBOOT_UNIT, 0o644)?;
-    h.symlink(
-        &format!("/{unit}"),
-        &join(
-            &root,
-            "etc/systemd/system/multi-user.target.wants/hitch-firstboot.service",
-        ),
+    h.write_file(
+        &join(&root, "usr/lib/hitch/hitch-account"),
+        ACCOUNT_SH,
+        0o755,
     )?;
+    // hitch-account asks for the first account on screen when firstboot.conf says so.
+    for (name, text) in [
+        ("hitch-firstboot.service", FIRSTBOOT_UNIT),
+        ("hitch-account.service", ACCOUNT_UNIT),
+    ] {
+        let unit = format!("etc/systemd/system/{name}");
+        h.write_file(&join(&root, &unit), text, 0o644)?;
+        h.symlink(
+            &format!("/{unit}"),
+            &join(
+                &root,
+                &format!("etc/systemd/system/multi-user.target.wants/{name}"),
+            ),
+        )?;
+    }
 
     // 11. Clean up, unmount, check the filesystem.
     cx.step();
@@ -1234,6 +1247,10 @@ mod tests {
         assert_eq!(
             h.links["/w/root/etc/systemd/system/multi-user.target.wants/hitch-firstboot.service"],
             "/etc/systemd/system/hitch-firstboot.service"
+        );
+        assert_eq!(
+            h.links["/w/root/etc/systemd/system/multi-user.target.wants/hitch-account.service"],
+            "/etc/systemd/system/hitch-account.service"
         );
         assert!(!h.files.contains_key("/w/root/etc/ssh/ssh_host_ed25519_key"));
         assert!(!h.files.contains_key("/w/root/usr/sbin/policy-rc.d"));

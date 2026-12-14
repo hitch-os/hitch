@@ -185,7 +185,6 @@ impl Wizard {
             .find(|e| e.download.as_ref().is_some_and(|d| d.names(&name)))
         {
             self.picked = Some(e.id.clone());
-            self.fit_accounts();
         }
         self.source = Source::Iso(Some(path));
     }
@@ -268,7 +267,6 @@ impl Wizard {
         {
             self.picked = lead(self.catalog.entries.iter().filter(|e| e.edition_id() == ed))
                 .map(|e| e.id.clone());
-            self.fit_accounts();
         }
     }
 
@@ -322,28 +320,19 @@ impl Wizard {
         self.picked.as_deref().and_then(|id| self.catalog.get(id))
     }
 
-    /// Whether "Ask on first start" works for the picked system (its own setup must be able
-    /// to create the first account).
-    pub fn can_ask_on_first_boot(&self) -> bool {
+    /// Whether "Ask on first start" uses the system's own setup screens (else Hitch asks on
+    /// screen before the login screen: the system's setup cannot create the first account).
+    pub fn system_asks_for_account(&self) -> bool {
         self.picked_entry().is_none_or(|e| e.setup_creates_account)
-    }
-
-    /// Leave "Ask on first start" when the picked system cannot do it.
-    fn fit_accounts(&mut self) {
-        if self.accounts == Accounts::AskOnFirstBoot && !self.can_ask_on_first_boot() {
-            self.accounts = Accounts::SameForAll;
-        }
     }
 
     pub fn set_accounts(&mut self, a: Accounts) {
         self.accounts = a;
-        self.fit_accounts();
     }
 
     pub fn pick(&mut self, id: &str) {
         if self.catalog.get(id).is_some() {
             self.picked = Some(id.to_string());
-            self.fit_accounts();
             // Windows To Go, and systems without a download source, need the user's ISO.
             if !self.can_download() && self.source == Source::Download {
                 self.source = Source::Iso(None);
@@ -583,6 +572,7 @@ impl Wizard {
         let n = self.selected.len();
         let mut confs = Vec::with_capacity(n);
         let mut rows = Vec::new();
+        let hitch_asks = self.accounts == Accounts::AskOnFirstBoot && !entry.setup_creates_account;
         let same_hash = match self.accounts {
             Accounts::SameForAll => Some(hash(&self.password)?),
             _ => None,
@@ -604,6 +594,7 @@ impl Wizard {
                 }
             };
             let conf = FirstbootConf {
+                ask_account: hitch_asks,
                 hostname,
                 account: account.map(|(username, password_hash)| Account {
                     username,
@@ -704,19 +695,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn systems_whose_setup_cannot_make_the_account_get_one_up_front() {
+    fn hitch_asks_for_the_account_where_the_system_cannot() {
         let mut w = wizard();
         assert_eq!(w.accounts, Accounts::AskOnFirstBoot);
         w.pick("popos@26.04");
-        assert!(!w.can_ask_on_first_boot());
-        assert_eq!(w.accounts, Accounts::SameForAll);
-        w.set_accounts(Accounts::AskOnFirstBoot);
-        assert_eq!(w.accounts, Accounts::SameForAll);
-        w.set_accounts(Accounts::PerDrive);
-        assert_eq!(w.accounts, Accounts::PerDrive);
+        assert!(!w.system_asks_for_account());
+        assert_eq!(w.accounts, Accounts::AskOnFirstBoot, "the choice stays");
+        w.select_all_usb();
+        let (_, confs) = w.build_plan().unwrap();
+        assert!(confs[0].ask_account && confs[0].account.is_none());
+        assert!(confs[0].render().unwrap().contains("account=ask"));
+        // Ubuntu's own setup makes the account: nothing for Hitch to ask.
         w.pick("ubuntu-desktop@26.04");
-        w.set_accounts(Accounts::AskOnFirstBoot);
-        assert_eq!(w.accounts, Accounts::AskOnFirstBoot);
+        assert!(w.system_asks_for_account());
+        let (_, confs) = w.build_plan().unwrap();
+        assert!(!confs[0].ask_account);
     }
 
     #[test]
