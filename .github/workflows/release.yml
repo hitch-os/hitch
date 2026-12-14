@@ -222,7 +222,7 @@ jobs:
       - name: Install packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm file xvfb xauth libgl1 libegl1 libxkbcommon0 libwayland-client0
+          sudo apt-get install -y --no-install-recommends rpm file xvfb xauth libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0
       - name: Build
         run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - name: Smoke-test binaries
@@ -274,7 +274,7 @@ jobs:
           Installed-Size: ${size_kb}
           Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
           Homepage: https://github.com/hitch-os/hitch
-          Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux
+          Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1
           Recommends: udisks2, polkitd | policykit-1
           Description: Install full, persistent Linux systems onto USB drives
            Hitch builds portable Linux installations from official distro ISOs on your
@@ -296,8 +296,13 @@ jobs:
 
           # 4. AppImage (self-updating Linux portable format)
           appdir="dist/Hitch.AppDir"
-          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons"
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/share/applications" "$appdir/usr/share/icons"
           install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper "$appdir/usr/bin/"
+          # Bundle xkbcommon libs that winit dlopens on X11/Wayland (not always installed on minimal desktops).
+          for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0; do
+            p=$(ldconfig -p | awk -v l="$lib" '$1 == l && /x86-64/ { print $NF; exit }')
+            [ -n "$p" ] && cp -L "$p" "$appdir/usr/lib/$lib"
+          done
           install -m 644 LICENSE NOTICE "$appdir/"
           install -m 644 assets/linux/hitch-os.desktop "$appdir/hitch-os.desktop"
           install -m 644 assets/linux/hitch-os.desktop "$appdir/usr/share/applications/hitch-os.desktop"
@@ -307,6 +312,7 @@ jobs:
           #!/bin/sh
           HERE=$(dirname "$(readlink -f "$0")")
           export PATH="$HERE/usr/bin:$PATH"
+          export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           exec "$HERE/usr/bin/hitch-os" "$@"
           APPRUN
           chmod 755 "$appdir/AppRun"

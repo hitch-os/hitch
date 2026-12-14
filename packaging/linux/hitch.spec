@@ -12,6 +12,9 @@ Requires:       e2fsprogs
 Requires:       squashfs-tools
 Requires:       shadow-utils
 Requires:       util-linux
+Requires:       libxkbcommon
+Requires:       libxkbcommon-x11
+Requires:       fontconfig
 Recommends:     udisks2
 Recommends:     polkit
 

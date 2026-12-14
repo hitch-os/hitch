@@ -7,7 +7,7 @@ pkgdesc="Install full, persistent Linux systems onto USB drives"
 arch=('x86_64')
 url="https://github.com/hitch-os/hitch"
 license=('Apache-2.0')
-depends=('gptfdisk' 'dosfstools' 'e2fsprogs' 'squashfs-tools' 'shadow' 'util-linux')
+depends=('gptfdisk' 'dosfstools' 'e2fsprogs' 'squashfs-tools' 'shadow' 'util-linux' 'libxkbcommon' 'libxkbcommon-x11' 'fontconfig')
 optdepends=(
   'udisks2: write drives without root via polkit'
   'polkit: graphical permission prompt when writing drives'
