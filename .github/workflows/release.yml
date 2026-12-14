@@ -241,7 +241,7 @@ jobs:
             ver="${base}+g$(git rev-parse --short HEAD)"
           fi
           # Debian and RPM sort ~ before the base version (0.1.0~rc.1 < 0.1.0).
-          pkg_ver="${ver/-/~}"
+          pkg_ver=$(printf '%s' "$ver" | sed 's/-/~/')
           rpm_ver="${pkg_ver%%+*}"
 
           # 1. Portable tarball
