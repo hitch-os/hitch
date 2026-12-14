@@ -318,15 +318,16 @@ fn check_tool_version(program: &str, flag: &str, min: (u32, u32)) -> Result<()> 
         .arg(flag)
         .output()
         .with_context(|| format!("{program} is not installed"))?;
-    if !out.status.success() {
-        bail!("{program} {flag} failed ({})", out.status);
-    }
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+    // `unsquashfs -version` prints its version and exits 1 (no image argument).
     let Some(v) = rootless::tool_version(&text) else {
+        if !out.status.success() {
+            bail!("{program} {flag} failed ({})", out.status);
+        }
         bail!("could not read {program}'s version");
     };
     if v < min {

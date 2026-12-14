@@ -64,12 +64,16 @@ jobs:
         if: inputs.builder == 'rootless'
         run: |
           unshare --version
-          unsquashfs -version | head -n1
-          sysctl -n kernel.apparmor_restrict_unprivileged_userns || true
+          unsquashfs -version | head -n1 || true
+          restrict=$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)
+          echo "apparmor_restrict_unprivileged_userns=$restrict"
           if ! grep -q "^$(whoami):" /etc/subuid 2>/dev/null; then
             sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(whoami)"
           fi
-          cat /etc/subuid /etc/subgid
+          if ! unshare --user --map-root-user --map-auto --mount true 2>&1; then
+            echo "unshare blocked (AppArmor restrict=$restrict); relaxing for the test runner"
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - name: Build the static hitch-build for the builder VM
         if: inputs.builder == 'vm'
         run: |
