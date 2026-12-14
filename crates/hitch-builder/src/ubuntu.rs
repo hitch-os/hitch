@@ -1456,10 +1456,13 @@ fn install_from_iso(
         cx.run(install(&wanted))
     };
     if let Err(e) = result {
-        // No signed shim in the pool (Pop!_OS boots with systemd-boot and no Secure Boot):
-        // plain GRUB from the pool or the system itself, if there is one.
+        // No signed bootloader in the pool (Pop!_OS, Kali Live): fall back to plain GRUB
+        // from the pool or the system itself, if there is one.
+        let err_text = e.to_string();
+        let missing_signed = err_text.contains("has no installation candidate")
+            || err_text.contains("Unable to locate package");
         let pool = cx.run(apt("apt-cache", &["pkgnames", "shim"]))?;
-        if pkgs.is_empty() || pool.lines().any(|l| l.trim() == "shim-signed") {
+        if pkgs.is_empty() || (!missing_signed && pool.lines().any(|l| l.trim() == "shim-signed")) {
             return Err(e);
         }
         let grubs = cx.run(apt("apt-cache", &["pkgnames", "grub-efi-amd64"]))?;
