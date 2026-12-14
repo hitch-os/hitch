@@ -11,18 +11,51 @@ secondary internal drives — one drive or many at once — from Windows or Linu
 Unlike live-USB tools, Hitch makes a real install: updates, apps and files stay,
 and a portable drive boots on any UEFI PC.
 
-> Status: early prototype. Working so far: `hitch-core` (catalog, drives,
-> install plans, safety checks, first-boot config), `hitch-helper` (Linux drive
-> listing, raw write and verify), the first-boot service, and a first Ubuntu
-> builder that has not yet been tested on a real ISO. No GUI yet.
+> Status: early, not released yet. The app builds a system from an official ISO and writes it
+> to drives on Linux; on Windows the build runs in a small bundled VM. Every Ubuntu-based
+> system below passes an automated boot test (UEFI, Secure Boot where the system supports it,
+> a USB stick on a fresh PC); first runs on real PCs are under way.
 
-## Planned systems
+## What it does
 
-Ubuntu and its flavours, Fedora and its spins, Linux Mint, Zorin OS, Pop!_OS,
-CachyOS, NixOS, Bazzite, and Windows To Go (with your own ISO).
+- **A real install, portable:** the drive boots on any UEFI PC (the removable boot path, no
+  boot entries needed), and updates, apps and files stay.
+- **Many drives at once:** one build, written to every selected drive, each with its own
+  identity (new partition GUIDs, machine-id, SSH keys, hostname such as `lab-1`, `lab-2`).
+- **Accounts:** set one account for all drives, one per drive, or let each drive's user create
+  their own on first start. Where the system's own first start cannot do that, Hitch asks on
+  a short screen before the login screen. Passwords only ever leave the app as hashes.
+- **Language and keyboard:** chosen in the app and built in, with the language packs fetched
+  during the build, so the first start does not have to download them.
+- **Releases from the distros themselves:** the app reads which releases are still supported
+  (Ubuntu 26.04, 24.04, ...) and offers those; there is no list in Hitch to go out of date.
+- **Safe by design:** a separate helper re-checks every target itself and never touches the
+  disk the running system is on.
 
-Everything is built on your own PC from each project's official sources or from
-an ISO you supply. Hitch does not host or redistribute operating system images.
+## Systems
+
+| System | Editions | Status |
+|---|---|---|
+| Ubuntu | Desktop, Server | boot-tested (24.04, 26.04) |
+| Ubuntu flavours | Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Budgie, Studio, Unity, Cinnamon, Edubuntu, Kylin | boot-tested |
+| Linux Mint | Cinnamon, MATE, Xfce | boot-tested (22.3 Cinnamon) |
+| Zorin OS | Core | boot-tested (18) |
+| Pop!_OS | Intel/AMD, NVIDIA | boot-tested (24.04; Secure Boot must be off) |
+| Fedora, CachyOS, NixOS, Bazzite | | planned |
+| Windows To Go | from your own ISO | planned |
+
+Releases not boot-tested yet are offered but marked "Untested" in the app.
+
+Everything is built on your own PC from each project's official ISO, downloaded by Hitch from
+the project's servers (checksums verified, and signatures where the project signs them) or
+supplied by you. Hitch does not host or redistribute operating system images.
+
+## Documentation
+
+- [`docs/distro-notes.md`](docs/distro-notes.md): what each system's ISO and first start really
+  do, as found by boot tests and real PCs. Read before changing the builder or the catalog.
+- [`docs/testing-and-releases.md`](docs/testing-and-releases.md): local checks, CI, the boot
+  test, looking inside ISOs, building the Windows package.
 
 ## Layout
 
@@ -30,15 +63,17 @@ an ISO you supply. Hitch does not host or redistribute operating system images.
 hitch/
 ├─ crates/
 │  ├─ hitch-core     # catalog, drives, install plans, safety checks, first-boot config
-│  ├─ hitch-helper   # privileged: list, write and verify drives (Linux for now)
-│  ├─ hitch-builder  # builds a portable os.img (Ubuntu-style ISOs, Linux for now)
+│  ├─ hitch-helper   # privileged: list, write and verify drives (Linux and Windows)
+│  ├─ hitch-builder  # builds a portable os.img from an ISO (natively on Linux, in a VM on Windows)
 │  └─ hitch-gui      # the app (hitch-os): choose a system, drives, options; watch it work
-│  (planned: hitch-cli)
 ├─ assets/brand/     # logo, icons and colours (see its README)
-├─ assets/firstboot/ # first-boot service installed into every built system
+├─ assets/firstboot/ # first-boot services installed into every built system
+├─ assets/keys/      # distro signing keys for checksum lists
 ├─ assets/linux/     # desktop entry
-├─ builder-vm/       # planned: the small builder Linux used on Windows
-└─ catalog/          # distro catalog (signed in releases)
+├─ assets/vm/        # the builder VM's guest script (Windows hosts)
+├─ catalog/          # distro catalog (signed in releases)
+├─ ci/               # boot test and its helpers
+└─ docs/             # findings and how-tos for contributors
 ```
 
 ## Build
@@ -59,12 +94,15 @@ sudo ./target/debug/hitch-helper write --image os.img --target /dev/sdX --verify
 It refuses the disk the running system is on, drives under 16 GB, and drives
 smaller than the image.
 
-Build an image from an Ubuntu ISO (Linux, root for now; nothing is written to any drive):
+Build an image from an ISO (Linux, root for now; nothing is written to any drive):
 
 ```
 cargo build -p hitch-builder
-sudo ./target/debug/hitch-build ubuntu --iso ubuntu-24.04-desktop-amd64.iso --out os.img
+sudo ./target/debug/hitch-build ubuntu --iso ubuntu-26.04.1-desktop-amd64.iso --out os.img
 ```
+
+On Windows the same build runs in QEMU (`hitch-build vm ...`); the Windows package bundles QEMU
+(see [`docs/testing-and-releases.md`](docs/testing-and-releases.md)).
 
 Try the app. `--demo` shows made-up drives and a simulated install, so it is safe on any PC:
 
@@ -72,8 +110,9 @@ Try the app. `--demo` shows made-up drives and a simulated install, so it is saf
 cargo run -p hitch-gui -- --demo
 ```
 
-Without `--demo` it lists real drives through `hitch-helper` and, on Linux, builds and writes
-through `hitch-build` and `hitch-helper` (asking for permission with pkexec).
+Without `--demo` it lists real drives through `hitch-helper`, builds through `hitch-build` and
+writes through `hitch-helper` (asking for permission once per job: pkexec on Linux, UAC on
+Windows).
 
 Requires a recent stable Rust toolchain (edition 2024).
 
