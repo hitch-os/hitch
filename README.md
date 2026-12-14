@@ -97,11 +97,12 @@ sudo ./target/debug/hitch-helper write --image os.img --target /dev/sdX --verify
 It refuses the disk the running system is on, drives under 16 GB, and drives
 smaller than the image.
 
-Build an image from an ISO (Linux, root for now; nothing is written to any drive):
+Build an image from an ISO (Linux; runs without root in a user namespace when available, or
+with `sudo`; nothing is written to any drive):
 
 ```
 cargo build -p hitch-builder
-sudo ./target/debug/hitch-build ubuntu --iso ubuntu-26.04.1-desktop-amd64.iso --out os.img
+./target/debug/hitch-build ubuntu --iso ubuntu-26.04.1-desktop-amd64.iso --out os.img
 ```
 
 On Windows the same build runs in QEMU (`hitch-build vm ...`); the Windows package bundles QEMU.
