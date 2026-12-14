@@ -342,20 +342,44 @@ fn system(app: &App) -> E<'_> {
     let entries = w.entries();
     let mut grid = Column::new().spacing(14);
     let mut grid_index = 0;
-    let cols = if app.narrow { 3 } else { 4 };
-    for chunk in entries.chunks(cols) {
-        let mut r = Row::new().spacing(14);
-        for e in chunk {
-            let i = grid_index;
-            grid_index += 1;
-            r = r.push(
-                container(rise(app.motion.stagger(i), card(app, e))).width(Length::FillPortion(1)),
-            );
+    let use_family_columns =
+        w.tab == Tab::Linux && !app.narrow && w.search.trim().is_empty() && !entries.is_empty();
+    if use_family_columns {
+        let columns = linux_columns(&entries);
+        let max_rows = columns.iter().map(Vec::len).max().unwrap_or(0);
+        for row_idx in 0..max_rows {
+            let mut r = Row::new().spacing(14);
+            for col in &columns {
+                if let Some(e) = col.get(row_idx) {
+                    let i = grid_index;
+                    grid_index += 1;
+                    r = r.push(
+                        container(rise(app.motion.stagger(i), card(app, e)))
+                            .width(Length::FillPortion(1)),
+                    );
+                } else {
+                    r = r.push(space().width(Length::FillPortion(1)));
+                }
+            }
+            grid = grid.push(r);
         }
-        for _ in chunk.len()..cols {
-            r = r.push(space().width(Length::FillPortion(1)));
+    } else {
+        let cols = if app.narrow { 3 } else { 4 };
+        for chunk in entries.chunks(cols) {
+            let mut r = Row::new().spacing(14);
+            for e in chunk {
+                let i = grid_index;
+                grid_index += 1;
+                r = r.push(
+                    container(rise(app.motion.stagger(i), card(app, e)))
+                        .width(Length::FillPortion(1)),
+                );
+            }
+            for _ in chunk.len()..cols {
+                r = r.push(space().width(Length::FillPortion(1)));
+            }
+            grid = grid.push(r);
         }
-        grid = grid.push(r);
     }
     if entries.is_empty() {
         grid = grid.push(text("No system matches that search.").size(14).color(MUTED));
@@ -485,6 +509,71 @@ fn system(app: &App) -> E<'_> {
         )
     ]
     .into()
+}
+
+/// Arrange Linux distro cards into 4 balanced family columns for wide screens:
+/// - Col 0: Ubuntu (row 1), Linux Mint, Pop!_OS
+/// - Col 1: Fedora Workstation (row 1), Bazzite, openSUSE Tumbleweed
+/// - Col 2: Debian (row 1), Kali Linux, Zorin OS
+/// - Col 3: Arch Linux (row 1), CachyOS, NixOS
+fn linux_columns<'a>(
+    entries: &[&'a hitch_core::CatalogEntry],
+) -> [Vec<&'a hitch_core::CatalogEntry>; 4] {
+    use hitch_core::catalog::Family;
+    let mut cols: [Vec<&'a hitch_core::CatalogEntry>; 4] = Default::default();
+    let mut tail = Vec::new();
+    for &e in entries {
+        if e.edition_id() == "zorin-core" {
+            tail.push((2, e));
+            continue;
+        }
+        match e.family {
+            Family::Casper => {
+                if e.group.as_deref() == Some("ubuntu") || e.edition_id() == "ubuntu-desktop" {
+                    cols[0].insert(0, e);
+                } else {
+                    cols[0].push(e);
+                }
+            }
+            Family::FedoraLive | Family::Atomic => {
+                if e.edition_id() == "fedora-workstation" {
+                    cols[1].insert(0, e);
+                } else {
+                    cols[1].push(e);
+                }
+            }
+            Family::DebianLive => {
+                if e.edition_id() == "debian" {
+                    cols[2].insert(0, e);
+                } else {
+                    cols[2].push(e);
+                }
+            }
+            Family::Arch => {
+                if e.edition_id() == "arch-linux" {
+                    cols[3].insert(0, e);
+                } else {
+                    cols[3].push(e);
+                }
+            }
+            Family::OpenSuse => tail.push((1, e)),
+            Family::NixOs => tail.push((3, e)),
+            Family::Windows => tail.push((usize::MAX, e)),
+        }
+    }
+    for (col_idx, e) in tail {
+        let idx = if col_idx < cols.len() {
+            col_idx
+        } else {
+            cols.iter()
+                .enumerate()
+                .min_by_key(|(_, c)| c.len())
+                .map(|(i, _)| i)
+                .unwrap_or(0)
+        };
+        cols[idx].push(e);
+    }
+    cols
 }
 
 /// The chip on a card that stands for several editions: Ubuntu's flavours, Mint's desktops,
@@ -1556,7 +1645,9 @@ fn boot_keys<'a>() -> E<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_name;
+    use super::{linux_columns, split_name};
+    use crate::model::Wizard;
+    use hitch_core::Catalog;
 
     #[test]
     fn card_names_split_into_name_and_version() {
@@ -1568,5 +1659,39 @@ mod tests {
         );
         assert_eq!(s("Zorin OS Core"), ("Zorin OS".into(), "Core".into()));
         assert_eq!(s("CachyOS"), ("CachyOS".into(), "Latest release".into()));
+    }
+
+    #[test]
+    fn linux_columns_places_families_under_primary_row() {
+        let catalog = Catalog::from_toml(include_str!("../../../catalog/catalog.toml")).unwrap();
+        let w = Wizard::new(catalog);
+        let entries = w.entries();
+        let cols = linux_columns(&entries);
+        fn ids<'a>(col: &[&'a hitch_core::CatalogEntry]) -> Vec<&'a str> {
+            col.iter().map(|e| e.edition_id()).collect()
+        }
+        assert_eq!(
+            ids(&cols[0]),
+            vec!["ubuntu-desktop", "linuxmint-cinnamon", "popos"]
+        );
+        assert_eq!(
+            ids(&cols[1]),
+            vec!["fedora-workstation", "bazzite", "opensuse-tumbleweed"]
+        );
+        assert_eq!(ids(&cols[2]), vec!["debian", "kali-linux", "zorin-core"]);
+        assert_eq!(ids(&cols[3]), vec!["arch-linux", "cachyos", "nixos"]);
+    }
+
+    #[test]
+    fn linux_columns_keeps_picked_ubuntu_flavour_in_row_one_col_one() {
+        let catalog = Catalog::from_toml(include_str!("../../../catalog/catalog.toml")).unwrap();
+        let mut w = Wizard::new(catalog);
+        w.pick("kubuntu-desktop@26.04");
+        let entries = w.entries();
+        let cols = linux_columns(&entries);
+        assert_eq!(cols[0][0].edition_id(), "kubuntu-desktop");
+        assert_eq!(cols[1][0].edition_id(), "fedora-workstation");
+        assert_eq!(cols[2][0].edition_id(), "debian");
+        assert_eq!(cols[3][0].edition_id(), "arch-linux");
     }
 }
