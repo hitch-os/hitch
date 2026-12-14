@@ -68,11 +68,12 @@ manager and never self-update.
 |---|---|---|
 | Ubuntu | Desktop, Server | 26.10, 26.04, 24.04, 22.04 (desktop) |
 | Ubuntu flavours | Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Budgie, Studio, Unity, Cinnamon, Edubuntu, Kylin | 26.10, 26.04 (not MATE), 24.04 |
-| Linux Mint | Cinnamon, MATE, Xfce | 22.3, 21.3 |
+| Linux Mint | Cinnamon, MATE, Xfce, LMDE | 22.3, 21.3, LMDE 7 |
 | Zorin OS | Core | 18, 17 |
 | Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (Secure Boot must be off) |
-| Debian | Live GNOME | 13 (Trixie) |
-| Kali Linux, Fedora, openSUSE Tumbleweed, Arch Linux, CachyOS, NixOS, Bazzite | | planned |
+| Debian | Live (GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt, LXDE) | 13 (Trixie) |
+| Kali Linux | Live (from your own ISO) | 2026.3 (Secure Boot must be off) |
+| Fedora, openSUSE Tumbleweed, Arch Linux, CachyOS, NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
 
 Each boot test builds from the official ISO, writes it as a USB stick, boots it in a fresh UEFI PC
