@@ -5,7 +5,9 @@
 //! and verifies a minisign (ed25519) signature before trusting it.
 //! TODO: signature verification.
 
+use crate::releases::{Release, ReleaseSource};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Catalog {
@@ -16,7 +18,7 @@ pub struct Catalog {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CatalogEntry {
-    /// Stable id, e.g. "ubuntu-26.04-desktop".
+    /// Stable id, e.g. "fedora-workstation"; a release of a template: "ubuntu-desktop@26.04".
     pub id: String,
     /// Display name, e.g. "Ubuntu 26.04 LTS".
     pub name: String,
@@ -42,6 +44,36 @@ pub struct CatalogEntry {
     /// Setup can; Pop!_OS's cannot). When not, Hitch asks for the account up front.
     #[serde(default = "yes")]
     pub setup_creates_account: bool,
+    /// A template for each supported release: `{version}` in `name` and the download URLs
+    /// is filled in by [`Catalog::expand`].
+    #[serde(default)]
+    pub releases: Option<ReleaseSource>,
+    /// Set by [`Catalog::expand`]: which release this is.
+    #[serde(skip)]
+    pub release: Option<Release>,
+    /// Set by [`Catalog::expand`]: the template's id and name without the version ("Kubuntu"),
+    /// the same for every release of it.
+    #[serde(skip)]
+    pub edition: Option<(String, String)>,
+    /// Hitch has boot-tested this release (always true for entries without releases).
+    #[serde(skip, default = "yes")]
+    pub tested: bool,
+}
+
+impl CatalogEntry {
+    /// The template's id ("kubuntu-desktop"), or the entry's own id.
+    pub fn edition_id(&self) -> &str {
+        self.edition
+            .as_ref()
+            .map_or(self.id.as_str(), |e| e.0.as_str())
+    }
+
+    /// The name without the version ("Kubuntu"), or the whole name.
+    pub fn edition_name(&self) -> &str {
+        self.edition
+            .as_ref()
+            .map_or(self.name.as_str(), |e| e.1.as_str())
+    }
 }
 
 fn yes() -> bool {
@@ -121,6 +153,54 @@ impl Catalog {
     pub fn get(&self, id: &str) -> Option<&CatalogEntry> {
         self.entries.iter().find(|e| e.id == id)
     }
+
+    /// One entry per offered release of every template (`listed`: releases read from the
+    /// distros' lists, by template id; missing ones fall back to the template's `known`).
+    /// A release's id is "<template id>@<version>"; all releases of a template share a group
+    /// (one card), the template's own group if it has one. Entries without releases stay.
+    pub fn expand(&self, listed: &HashMap<String, Vec<Release>>) -> Catalog {
+        let today = crate::releases::today();
+        let mut entries = Vec::new();
+        for e in &self.entries {
+            let Some(src) = &e.releases else {
+                entries.push(e.clone());
+                continue;
+            };
+            let edition_name = strip_version(&e.name);
+            for rel in src.offered(listed.get(&e.id).map(Vec::as_slice), &today) {
+                let fill = |t: &str| t.replace("{version}", &rel.version);
+                let mut x = e.clone();
+                x.id = format!("{}@{}", e.id, rel.version);
+                x.name = e.name.replace("{version}", &rel.label());
+                x.group = Some(e.group.clone().unwrap_or_else(|| e.id.clone()));
+                x.download = e.download.as_ref().map(|d| {
+                    let mut d = d.clone();
+                    d.sums = d.sums.as_deref().map(fill);
+                    d.prefix = fill(&d.prefix);
+                    d.suffix = fill(&d.suffix);
+                    d.pop_api = d.pop_api.as_deref().map(fill);
+                    d
+                });
+                x.homepage = e.homepage.as_deref().map(fill);
+                x.tested = src.is_tested(&rel.version);
+                x.edition = Some((e.id.clone(), edition_name.clone()));
+                x.release = Some(rel);
+                x.releases = None;
+                entries.push(x);
+            }
+        }
+        Catalog {
+            version: self.version,
+            entries,
+        }
+    }
+}
+
+/// "Pop!_OS {version} (NVIDIA graphics)" -> "Pop!_OS (NVIDIA graphics)".
+fn strip_version(name: &str) -> String {
+    name.replace(" {version}", "")
+        .replace("{version} ", "")
+        .replace("{version}", "")
 }
 
 impl SecureBoot {
@@ -140,8 +220,19 @@ mod tests {
     #[test]
     fn parses_bundled_sample_catalog() {
         let cat = Catalog::from_toml(include_str!("../../../catalog/catalog.toml")).unwrap();
-        assert!(cat.get("ubuntu-26.04-desktop").is_some());
         assert!(cat.entries.len() >= 5);
+        let cat = cat.expand(&Default::default());
+        let u = cat
+            .get("ubuntu-desktop@26.04")
+            .expect("known releases offered offline");
+        assert_eq!(u.name, "Ubuntu 26.04 LTS");
+        assert_eq!(u.edition_name(), "Ubuntu");
+        let d = u.download.as_ref().unwrap();
+        assert_eq!(
+            d.sums.as_deref(),
+            Some("https://releases.ubuntu.com/26.04/SHA256SUMS")
+        );
+        assert!(!cat.entries.iter().any(|e| e.name.contains('{')));
     }
 
     #[test]

@@ -384,14 +384,16 @@ mod tests {
 
     #[test]
     fn the_sample_catalog_downloads_resolve() {
-        let cat = crate::Catalog::from_toml(include_str!("../../../catalog/catalog.toml")).unwrap();
+        let cat = crate::Catalog::from_toml(include_str!("../../../catalog/catalog.toml"))
+            .unwrap()
+            .expand(&Default::default());
         for e in &cat.entries {
             if let Some(d) = &e.download {
                 d.index_url()
                     .unwrap_or_else(|err| panic!("{}: {err}", e.id));
             }
         }
-        assert!(cat.get("ubuntu-26.04-desktop").unwrap().download.is_some());
+        assert!(cat.get("ubuntu-desktop@26.04").unwrap().download.is_some());
     }
 
     #[test]

@@ -28,6 +28,8 @@ use std::time::Duration;
 
 pub struct App {
     pub wizard: Wizard,
+    /// The catalog as shipped: templates, expanded into releases when the lists are read.
+    pub base_catalog: Catalog,
     pub demo: bool,
     pub drives_error: Option<String>,
     /// A drive listing is under way (on Windows one takes seconds): don't start another.
@@ -95,6 +97,8 @@ pub enum Message {
     /// The app's own title bar and window edges.
     Window(chrome::Chrome),
     Maximized(bool),
+    /// The releases each catalog template offers now (read from the distros' lists).
+    Releases(Releases),
     Resized(Size),
 }
 
@@ -106,13 +110,13 @@ impl App {
         let demo = shots.is_some()
             || std::env::args().any(|a| a == "--demo")
             || std::env::var("HITCH_DEMO").is_ok_and(|v| v == "1");
-        let catalog = Catalog::from_toml(CATALOG).expect("the bundled catalog parses");
+        let base_catalog = Catalog::from_toml(CATALOG).expect("the bundled catalog parses");
         let work = std::env::var_os("HITCH_WORK")
             .map(PathBuf::from)
             .or_else(saved_work_folder)
             .unwrap_or_else(|| std::env::temp_dir().join("hitch"));
-        let app = App {
-            wizard: Wizard::new(catalog),
+        let mut app = App {
+            wizard: Wizard::new(base_catalog.clone()),
             demo,
             drives_error: None,
             listing: true, // the first listing starts with the app
@@ -124,6 +128,7 @@ impl App {
             notice: None,
             motion: motion::Motion::new(),
             maximized: false,
+            base_catalog,
             narrow: is_narrow(start_size()),
         };
         let first = if app.shots.is_some() {
@@ -131,7 +136,19 @@ impl App {
         } else {
             Task::none()
         };
-        (app, Task::batch([refresh(demo), first]))
+        // Releases: last time's answer at once, then the distros' lists (not for screenshots,
+        // which must not depend on the network).
+        let mut tasks = vec![refresh(demo), first];
+        if app.shots.is_none() {
+            if let Some(known) = load_releases() {
+                app.wizard.set_catalog(app.base_catalog.expand(&known));
+            }
+            tasks.push(Task::perform(
+                jobs::discover_releases(app.base_catalog.clone()),
+                Message::Releases,
+            ));
+        }
+        (app, Task::batch(tasks))
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -323,6 +340,10 @@ impl App {
             Message::Shotted(n, s) => return shots::save(self, n, s),
             Message::Window(c) => return chrome::act(c),
             Message::Maximized(m) => self.maximized = m,
+            Message::Releases(found) => {
+                save_releases(&found);
+                self.wizard.set_catalog(self.base_catalog.expand(&found));
+            }
             Message::Resized(size) => {
                 self.narrow = is_narrow(size);
                 return chrome::act(chrome::Chrome::Resized);
@@ -435,6 +456,24 @@ fn settings_file() -> Option<PathBuf> {
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
     }?;
     Some(base.join("hitch").join("work-folder"))
+}
+
+type Releases = std::collections::HashMap<String, Vec<hitch_core::releases::Release>>;
+
+/// Last time's releases, next to the settings (used until the lists are read again).
+fn releases_file() -> Option<PathBuf> {
+    Some(settings_file()?.parent()?.join("releases.json"))
+}
+
+fn load_releases() -> Option<Releases> {
+    serde_json::from_str(&std::fs::read_to_string(releases_file()?).ok()?).ok()
+}
+
+fn save_releases(r: &Releases) {
+    if let (Some(f), Ok(text)) = (releases_file(), serde_json::to_string(r)) {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(f, text);
+    }
 }
 
 fn saved_work_folder() -> Option<PathBuf> {

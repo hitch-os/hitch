@@ -21,7 +21,7 @@ pub fn show(app: &mut App, n: usize) -> Task<Message> {
     let w = &mut app.wizard;
     match n {
         0 => {
-            w.pick("ubuntu-26.04-desktop");
+            w.pick("ubuntu-desktop@26.04");
             w.screen = Screen::System;
         }
         1 => {

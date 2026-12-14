@@ -117,7 +117,9 @@ mod tests {
     use crate::{Bus, Catalog};
 
     fn catalog() -> Catalog {
-        Catalog::from_toml(include_str!("../../../catalog/catalog.toml")).unwrap()
+        Catalog::from_toml(include_str!("../../../catalog/catalog.toml"))
+            .unwrap()
+            .expand(&Default::default())
     }
 
     fn drive(id: &str, system: bool, size: u64) -> Drive {
@@ -135,7 +137,7 @@ mod tests {
 
     fn plan(targets: &[&str]) -> InstallPlan {
         InstallPlan {
-            catalog_id: "ubuntu-26.04-desktop".into(),
+            catalog_id: "ubuntu-desktop@26.04".into(),
             iso_path: Some("ubuntu.iso".into()),
             targets: targets.iter().map(|t| DriveId((*t).into())).collect(),
             mode: InstallMode::Portable,

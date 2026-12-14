@@ -5,9 +5,9 @@
 version = 1
 
 [[entry]]
-id = "ubuntu-26.04-desktop"
+id = "ubuntu-desktop"
 group = "ubuntu"
-name = "Ubuntu 26.04 LTS"
+name = "Ubuntu {version}"
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -16,10 +16,16 @@ estimated_install_gb = 12
 homepage = "https://ubuntu.com/download/desktop"
 
 [entry.download]
-sums = "https://releases.ubuntu.com/26.04/SHA256SUMS"
-prefix = "ubuntu-26.04"
+sums = "https://releases.ubuntu.com/{version}/SHA256SUMS"
+prefix = "ubuntu-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "fedora-workstation"
@@ -33,7 +39,10 @@ homepage = "https://fedoraproject.org/workstation/download"
 
 [[entry]]
 id = "linuxmint-cinnamon"
-name = "Linux Mint (Cinnamon)"
+group = "linuxmint"
+name = "Linux Mint {version} (Cinnamon)"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -42,13 +51,72 @@ estimated_install_gb = 11
 homepage = "https://linuxmint.com/download.php"
 
 [entry.download]
-sums = "https://mirrors.kernel.org/linuxmint/stable/22.3/sha256sum.txt"
-prefix = "linuxmint-22.3-cinnamon-64bit.iso"
+sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+prefix = "linuxmint-{version}-cinnamon-64bit.iso"
 signed_by = "linuxmint"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/linuxmint/"
+one_per_major = true
+known = ["22.3 LTS", "21.3 LTS"]
+tested = ["22.3"]
+
+[[entry]]
+id = "linuxmint-mate"
+group = "linuxmint"
+name = "Linux Mint {version} (MATE)"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://linuxmint.com/download.php"
+
+[entry.download]
+sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+prefix = "linuxmint-{version}-mate-64bit.iso"
+signed_by = "linuxmint"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/linuxmint/"
+one_per_major = true
+known = ["22.3 LTS", "21.3 LTS"]
+tested = []
+
+[[entry]]
+id = "linuxmint-xfce"
+group = "linuxmint"
+name = "Linux Mint {version} (Xfce)"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://linuxmint.com/download.php"
+
+[entry.download]
+sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+prefix = "linuxmint-{version}-xfce-64bit.iso"
+signed_by = "linuxmint"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/linuxmint/"
+one_per_major = true
+known = ["22.3 LTS", "21.3 LTS"]
+tested = []
 
 [[entry]]
 id = "zorin-core"
-name = "Zorin OS Core"
+name = "Zorin OS {version} Core"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -57,15 +125,20 @@ estimated_install_gb = 12
 homepage = "https://zorin.com/os/download/"
 
 [entry.download]
-sums = "https://mirrors.edge.kernel.org/zorinos-isos/18/SHA256SUMS.txt"
-prefix = "Zorin-OS-18"
+sums = "https://mirrors.edge.kernel.org/zorinos-isos/{version}/SHA256SUMS.txt"
+prefix = "Zorin-OS-{version}"
 suffix = "-Core-64-bit.iso"
+
+# Zorin publishes no list of supported releases: update `known` when one starts or ends.
+[entry.releases]
+known = ["18", "17"]
+tested = ["18"]
 
 [[entry]]
 id = "popos"
 group = "popos"
 setup_creates_account = false
-name = "Pop!_OS (Intel/AMD graphics)"
+name = "Pop!_OS {version} (Intel/AMD graphics)"
 family = "casper"
 source = "iso"
 secure_boot = "must-be-off"
@@ -74,13 +147,21 @@ estimated_install_gb = 12
 homepage = "https://system76.com/pop/download/"
 
 [entry.download]
-pop_api = "https://api.pop-os.org/builds/24.04/generic"
+pop_api = "https://api.pop-os.org/builds/{version}/generic"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/pop-os/"
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["24.04"]
+# Before 24.04 Pop!_OS was GNOME-based, with other ISOs.
+from = "24.04"
 
 [[entry]]
 id = "popos-nvidia"
 group = "popos"
 setup_creates_account = false
-name = "Pop!_OS (NVIDIA graphics)"
+name = "Pop!_OS {version} (NVIDIA graphics)"
 family = "casper"
 source = "iso"
 secure_boot = "must-be-off"
@@ -89,12 +170,22 @@ estimated_install_gb = 13
 homepage = "https://system76.com/pop/download/"
 
 [entry.download]
-pop_api = "https://api.pop-os.org/builds/24.04/nvidia"
+pop_api = "https://api.pop-os.org/builds/{version}/nvidia"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/pop-os/"
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["24.04"]
+# Before 24.04 Pop!_OS was GNOME-based, with other ISOs.
+from = "24.04"
 
 [[entry]]
-id = "kubuntu-26.04-desktop"
+id = "kubuntu-desktop"
 group = "ubuntu"
-name = "Kubuntu 26.04 LTS"
+name = "Kubuntu {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -103,15 +194,25 @@ estimated_install_gb = 13
 homepage = "https://kubuntu.org/download/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/kubuntu/releases/26.04/release/SHA256SUMS"
-prefix = "kubuntu-26.04"
+sums = "https://cdimage.ubuntu.com/kubuntu/releases/{version}/release/SHA256SUMS"
+prefix = "kubuntu-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
+
 [[entry]]
-id = "xubuntu-26.04-desktop"
+id = "xubuntu-desktop"
 group = "ubuntu"
-name = "Xubuntu 26.04 LTS"
+name = "Xubuntu {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -120,15 +221,25 @@ estimated_install_gb = 11
 homepage = "https://xubuntu.org/download/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/xubuntu/releases/26.04/release/SHA256SUMS"
-prefix = "xubuntu-26.04"
+sums = "https://cdimage.ubuntu.com/xubuntu/releases/{version}/release/SHA256SUMS"
+prefix = "xubuntu-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
+
 [[entry]]
-id = "lubuntu-26.04-desktop"
+id = "lubuntu-desktop"
 group = "ubuntu"
-name = "Lubuntu 26.04 LTS"
+name = "Lubuntu {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -137,15 +248,25 @@ estimated_install_gb = 10
 homepage = "https://lubuntu.me/downloads/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/lubuntu/releases/26.04/release/SHA256SUMS"
-prefix = "lubuntu-26.04"
+sums = "https://cdimage.ubuntu.com/lubuntu/releases/{version}/release/SHA256SUMS"
+prefix = "lubuntu-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
+
 [[entry]]
-id = "ubuntu-mate-24.04-desktop"
+id = "ubuntu-mate-desktop"
 group = "ubuntu"
-name = "Ubuntu MATE 24.04 LTS"
+name = "Ubuntu MATE {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -154,15 +275,25 @@ estimated_install_gb = 11
 homepage = "https://ubuntu-mate.org/download/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/ubuntu-mate/releases/24.04/release/SHA256SUMS"
-prefix = "ubuntu-mate-24.04"
+sums = "https://cdimage.ubuntu.com/ubuntu-mate/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntu-mate-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["24.04 LTS"]
+tested = ["24.04"]
+
 [[entry]]
-id = "ubuntu-budgie-26.04-desktop"
+id = "ubuntu-budgie-desktop"
 group = "ubuntu"
-name = "Ubuntu Budgie 26.04 LTS"
+name = "Ubuntu Budgie {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -171,15 +302,25 @@ estimated_install_gb = 12
 homepage = "https://ubuntubudgie.org/downloads/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/ubuntu-budgie/releases/26.04/release/SHA256SUMS"
-prefix = "ubuntu-budgie-26.04"
+sums = "https://cdimage.ubuntu.com/ubuntu-budgie/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntu-budgie-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
+
 [[entry]]
-id = "ubuntustudio-26.04-desktop"
+id = "ubuntustudio-desktop"
 group = "ubuntu"
-name = "Ubuntu Studio 26.04 LTS"
+name = "Ubuntu Studio {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -188,15 +329,25 @@ estimated_install_gb = 16
 homepage = "https://ubuntustudio.org/download/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/ubuntustudio/releases/26.04/release/SHA256SUMS"
-prefix = "ubuntustudio-26.04"
+sums = "https://cdimage.ubuntu.com/ubuntustudio/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntustudio-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
+
 [[entry]]
-id = "ubuntu-unity-26.04-desktop"
+id = "ubuntu-unity-desktop"
 group = "ubuntu"
-name = "Ubuntu Unity 26.04 LTS"
+name = "Ubuntu Unity {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -205,15 +356,25 @@ estimated_install_gb = 12
 homepage = "https://ubuntuunity.org/download/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/ubuntu-unity/releases/26.04/release/SHA256SUMS"
-prefix = "ubuntu-unity-26.04"
+sums = "https://cdimage.ubuntu.com/ubuntu-unity/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntu-unity-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
+
 [[entry]]
-id = "ubuntucinnamon-26.04-desktop"
+id = "ubuntucinnamon-desktop"
 group = "ubuntu"
-name = "Ubuntu Cinnamon 26.04 LTS"
+name = "Ubuntu Cinnamon {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -222,15 +383,23 @@ estimated_install_gb = 12
 homepage = "https://ubuntucinnamon.org/download/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/ubuntucinnamon/releases/26.04/release/SHA256SUMS"
-prefix = "ubuntucinnamon-26.04"
+sums = "https://cdimage.ubuntu.com/ubuntucinnamon/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntucinnamon-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
+
 [[entry]]
-id = "edubuntu-26.04-desktop"
+id = "edubuntu-desktop"
 group = "ubuntu"
-name = "Edubuntu 26.04 LTS"
+name = "Edubuntu {version}"
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -239,15 +408,25 @@ estimated_install_gb = 16
 homepage = "https://www.edubuntu.org/download/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/edubuntu/releases/26.04/release/SHA256SUMS"
-prefix = "edubuntu-26.04"
+sums = "https://cdimage.ubuntu.com/edubuntu/releases/{version}/release/SHA256SUMS"
+prefix = "edubuntu-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
 
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
+
 [[entry]]
-id = "ubuntukylin-26.04-desktop"
+id = "ubuntukylin-desktop"
 group = "ubuntu"
-name = "Ubuntu Kylin 26.04 LTS"
+name = "Ubuntu Kylin {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
 family = "casper"
 source = "iso"
 secure_boot = "works"
@@ -256,10 +435,18 @@ estimated_install_gb = 13
 homepage = "https://www.ubuntukylin.com/downloads/"
 
 [entry.download]
-sums = "https://cdimage.ubuntu.com/ubuntukylin/releases/26.04/release/SHA256SUMS"
-prefix = "ubuntukylin-26.04"
+sums = "https://cdimage.ubuntu.com/ubuntukylin/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntukylin-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04"]
 
 [[entry]]
 id = "cachyos"

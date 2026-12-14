@@ -291,30 +291,57 @@ fn system(app: &App) -> E<'_> {
         ),
         _ => "Use my ISO…".into(),
     };
-    // A distro with flavours: the flavour is picked here, the grid shows one card for them.
-    let group = w.picked_entry().map(|e| w.group_of(e)).unwrap_or_default();
-    let (chosen, chosen_width): (E<'_>, Length) = if group.len() > 1 {
-        let flavours: Vec<Flavour> = group
-            .iter()
-            .map(|e| Flavour {
-                id: e.id.clone(),
-                name: e.name.clone(),
-            })
-            .collect();
-        let current = flavours
+    // A distro with flavours or releases: they are picked here; the grid shows one card.
+    let picker = |items: Vec<Flavour>, width: f32| -> E<'_> {
+        let current = items
             .iter()
             .find(|f| w.picked.as_deref() == Some(f.id.as_str()))
             .cloned();
-        (
-            pick_list(flavours, current, |f: Flavour| Message::Pick(f.id))
-                .text_size(14)
-                .padding([6, 10])
-                .width(Length::Fill)
-                .style(style::pick)
-                .menu_style(style::pick_menu)
-                .into(),
-            250.into(),
-        )
+        pick_list(items, current, |f: Flavour| Message::Pick(f.id))
+            .text_size(14)
+            .padding([6, 10])
+            .width(if app.narrow {
+                Length::Fill
+            } else {
+                width.into()
+            })
+            .style(style::pick)
+            .menu_style(style::pick_menu)
+            .into()
+    };
+    let (editions, releases) = match w.picked_entry() {
+        Some(e) => (w.editions_in_group(e), w.releases_of(e)),
+        None => (Vec::new(), Vec::new()),
+    };
+    let several = editions.len() > 1 || releases.len() > 1;
+    let (chosen, chosen_width): (E<'_>, Length) = if several {
+        let mut pickers = Row::new().spacing(8);
+        if editions.len() > 1 {
+            let items = editions
+                .iter()
+                .map(|e| Flavour {
+                    id: e.id.clone(),
+                    name: e.edition_name().to_string(),
+                })
+                .collect();
+            pickers = pickers.push(picker(items, 240.0));
+        } else if let Some(e) = w.picked_entry() {
+            pickers = pickers.push(
+                container(text(e.edition_name().to_string()).size(15).font(SEMIBOLD))
+                    .padding([6, 0]),
+            );
+        }
+        if releases.len() > 1 {
+            let items = releases
+                .iter()
+                .map(|e| Flavour {
+                    id: e.id.clone(),
+                    name: e.release.as_ref().map(|r| r.label()).unwrap_or_default(),
+                })
+                .collect();
+            pickers = pickers.push(picker(items, 130.0));
+        }
+        (pickers.into(), Length::Shrink)
     } else {
         (text(selected).size(15).font(SEMIBOLD).into(), 190.into())
     };
@@ -323,7 +350,7 @@ fn system(app: &App) -> E<'_> {
             text("SELECTED").size(12).font(SEMIBOLD).color(MUTED),
             chosen
         ]
-        .spacing(if group.len() > 1 { 6 } else { 2 })
+        .spacing(if several { 6 } else { 2 })
         .width(if app.narrow {
             Length::Fill
         } else {
@@ -373,12 +400,12 @@ fn system(app: &App) -> E<'_> {
     .into()
 }
 
-/// The chip on a card that stands for several entries: Ubuntu's flavours, Pop!_OS's
-/// versions for each kind of graphics.
+/// The chip on a card that stands for several editions: Ubuntu's flavours, Mint's desktops,
+/// Pop!_OS for each kind of graphics.
 fn group_chip(e: &hitch_core::CatalogEntry, members: usize) -> String {
     match e.group.as_deref() {
         Some("ubuntu") => format!("{} flavours", members - 1),
-        _ => format!("{members} versions"),
+        _ => format!("{members} editions"),
     }
 }
 
@@ -395,37 +422,46 @@ impl std::fmt::Display for Flavour {
     }
 }
 
+/// A small label on a card, kept on one line.
+fn chip<'a>(label: impl text::IntoFragment<'a>) -> E<'a> {
+    container(
+        text(label)
+            .size(11)
+            .font(MEDIUM)
+            .wrapping(text::Wrapping::None),
+    )
+    .padding([3, 7])
+    .style(style::chip)
+    .into()
+}
+
 fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
     let selected = app.wizard.picked.as_deref() == Some(e.id.as_str());
     let (bg, sel) = style::card_colours(&e.id);
     // 0 → 1 as the card turns into the picked one (colour fades across, tick pops in).
     let b = app.motion.card(&e.id, selected);
     let fg = mix(INK, WHITE, b);
-    let (name, version) = split_name(&e.name);
+    // A release shows its version under the distro's name ("Kubuntu" / "26.04 LTS").
+    let (name, version) = match &e.release {
+        Some(r) => (split_name(e.edition_name()).0, r.label()),
+        None => split_name(&e.name),
+    };
     let sb = match e.secure_boot {
         SecureBoot::Works => "Secure Boot ✓",
         SecureBoot::NeedsKeyEnrollment => "Key per PC",
         SecureBoot::MustBeOff => "Secure Boot off",
     };
-    let mut chips = Row::new().spacing(6).push(
-        container(text(sb).size(11).font(MEDIUM))
-            .padding([3, 7])
-            .style(style::chip),
-    );
-    let flavours = app.wizard.group_of(e).len();
+    let mut chips = Row::new().spacing(6).push(chip(sb));
+    // (Experimental already says it.)
+    if !e.tested && e.support != hitch_core::Support::Experimental {
+        chips = chips.push(chip("Untested"));
+    }
+    let flavours = app.wizard.editions_in_group(e).len();
     if flavours > 1 && app.wizard.search.trim().is_empty() {
-        chips = chips.push(
-            container(text(group_chip(e, flavours)).size(11).font(MEDIUM))
-                .padding([3, 7])
-                .style(style::chip),
-        );
+        chips = chips.push(chip(group_chip(e, flavours)));
     }
     if e.support == hitch_core::Support::Experimental {
-        chips = chips.push(
-            container(text("Experimental").size(11).font(MEDIUM))
-                .padding([3, 7])
-                .style(style::chip),
-        );
+        chips = chips.push(chip("Experimental"));
     }
     let tick: E<'a> = if b > 0.02 {
         let size = (22.0 * b.clamp(0.0, 1.2)).max(1.0);
@@ -460,7 +496,7 @@ fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
                 tick
             ],
             space::vertical(),
-            chips
+            chips.wrap().vertical_spacing(6)
         ]
         .spacing(16),
     )

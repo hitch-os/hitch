@@ -263,10 +263,10 @@ mod tests {
         let mut m = Motion::new();
 
         let before = Snapshot::of(&w);
-        w.pick("ubuntu-26.04-desktop");
+        w.pick("ubuntu-desktop@26.04");
         m.sync(&before, &w);
-        assert!(m.cards["ubuntu-26.04-desktop"].active(m.now));
-        assert_eq!(m.cards["ubuntu-26.04-desktop"].target(), 1.0);
+        assert!(m.cards["ubuntu-desktop@26.04"].active(m.now));
+        assert_eq!(m.cards["ubuntu-desktop@26.04"].target(), 1.0);
 
         let before = Snapshot::of(&w);
         w.set_drives(vec![drive("/dev/sdb", 64, Bus::Usb, false)]);

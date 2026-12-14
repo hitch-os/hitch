@@ -40,6 +40,16 @@ pub enum Source {
     Iso(Option<PathBuf>),
 }
 
+/// The release offered first: the newest LTS, else the newest (entries come newest first).
+pub fn lead<'a>(
+    mut entries: impl Iterator<Item = &'a CatalogEntry> + Clone,
+) -> Option<&'a CatalogEntry> {
+    entries
+        .clone()
+        .find(|e| e.release.as_ref().is_some_and(|r| r.lts))
+        .or_else(|| entries.next())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Accounts {
     AskOnFirstBoot,
@@ -181,6 +191,12 @@ impl Wizard {
     }
 
     pub fn new(catalog: Catalog) -> Self {
+        // Templates offer their known releases until the online lists have been read.
+        let catalog = if catalog.entries.iter().any(|e| e.releases.is_some()) {
+            catalog.expand(&Default::default())
+        } else {
+            catalog
+        };
         Wizard {
             catalog,
             screen: Screen::System,
@@ -228,9 +244,64 @@ impl Wizard {
                 Some(
                     picked
                         .filter(|p| p.group.as_deref() == Some(g))
+                        .or_else(|| {
+                            lead(
+                                self.catalog
+                                    .entries
+                                    .iter()
+                                    .filter(|x| x.group.as_deref() == Some(g)),
+                            )
+                        })
                         .unwrap_or(e),
                 )
             })
+            .collect()
+    }
+
+    /// Swap in a catalog with other releases (they were looked up online). A picked release
+    /// that is gone gives way to its edition's default release.
+    pub fn set_catalog(&mut self, catalog: Catalog) {
+        let edition = self.picked_entry().map(|e| e.edition_id().to_string());
+        self.catalog = catalog;
+        if self.picked_entry().is_none()
+            && let Some(ed) = edition
+        {
+            self.picked = lead(self.catalog.entries.iter().filter(|e| e.edition_id() == ed))
+                .map(|e| e.id.clone());
+            self.fit_accounts();
+        }
+    }
+
+    /// One entry per edition in `e`'s group (Ubuntu, Kubuntu, …): the release of that edition
+    /// to switch to, the same version as `e` where it has one.
+    pub fn editions_in_group<'a>(&'a self, e: &'a CatalogEntry) -> Vec<&'a CatalogEntry> {
+        let version = e.release.as_ref().map(|r| r.version.as_str());
+        let mut out: Vec<&CatalogEntry> = Vec::new();
+        for x in self.group_of(e) {
+            if out.iter().any(|o| o.edition_id() == x.edition_id()) {
+                continue;
+            }
+            let releases = self.releases_of(x);
+            let same = releases
+                .iter()
+                .find(|r| r.release.as_ref().map(|v| v.version.as_str()) == version)
+                .copied();
+            if let Some(pick) = same.or_else(|| lead(releases.into_iter())) {
+                out.push(pick);
+            }
+        }
+        out
+    }
+
+    /// Every release of `e`'s edition, newest first (just `e` when it has no releases).
+    pub fn releases_of<'a>(&'a self, e: &'a CatalogEntry) -> Vec<&'a CatalogEntry> {
+        if e.release.is_none() {
+            return vec![e];
+        }
+        self.catalog
+            .entries
+            .iter()
+            .filter(|x| x.edition_id() == e.edition_id())
             .collect()
     }
 
@@ -617,18 +688,18 @@ pub(crate) mod tests {
     #[test]
     fn an_iso_picks_the_entry_that_names_it() {
         let mut w = wizard();
-        w.picked = Some("ubuntu-26.04-desktop".into());
+        w.picked = Some("ubuntu-desktop@26.04".into());
         w.use_iso("H:\\kubuntu-26.04.1-desktop-amd64.iso".into());
-        assert_eq!(w.picked.as_deref(), Some("kubuntu-26.04-desktop"));
+        assert_eq!(w.picked.as_deref(), Some("kubuntu-desktop@26.04"));
         w.use_iso("/isos/ubuntu-26.04.1-desktop-amd64.iso".into());
-        assert_eq!(w.picked.as_deref(), Some("ubuntu-26.04-desktop"));
+        assert_eq!(w.picked.as_deref(), Some("ubuntu-desktop@26.04"));
         w.use_iso("/isos/ubuntu-mate-24.04.5-desktop-amd64.iso".into());
-        assert_eq!(w.picked.as_deref(), Some("ubuntu-mate-24.04-desktop"));
+        assert_eq!(w.picked.as_deref(), Some("ubuntu-mate-desktop@24.04"));
         w.use_iso("/isos/linuxmint-22.3-cinnamon-64bit.iso".into());
-        assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon"));
+        assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon@22.3"));
         // Unknown names leave the choice alone.
         w.use_iso("/isos/my-own-respin.iso".into());
-        assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon"));
+        assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon@22.3"));
         assert!(matches!(w.source, Source::Iso(Some(_))));
     }
 
@@ -636,14 +707,14 @@ pub(crate) mod tests {
     fn systems_whose_setup_cannot_make_the_account_get_one_up_front() {
         let mut w = wizard();
         assert_eq!(w.accounts, Accounts::AskOnFirstBoot);
-        w.pick("popos");
+        w.pick("popos@26.04");
         assert!(!w.can_ask_on_first_boot());
         assert_eq!(w.accounts, Accounts::SameForAll);
         w.set_accounts(Accounts::AskOnFirstBoot);
         assert_eq!(w.accounts, Accounts::SameForAll);
         w.set_accounts(Accounts::PerDrive);
         assert_eq!(w.accounts, Accounts::PerDrive);
-        w.pick("ubuntu-26.04-desktop");
+        w.pick("ubuntu-desktop@26.04");
         w.set_accounts(Accounts::AskOnFirstBoot);
         assert_eq!(w.accounts, Accounts::AskOnFirstBoot);
     }
@@ -653,22 +724,65 @@ pub(crate) mod tests {
         let mut w = wizard();
         let ids = |w: &Wizard| w.entries().iter().map(|e| e.id.clone()).collect::<Vec<_>>();
         let cards = ids(&w);
-        assert!(cards.contains(&"ubuntu-26.04-desktop".to_string()));
+        // Without a pick the card stands for the newest LTS.
+        assert!(cards.contains(&"ubuntu-desktop@26.04".to_string()));
         assert!(!cards.iter().any(|id| id.starts_with("kubuntu")));
-        let ubuntu = w.catalog.get("ubuntu-26.04-desktop").unwrap();
-        assert_eq!(w.group_of(ubuntu).len(), 11);
-        assert_eq!(w.group_of(ubuntu)[0].id, "ubuntu-26.04-desktop");
-        // The card stands for the picked flavour, in the same place.
-        let at = cards.iter().position(|id| id == "ubuntu-26.04-desktop");
-        w.pick("kubuntu-26.04-desktop");
+        let ubuntu = w.catalog.get("ubuntu-desktop@26.04").unwrap();
+        let editions = w.editions_in_group(ubuntu);
+        assert_eq!(editions.len(), 11);
+        assert_eq!(editions[0].id, "ubuntu-desktop@26.04");
+        // MATE has no 26.04: its newest release stands in.
+        assert!(editions.iter().any(|e| e.id == "ubuntu-mate-desktop@24.04"));
+        let releases: Vec<&str> = w
+            .releases_of(ubuntu)
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(releases, ["ubuntu-desktop@26.04", "ubuntu-desktop@24.04"]);
+        // The card stands for the picked flavour and release, in the same place.
+        let at = cards.iter().position(|id| id == "ubuntu-desktop@26.04");
+        w.pick("kubuntu-desktop@24.04");
         let now = ids(&w);
         assert_eq!(now.len(), cards.len());
-        assert_eq!(now.iter().position(|id| id == "kubuntu-26.04-desktop"), at);
+        assert_eq!(now.iter().position(|id| id == "kubuntu-desktop@24.04"), at);
+        // Switching flavour keeps the release where the flavour has it.
+        let k = w.catalog.get("kubuntu-desktop@24.04").unwrap();
+        assert!(
+            w.editions_in_group(k)
+                .iter()
+                .any(|e| e.id == "xubuntu-desktop@24.04")
+        );
         // A search finds flavours one by one.
-        w.search = "ubuntu".into();
-        assert_eq!(w.entries().len(), 11);
         w.search = "kubuntu".into();
-        assert_eq!(ids(&w), ["kubuntu-26.04-desktop"]);
+        assert_eq!(ids(&w), ["kubuntu-desktop@26.04", "kubuntu-desktop@24.04"]);
+    }
+
+    #[test]
+    fn releases_read_online_replace_the_known_ones() {
+        use hitch_core::releases::Release;
+        let mut w = wizard();
+        w.pick("ubuntu-desktop@24.04");
+        let mut found = std::collections::HashMap::new();
+        let rel = |v: &str, lts: bool| Release {
+            version: v.into(),
+            lts,
+            released: None,
+        };
+        found.insert(
+            "ubuntu-desktop".to_string(),
+            vec![rel("26.10", false), rel("26.04", true)],
+        );
+        w.set_catalog(catalog().expand(&found));
+        assert!(
+            w.catalog
+                .get("ubuntu-desktop@26.10")
+                .is_some_and(|e| !e.tested)
+        );
+        // 24.04 is gone from the list: the pick moves to the edition's newest LTS.
+        assert_eq!(w.picked.as_deref(), Some("ubuntu-desktop@26.04"));
+        let e = w.picked_entry().unwrap();
+        assert_eq!(e.download.as_ref().unwrap().prefix, "ubuntu-26.04");
+        assert_eq!(e.name, "Ubuntu 26.04 LTS");
     }
 
     #[test]
@@ -676,7 +790,7 @@ pub(crate) mod tests {
         let mut w = wizard();
         w.next();
         assert_eq!(w.screen, Screen::System, "nothing picked yet");
-        w.pick("ubuntu-26.04-desktop");
+        w.pick("ubuntu-desktop@26.04");
         w.next();
         assert_eq!(w.screen, Screen::Drives);
         w.next();
@@ -757,7 +871,7 @@ pub(crate) mod tests {
     #[test]
     fn plan_hashes_passwords_and_gives_each_drive_its_config() {
         let mut w = wizard();
-        w.pick("ubuntu-26.04-desktop");
+        w.pick("ubuntu-desktop@26.04");
         w.select_all_usb();
         w.hostname_base = "lab".into();
         w.accounts = Accounts::PerDrive;
@@ -788,7 +902,7 @@ pub(crate) mod tests {
     #[test]
     fn a_full_work_folder_blocks_options() {
         let mut w = wizard();
-        w.pick("ubuntu-26.04-desktop");
+        w.pick("ubuntu-desktop@26.04");
         w.select_all_usb();
         w.screen = Screen::Options;
         let need = w.work_needed().unwrap();

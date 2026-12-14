@@ -246,6 +246,104 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Which releases each catalog template offers now: the supported ones from the distros' own
+/// lists (endoflife.date where a distro has none), keeping those whose ISO is really there.
+/// Offline, a template keeps its `known` releases. Small requests only.
+pub async fn discover_releases(
+    base: hitch_core::Catalog,
+) -> std::collections::HashMap<String, Vec<hitch_core::releases::Release>> {
+    use hitch_core::releases::Release;
+    use std::collections::HashMap;
+    let mut out = HashMap::new();
+    let Ok(http) = client() else {
+        return out;
+    };
+    let get_text = async |url: String| -> Option<String> {
+        let r = http
+            .get(&url)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?;
+        r.text().await.ok()
+    };
+    let mut lists: HashMap<String, Option<String>> = HashMap::new();
+    for e in &base.entries {
+        if let Some(url) = e.releases.as_ref().and_then(|r| r.url.clone())
+            && !lists.contains_key(&url)
+        {
+            let text = get_text(url.clone()).await;
+            lists.insert(url, text);
+        }
+    }
+    let today = hitch_core::releases::today();
+    let mut checks = tokio::task::JoinSet::new();
+    for e in &base.entries {
+        let Some(src) = &e.releases else { continue };
+        let listed: Option<Vec<Release>> = src
+            .url
+            .as_ref()
+            .and_then(|u| lists.get(u).cloned().flatten())
+            .map(|t| src.parse(&t));
+        for r in src.offered(listed.as_deref(), &today) {
+            // The release's own download, as the expanded entry would have it.
+            let fill = |t: &str| t.replace("{version}", &r.version);
+            let probe = e.download.as_ref().map(|d| {
+                let mut d = d.clone();
+                d.sums = d.sums.as_deref().map(fill);
+                d.prefix = fill(&d.prefix);
+                d.suffix = fill(&d.suffix);
+                d.pop_api = d.pop_api.as_deref().map(fill);
+                d
+            });
+            let http = http.clone();
+            let id = e.id.clone();
+            checks.spawn(async move {
+                let there = match probe {
+                    None => true,
+                    Some(spec) => release_exists(&http, &spec).await,
+                };
+                (id, r, there)
+            });
+        }
+    }
+    let mut found: Vec<(String, Release, bool)> = Vec::new();
+    while let Some(Ok(x)) = checks.join_next().await {
+        found.push(x);
+    }
+    for (id, r, there) in found {
+        let list: &mut Vec<Release> = out.entry(id).or_default();
+        if there {
+            list.push(r);
+        }
+    }
+    out
+}
+
+/// Whether a release's ISO is there: its checksum list (or Pop!_OS's build answer) names one.
+/// Only a clear "not there" counts: on network trouble the release stays offered. (The real
+/// download checks the list's signature; this only decides what to list.)
+async fn release_exists(http: &reqwest::Client, spec: &DownloadSpec) -> bool {
+    let Ok(url) = spec.index_url() else {
+        return true;
+    };
+    let Ok(r) = http.get(url).timeout(Duration::from_secs(20)).send().await else {
+        return true;
+    };
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return false;
+    }
+    if !r.status().is_success() {
+        return true;
+    }
+    match r.text().await {
+        Ok(t) => spec.resolve(&t).is_ok(),
+        Err(_) => true,
+    }
+}
+
 /// Fetch the ISO named by the distro's checksum list (or API) into `work`, checking its
 /// SHA-256. A finished, checked ISO is kept and reused next time.
 async fn download(
@@ -681,7 +779,14 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs the network"]
     async fn catalog_downloads_resolve_online() {
-        let cat = hitch_core::Catalog::from_toml(crate::CATALOG).unwrap();
+        let base = hitch_core::Catalog::from_toml(crate::CATALOG).unwrap();
+        // Every release the distros list as supported, as the app would offer them.
+        let found = discover_releases(base.clone()).await;
+        for (id, rels) in &found {
+            let v: Vec<String> = rels.iter().map(|r| r.label()).collect();
+            println!("releases of {id}: {}", v.join(", "));
+        }
+        let cat = base.expand(&found);
         let http = client().unwrap();
         for e in &cat.entries {
             let Some(spec) = &e.download else { continue };
