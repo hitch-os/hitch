@@ -3,3 +3,6 @@
 *.service  text eol=lf
 *.toml     text eol=lf
 *.desktop  text eol=lf
+# Signed data and keys must stay byte for byte as published (no line-ending changes).
+crates/hitch-core/testdata/** -text
+assets/keys/*.asc            -text
