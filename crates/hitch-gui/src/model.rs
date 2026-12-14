@@ -161,10 +161,13 @@ impl Wizard {
     /// Use this ISO; if its name is one a catalog entry downloads, pick that entry (a Kubuntu
     /// ISO picks Kubuntu, whatever was picked before).
     pub fn use_iso(&mut self, path: std::path::PathBuf) {
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        // The name after the last separator of either kind (a Windows path seen elsewhere too).
+        let full = path.to_string_lossy().into_owned();
+        let name = full
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .to_string();
         if let Some(e) = self
             .catalog
             .entries
