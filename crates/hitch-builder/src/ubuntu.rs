@@ -976,6 +976,33 @@ fn install_from_iso(
     Ok((bootloader, lacking))
 }
 
+/// Remove the package lists the ISO's system came with. First-start setup offers language
+/// support that apt lists as available, and tries to download it even offline (it only asks
+/// whether a network exists); without lists nothing is listed. The first `apt update` (the
+/// updater runs one by itself) fetches fresh lists; these were out of date anyway.
+fn forget_package_lists(cx: &mut Ctx, root: &Path) {
+    let lists = join(root, "var/lib/apt/lists");
+    let Ok(names) = cx.host.read_dir(&lists) else {
+        return;
+    };
+    let mut gone = 0;
+    for f in names {
+        if f != "lock"
+            && f != "partial"
+            && f != "auxfiles"
+            && cx.host.remove_file(&join(&lists, &f)).is_ok()
+        {
+            gone += 1;
+        }
+    }
+    if gone > 0 {
+        cx.log(format!(
+            "removed {gone} out-of-date package lists, so first start does not try to download \
+             language support"
+        ));
+    }
+}
+
 /// Language support the ISO lacks, from the distro's own servers. Without it the system is
 /// only partly in its language, and its first-start setup tries to fetch it, even offline.
 /// Best effort: an offline build leaves that to the system.
@@ -1014,10 +1041,13 @@ fn fetch_language_support(cx: &mut Ctx, root: &Path, packs: &[String]) {
         .and_then(|_| cx.run(chroot(root, &install)));
     match result {
         Ok(_) => cx.log("language support installed"),
-        Err(e) => cx.log(format!(
-            "language support could not be fetched (offline?): {e:#}; the system offers to \
-             download it once it is online"
-        )),
+        Err(e) => {
+            cx.log(format!(
+                "language support could not be fetched (offline?): {e:#}; the system can add \
+                 it later from Settings"
+            ));
+            forget_package_lists(cx, root);
+        }
     }
     if let Some(text) = stash {
         let _ = cx.host.write_file(&cdrom, &text, 0o644);
@@ -1322,6 +1352,54 @@ mod tests {
             h.ran.is_empty(),
             "nothing runs before the arguments are checked"
         );
+    }
+
+    #[test]
+    fn offline_builds_leave_no_language_download_for_first_start() {
+        let mut h = host();
+        h.outputs.retain(|(p, _)| !p.contains("dpkg-query"));
+        h.answer(
+            "chroot /w/root dpkg-query",
+            "ii  bash\nii  casper\nii  shim-signed\nii  grub-efi-amd64-signed\n\
+             ii  language-pack-en\n",
+        );
+        h.answer(
+            "chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list \
+             -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames",
+            "bash\n",
+        );
+        h.fail_on = Some("chroot /w/root apt-get update".into());
+        let lists = "/w/root/var/lib/apt/lists";
+        h.file(
+            &format!("{lists}/archive.ubuntu.com_ubuntu_dists_resolute_main_binary-amd64_Packages"),
+            "",
+        );
+        h.file(
+            &format!("{lists}/archive.ubuntu.com_ubuntu_dists_resolute_InRelease"),
+            "",
+        );
+        h.file(&format!("{lists}/lock"), "");
+        h.dirs.insert(
+            lists.into(),
+            vec![
+                "archive.ubuntu.com_ubuntu_dists_resolute_InRelease".into(),
+                "archive.ubuntu.com_ubuntu_dists_resolute_main_binary-amd64_Packages".into(),
+                "lock".into(),
+                "partial".into(),
+            ],
+        );
+        let mut r = req();
+        r.lang = "de_DE".into();
+        let mut events = Vec::new();
+        build(&r, &mut h, &mut |e| events.push(e)).unwrap();
+        assert!(
+            !h.files
+                .keys()
+                .any(|k| k.starts_with(lists) && k.contains("archive.ubuntu.com"))
+        );
+        assert!(h.files.contains_key(&format!("{lists}/lock")));
+        assert!(events.iter().any(|e| matches!(e, BuildEvent::Log { line }
+            if line.starts_with("removed 2 out-of-date package lists"))));
     }
 
     #[test]
