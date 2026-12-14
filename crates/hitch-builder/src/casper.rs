@@ -195,9 +195,8 @@ pub fn select_layout(
                 return Err(LayoutError::MissingLayer(file));
             }
             layers.push(file);
-            let lang_file = format!("{base}.{lang}.squashfs");
-            if !lang.is_empty() && has(&lang_file) {
-                layers.push(lang_file);
+            if let Some(l) = lang_layer(&has, &base, lang) {
+                layers.push(l);
             }
         }
         return Ok(Layout {
@@ -240,9 +239,8 @@ pub fn select_layout(
         for i in 1..=parts.len() {
             let base = parts[..i].join(".");
             layers.push(format!("{base}.squashfs"));
-            let lang_file = format!("{base}.{lang}.squashfs");
-            if !lang.is_empty() && has(&lang_file) {
-                layers.push(lang_file);
+            if let Some(l) = lang_layer(&has, &base, lang) {
+                layers.push(l);
             }
         }
         return Ok(Layout {
@@ -252,6 +250,19 @@ pub fn select_layout(
         });
     }
     Err(LayoutError::NoSquashfs)
+}
+
+/// The language layer on top of `base`: `minimal.de.squashfs`; for a code with a script
+/// (`zh-hans`) the ISO may name it by the language alone (`minimal.zh.squashfs`).
+fn lang_layer(has: &impl Fn(&str) -> bool, base: &str, lang: &str) -> Option<String> {
+    if lang.is_empty() {
+        return None;
+    }
+    let short = lang.split('-').next().unwrap_or(lang);
+    [lang, short]
+        .into_iter()
+        .map(|l| format!("{base}.{l}.squashfs"))
+        .find(|f| has(f))
 }
 
 /// `fr`, `pt`, `zh-hans`: the last part of a language layer's name.
@@ -583,6 +594,18 @@ mod tests {
         );
         let l = select_layout(&files, None, None, "en").unwrap();
         assert_eq!(l.layers, ["minimal.squashfs", "minimal.standard.squashfs"]);
+        // Chinese layers are named by the language alone.
+        let mut zh = files.clone();
+        zh.push("minimal.zh.squashfs".into());
+        let l = select_layout(&zh, None, None, "zh-hans").unwrap();
+        assert_eq!(
+            l.layers,
+            [
+                "minimal.squashfs",
+                "minimal.zh.squashfs",
+                "minimal.standard.squashfs"
+            ]
+        );
         assert!(matches!(
             select_layout(&["vmlinuz".to_string()], None, None, "en"),
             Err(LayoutError::NoSquashfs)

@@ -102,6 +102,17 @@ pub fn grub_d_script() -> &'static str {
 }
 
 /// debconf answers, set before the GRUB packages are installed or upgraded.
+/// GNOME Initial Setup's vendor file. When a drive asks for its account on first start,
+/// Initial Setup runs twice on Ubuntu: to create the account, then Ubuntu's welcome at the
+/// first login. Ubuntu Pro and Location Services stay in the welcome only, and the language
+/// page goes: Hitch has set the language chosen in the app.
+pub fn gnome_initial_setup_vendor_conf() -> &'static str {
+    "# Written by Hitch.\n\
+     [pages]\n\
+     skip=language\n\
+     existing_user_only=ubuntu_pro;privacy\n"
+}
+
 pub fn debconf_selections() -> &'static str {
     "grub-efi-amd64 grub2/force_efi_extra_removable boolean true\n\
      grub-efi-amd64 grub2/update_nvram boolean false\n"

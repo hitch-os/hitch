@@ -598,6 +598,16 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         0o755,
     )?;
     cx.run(chroot(&root, &["debconf-set-selections"]).stdin(togo::debconf_selections()))?;
+    if cx
+        .host
+        .exists(&join(&root, "usr/libexec/gnome-initial-setup"))
+    {
+        cx.host.write_file(
+            &join(&root, "etc/gnome-initial-setup/vendor.conf"),
+            togo::gnome_initial_setup_vendor_conf(),
+            0o644,
+        )?;
+    }
     if let Some(k) = &req.keyboard {
         cx.log(format!("keyboard: {k}"));
         cx.host.write_file(
@@ -618,7 +628,24 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .copied()
         .filter(|p| !installed.contains(*p))
         .collect();
-    let packs = casper::language_packs_wanted(locale, &installed);
+    let mut packs = casper::language_packs_wanted(locale, &installed);
+    // What the system itself would fetch for this language on first start (GNOME Initial
+    // Setup runs check-language-support): taken from the ISO's pool now where it has it.
+    if cx
+        .host
+        .exists(&join(&root, "usr/bin/check-language-support"))
+    {
+        match cx.run(chroot(&root, &["check-language-support", "-l", lang])) {
+            Ok(out) => {
+                for p in out.split_whitespace() {
+                    if !installed.contains(p) && !packs.iter().any(|q| q == p) {
+                        packs.push(p.to_string());
+                    }
+                }
+            }
+            Err(e) => cx.log(format!("check-language-support failed: {e:#}")),
+        }
+    }
     let bootloader = if no_kernel || !missing.is_empty() || !packs.is_empty() {
         if missing.is_empty() && !no_kernel {
             cx.log("kernel and boot packages are already installed");
@@ -1299,6 +1326,45 @@ mod tests {
             .find(|(p, _)| p == "/w/root/etc/default/keyboard")
             .expect("keyboard written");
         assert!(kb.1.contains("XKBLAYOUT=\"de\""));
+        mounts_balanced(&h);
+    }
+
+    #[test]
+    fn first_start_setup_is_configured_and_its_language_support_preinstalled() {
+        let mut h = host();
+        h.outputs.retain(|(p, _)| !p.contains("dpkg-query"));
+        h.answer(
+            "chroot /w/root dpkg-query",
+            "ii  bash\nii  casper\nii  shim-signed\nii  grub-efi-amd64-signed\n",
+        );
+        h.file("/w/root/usr/libexec/gnome-initial-setup", "");
+        h.file("/w/root/usr/bin/check-language-support", "");
+        h.answer(
+            "chroot /w/root check-language-support -l en",
+            "hunspell-en-gb mythes-en-us\n",
+        );
+        h.answer(
+            "chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list \
+             -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames",
+            "hunspell-en-gb\nbash\n",
+        );
+        let mut events = Vec::new();
+        build(&req(), &mut h, &mut |e| events.push(e)).unwrap();
+
+        let vendor = h
+            .written
+            .iter()
+            .find(|(p, _)| p == "/w/root/etc/gnome-initial-setup/vendor.conf")
+            .expect("vendor.conf written");
+        assert!(vendor.1.contains("skip=language\n"));
+        assert!(vendor.1.contains("existing_user_only=ubuntu_pro;privacy\n"));
+        assert!(
+            h.ran
+                .iter()
+                .any(|l| l.ends_with("install -y --no-install-recommends hunspell-en-gb"))
+        );
+        assert!(events.iter().any(|e| matches!(e,
+            BuildEvent::Log { line } if line.starts_with("not on this ISO: mythes-en-us"))));
         mounts_balanced(&h);
     }
 
