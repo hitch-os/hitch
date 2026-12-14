@@ -336,7 +336,7 @@ jobs:
           xvfb-run -a env ICED_BACKEND=tiny-skia HITCH_NO_ANIMATIONS=1 HITCH_SHOTS=/tmp/deb-shots \
             timeout 60 /usr/bin/hitch-os
           ls -la /tmp/deb-shots
-          test -s /tmp/deb-shots/01-system.png
+          test -s /tmp/deb-shots/1-system.png
           sudo apt-get remove -y hitch
       - name: Smoke-test AppImage (run GUI headless)
         run: |
@@ -346,7 +346,7 @@ jobs:
           xvfb-run -a env ICED_BACKEND=tiny-skia HITCH_NO_ANIMATIONS=1 HITCH_SHOTS=/tmp/appimage-shots \
             timeout 60 "./$appimg" --appimage-extract-and-run
           ls -la /tmp/appimage-shots
-          test -s /tmp/appimage-shots/01-system.png
+          test -s /tmp/appimage-shots/1-system.png
       - name: Smoke-test .rpm on Fedora container
         run: |
           set -euxo pipefail
