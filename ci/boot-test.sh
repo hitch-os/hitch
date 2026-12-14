@@ -11,6 +11,10 @@
 #   zorin    18, ...                   Core | Lite | Education
 #   pop      26.04, 24.04              generic | nvidia | intel (24.04 only)
 #
+# HITCH_ACCOUNT=ask presets no account ("Ask on first start") and checks that the system's
+# own first start offers to create one. Desktops also get a screenshot (first-start.png) of
+# what the first start shows.
+#
 # BUILDER=vm builds in the builder VM (QEMU + Alpine, as on Windows) instead of natively;
 # GUEST must then name a static (musl) hitch-build for inside the VM.
 #
@@ -22,6 +26,8 @@ set -euo pipefail
 
 build_bin=$(realpath "$1")
 helper_bin=$(realpath "$2")
+probe_src=$(realpath "$(dirname "$0")/first-start-probe.sh")
+account=${HITCH_ACCOUNT:-preset}
 guest_bin=
 if [[ ${BUILDER:-native} == vm ]]; then
     guest_bin=$(realpath "${GUEST:?BUILDER=vm needs GUEST, a static hitch-build}")
@@ -129,10 +135,41 @@ fi
 # --- 3. What the writer does to each drive, with the helper's own code -----------------
 say "New GPT GUIDs and a first-boot config (hitch-helper personalize), a bigger drive"
 hash=$(openssl passwd -6 'hitch-ci-password')
-printf '%s\n' "hostname=hitch-ci" "username=ci" "password_hash=$hash" "admin=yes" \
-    "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
+if [[ $account == ask ]]; then
+    printf '%s\n' "hostname=hitch-ci" > firstboot.conf
+else
+    printf '%s\n' "hostname=hitch-ci" "username=ci" "password_hash=$hash" "admin=yes" \
+        "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
+fi
 "$helper_bin" personalize --image-file os.img --firstboot firstboot.conf | tee personalize.log
 grep -q '"event":"personalized"' personalize.log
+
+# Test image only: a service that reports, once the login screen is up, what the first
+# start shows (ci/first-start-probe.sh).
+say "Adding the first-start probe (test image only)"
+loop=$(sudo losetup --find --show --partscan os.img)
+mkdir -p mnt
+sudo mount "${loop}p2" mnt
+sudo install -D -m 755 "$probe_src" mnt/usr/lib/hitch/ci-first-start-probe
+sudo tee mnt/etc/systemd/system/hitch-ci-probe.service >/dev/null <<'UNIT'
+[Unit]
+Description=Hitch boot test: what the first start shows
+After=hitch-firstboot.service display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hitch/ci-first-start-probe
+StandardOutput=journal+console
+
+[Install]
+WantedBy=graphical.target
+UNIT
+sudo mkdir -p mnt/etc/systemd/system/graphical.target.wants
+sudo ln -sf /etc/systemd/system/hitch-ci-probe.service \
+    mnt/etc/systemd/system/graphical.target.wants/hitch-ci-probe.service
+sudo umount mnt
+sudo losetup -d "$loop"
+
 # The drive is bigger than the image: the backup GPT is no longer at the end.
 truncate -s +2G os.img
 
@@ -158,7 +195,7 @@ qemu-system-x86_64 \
     -drive if=none,id=stick,format=raw,file=os.img \
     -device usb-storage,drive=stick,removable=on \
     -nic user,model=virtio-net-pci \
-    -display none -monitor none -serial file:serial.log &
+    -vga std -display none -monitor unix:monitor.sock,server,nowait -serial file:serial.log &
 qemu=$!
 trap 'kill "$qemu" 2>/dev/null || true' EXIT
 
@@ -172,6 +209,24 @@ for ((i = 0; i < timeout_s; i += 5)); do
     fi
     kill -0 "$qemu" 2>/dev/null || { result=exited; break; }
 done
+# Desktops: wait for the probe's report on the first start, then take a screenshot.
+if [[ $result == finished && $flavour != *server* ]]; then
+    for ((i = 0; i < 360; i += 5)); do
+        grep -q 'hitch-ci: probe done' serial.log && break
+        kill -0 "$qemu" 2>/dev/null || break
+        sleep 5
+    done
+    python3 - <<'PY' || true
+import socket, time
+s = socket.socket(socket.AF_UNIX)
+s.connect("monitor.sock")
+s.sendall(b"screendump first-start.png -f png\n")
+time.sleep(3)
+s.close()
+PY
+    sleep 2
+    [[ -f first-start.png ]] && echo "screenshot: first-start.png"
+fi
 sleep 5
 kill "$qemu" 2>/dev/null || true
 
@@ -185,7 +240,12 @@ expect "hitch-firstboot: Secure Boot is $secure_boot" "Secure Boot was $secure_b
 expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
 expect "hitch-firstboot: fstab now uses this drive's PARTUUIDs" "fstab pinned to the new GUIDs"
 expect 'hitch-firstboot: growing ' "root partition grown"
-expect 'hitch-firstboot: creating user ci' "account created"
+if [[ $account == ask ]]; then
+    expect "hitch-firstboot: no account preset" "no account preset"
+    expect 'hitch-ci: first-account setup running' "the first start offers to create the account"
+else
+    expect 'hitch-firstboot: creating user ci' "account created"
+fi
 expect 'hitch-firstboot: removing .*firstboot.conf' "config with the hash removed"
 expect 'hitch-firstboot: (keeping the machine-id|creating a new machine-id)' "machine-id handled"
 if [[ -n ${HITCH_LANG:-} ]]; then
