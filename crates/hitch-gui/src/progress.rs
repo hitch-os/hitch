@@ -44,6 +44,8 @@ pub struct DriveProgress {
     pub total_bytes: u64,
     pub bytes_per_sec: u64,
     pub verified: bool,
+    /// Why this drive failed (the others go on: drives are written in parallel).
+    pub error: Option<String>,
 }
 
 impl DriveProgress {
@@ -137,6 +139,7 @@ impl Progress {
                     total_bytes: 0,
                     bytes_per_sec: 0,
                     verified: false,
+                    error: None,
                 })
                 .collect(),
             log: Vec::new(),
@@ -201,6 +204,10 @@ impl Progress {
             Event::Note(line) => self.log("hitch", line),
             Event::Failed(message) => self.fail(message),
             Event::Finished => {
+                let failed = self.drives.iter().filter(|d| d.error.is_some()).count();
+                if failed > 0 && self.error.is_none() {
+                    self.error = Some(format!("{failed} of {} drives failed", self.drives.len()));
+                }
                 self.finished = self.error.is_none();
                 self.ended = Some(Instant::now());
             }
@@ -271,10 +278,22 @@ impl Progress {
                 }
             }
             HelperEvent::Error { target, message } => {
+                // One drive failing stays with that drive; the job's error comes at the end.
                 if let Some(t) = &target
                     && let Some(d) = self.drive(t)
                 {
                     d.state = DriveState::Failed;
+                    d.error = Some(message.clone());
+                    self.log("error", format!("{t}: {message}"));
+                    return;
+                }
+                if self.drives.iter().any(|d| d.error.is_some()) {
+                    // The helper's own summary ("1 of 3 drives failed"): `detail` says more.
+                    self.log("error", &message);
+                    if self.error.is_none() {
+                        self.error = Some(message);
+                    }
+                    return;
                 }
                 self.fail(match target {
                     Some(t) => format!("{t}: {message}"),
@@ -344,6 +363,28 @@ impl Progress {
     }
 
     pub fn detail(&self) -> String {
+        let failed: Vec<&DriveProgress> =
+            self.drives.iter().filter(|d| d.error.is_some()).collect();
+        if self.error.is_some() && !failed.is_empty() {
+            let why: Vec<String> = failed
+                .iter()
+                .map(|d| format!("{}: {}", d.model, d.error.as_deref().unwrap_or_default()))
+                .collect();
+            let ready = self
+                .drives
+                .iter()
+                .filter(|d| d.state == DriveState::Done)
+                .count();
+            let rest = match ready {
+                0 => String::new(),
+                1 => " The other drive is ready to use.".into(),
+                n if n + failed.len() == self.drives.len() => {
+                    " The other drives are ready to use.".into()
+                }
+                n => format!(" {n} drives are ready to use."),
+            };
+            return format!("{}.{rest}", why.join(". "));
+        }
         if let Some(e) = &self.error {
             return e.clone();
         }
@@ -483,7 +524,45 @@ mod tests {
     }
 
     #[test]
-    fn errors_stop_the_job_and_mark_the_drive() {
+    fn a_failed_drive_does_not_stop_the_others() {
+        let mut p = progress();
+        p.apply(Event::Build(BuildEvent::Done {
+            image: "os.img".into(),
+            size_bytes: 1000,
+        }));
+        p.apply(Event::Helper(HelperEvent::Error {
+            target: Some("/dev/sdc".into()),
+            message: "could not unmount".into(),
+        }));
+        // The job goes on: the other drive is still being written.
+        assert_eq!(p.drives[1].state, DriveState::Failed);
+        assert_eq!(p.headline(), "Copying to your drives");
+        p.apply(written("/dev/sdb", Phase::Writing, 1000, 90_000_000));
+        p.apply(Event::Helper(HelperEvent::Finished {
+            target: "/dev/sdb".into(),
+            verified: true,
+        }));
+        p.apply(Event::Helper(HelperEvent::Personalized {
+            target: "/dev/sdb".into(),
+            disk_guid: "x".into(),
+            firstboot_conf: true,
+        }));
+        p.apply(Event::Helper(HelperEvent::Error {
+            target: None,
+            message: "1 of 2 drives failed".into(),
+        }));
+        p.apply(Event::Finished);
+        assert!(!p.finished);
+        assert_eq!(p.headline(), "Something went wrong");
+        let model = &p.drives[1].model;
+        assert_eq!(
+            p.detail(),
+            format!("{model}: could not unmount. The other drive is ready to use.")
+        );
+    }
+
+    #[test]
+    fn a_failed_drive_fails_the_job_even_without_a_summary() {
         let mut p = progress();
         p.apply(Event::Helper(HelperEvent::Error {
             target: Some("/dev/sdc".into()),
@@ -491,9 +570,19 @@ mod tests {
         }));
         p.apply(Event::Finished);
         assert!(!p.finished);
-        assert_eq!(p.drives[1].state, DriveState::Failed);
-        assert_eq!(p.headline(), "Something went wrong");
-        assert!(p.detail().contains("/dev/sdc: could not unmount"));
+        assert!(p.detail().contains("could not unmount"));
+    }
+
+    #[test]
+    fn errors_without_a_drive_stop_the_job() {
+        let mut p = progress();
+        p.apply(Event::Helper(HelperEvent::Error {
+            target: None,
+            message: "the image is missing".into(),
+        }));
+        p.apply(Event::Finished);
+        assert!(!p.finished);
+        assert_eq!(p.detail(), "the image is missing");
     }
 
     #[test]
