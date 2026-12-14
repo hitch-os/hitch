@@ -53,6 +53,63 @@ pub const LANGUAGES: &[Language] = &[
     l("繁體中文", "zh_TW", "us"),
 ];
 
+/// A keyboard layout to offer apart from the language's own (e.g. English with a German
+/// keyboard).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keyboard {
+    pub name: &'static str,
+    /// XKB layouts, as in [`Language::keyboard`].
+    pub layouts: &'static str,
+}
+
+impl std::fmt::Display for Keyboard {
+    /// "German keyboard": beside the language picker it must not read as a second language.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} keyboard", self.name)
+    }
+}
+
+const fn k(name: &'static str, layouts: &'static str) -> Keyboard {
+    Keyboard { name, layouts }
+}
+
+/// Keyboards offered, by name in English (layout names are what people look for).
+pub const KEYBOARDS: &[Keyboard] = &[
+    k("English (US)", "us"),
+    k("English (UK)", "gb"),
+    k("Arabic", "us,ara"),
+    k("Bangla", "us,bd"),
+    k("Belgian", "be"),
+    k("Canadian French", "ca"),
+    k("Czech", "cz"),
+    k("Danish", "dk"),
+    k("Finnish", "fi"),
+    k("French", "fr"),
+    k("German", "de"),
+    k("Greek", "us,gr"),
+    k("Hindi", "us,in"),
+    k("Hungarian", "hu"),
+    k("Italian", "it"),
+    k("Japanese", "jp"),
+    k("Korean", "kr"),
+    k("Norwegian", "no"),
+    k("Polish", "pl"),
+    k("Portuguese", "pt"),
+    k("Portuguese (Brazil)", "br"),
+    k("Russian", "us,ru"),
+    k("Spanish", "es"),
+    k("Spanish (Latin America)", "latam"),
+    k("Swedish", "se"),
+    k("Swiss", "ch"),
+    k("Turkish", "tr"),
+    k("Ukrainian", "us,ua"),
+];
+
+/// The listed keyboard with these layouts, if any.
+pub fn keyboard(layouts: &str) -> Option<Keyboard> {
+    KEYBOARDS.iter().copied().find(|k| k.layouts == layouts)
+}
+
 impl std::fmt::Display for Language {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.name)
@@ -139,6 +196,14 @@ mod tests {
         assert!(f.contains("grp:alt_shift_toggle"));
         assert!(f.ends_with("EndSection\n"));
         assert!(!x11_keyboard_file("de").contains("XkbOptions"));
+    }
+
+    #[test]
+    fn every_language_has_its_keyboard_listed() {
+        for l in LANGUAGES {
+            assert!(keyboard(l.keyboard).is_some(), "{}", l.keyboard);
+        }
+        assert!(KEYBOARDS.iter().all(|k| is_plain(k.layouts)));
     }
 
     #[test]

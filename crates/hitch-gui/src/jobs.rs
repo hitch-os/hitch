@@ -26,6 +26,8 @@ pub struct Job {
     /// (target, rendered firstboot.conf), in the order the drives were picked.
     pub targets: Vec<(String, String)>,
     pub language: hitch_core::lang::Language,
+    /// XKB layouts (the language's own unless another keyboard was picked).
+    pub keyboard: &'static str,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -144,7 +146,7 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         "--lang".into(),
         job.language.locale.into(),
         "--keyboard".into(),
-        job.language.keyboard.into(),
+        job.keyboard.into(),
     ]);
     let _ = tx
         .send(Event::Note(format!("building from {}", iso.display())))

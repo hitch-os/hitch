@@ -111,6 +111,8 @@ pub struct Wizard {
     pub show_passwords: bool,
     /// The system's language and keyboard.
     pub language: hitch_core::lang::Language,
+    /// A keyboard apart from the language's own; `None` follows the language.
+    pub keyboard: Option<hitch_core::lang::Keyboard>,
     /// The drives' time zone (this PC's by default).
     pub timezone: &'static str,
 }
@@ -220,6 +222,7 @@ impl Wizard {
             show_passwords: false,
             language: hitch_core::lang::LANGUAGES[0],
             timezone: "UTC",
+            keyboard: None,
         }
     }
 
@@ -327,6 +330,19 @@ impl Wizard {
     /// screen before the login screen: the system's setup cannot create the first account).
     pub fn system_asks_for_account(&self) -> bool {
         self.picked_entry().is_none_or(|e| e.setup_creates_account)
+    }
+
+    /// The keyboard the drives get: the one picked, else the language's.
+    pub fn keyboard(&self) -> hitch_core::lang::Keyboard {
+        self.keyboard
+            .or_else(|| hitch_core::lang::keyboard(self.language.keyboard))
+            .unwrap_or(hitch_core::lang::KEYBOARDS[0])
+    }
+
+    /// A new language brings its own keyboard (pick another after it if needed).
+    pub fn set_language(&mut self, l: hitch_core::lang::Language) {
+        self.language = l;
+        self.keyboard = None;
     }
 
     pub fn set_accounts(&mut self, a: Accounts) {
@@ -696,6 +712,20 @@ pub(crate) mod tests {
         w.use_iso("/isos/my-own-respin.iso".into());
         assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon@22.3"));
         assert!(matches!(w.source, Source::Iso(Some(_))));
+    }
+
+    #[test]
+    fn the_keyboard_follows_the_language_until_another_is_picked() {
+        use hitch_core::lang::{LANGUAGES, keyboard};
+        let mut w = wizard();
+        let de = *LANGUAGES.iter().find(|l| l.locale == "de_DE").unwrap();
+        w.set_language(de);
+        assert_eq!(w.keyboard().layouts, "de");
+        w.keyboard = keyboard("ch");
+        assert_eq!(w.keyboard().layouts, "ch");
+        // A new language brings its own keyboard again.
+        w.set_language(LANGUAGES[0]);
+        assert_eq!(w.keyboard().layouts, "us");
     }
 
     #[test]

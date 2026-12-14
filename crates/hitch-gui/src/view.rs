@@ -879,11 +879,21 @@ fn options(app: &App) -> E<'_> {
         .width(220)
         .style(style::pick)
         .menu_style(style::pick_menu),
-        text(format!(
-            "Keyboard: {}. Language support the ISO lacks is offered for download once the \
-             system is online.",
-            w.language.keyboard.replace(',', " + ")
-        ))
+        pick_list(
+            hitch_core::lang::KEYBOARDS,
+            Some(w.keyboard()),
+            Message::Keyboard
+        )
+        .text_size(13)
+        .padding([8, 12])
+        .width(220)
+        .style(style::pick)
+        .menu_style(style::pick_menu),
+        text(if w.keyboard().layouts.contains(',') {
+            "Alt+Shift switches between the layouts."
+        } else {
+            "The keyboard follows the language unless you pick another."
+        })
         .size(12)
         .color(MUTED)
     ]

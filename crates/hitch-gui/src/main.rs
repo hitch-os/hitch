@@ -81,6 +81,7 @@ pub enum Message {
     HostnameBase(String),
     Language(hitch_core::lang::Language),
     Timezone(&'static str),
+    Keyboard(hitch_core::lang::Keyboard),
     BackedUp(bool),
     Next,
     Back,
@@ -260,7 +261,8 @@ impl App {
                 }
             }
             Message::HostnameBase(s) => w.hostname_base = s,
-            Message::Language(l) => w.language = l,
+            Message::Language(l) => w.set_language(l),
+            Message::Keyboard(k) => w.keyboard = Some(k),
             Message::Timezone(z) => w.timezone = z,
             Message::GeneratePasswords => w.generate_passwords(),
             Message::ShowPasswords(b) => w.show_passwords = b,
@@ -407,6 +409,7 @@ impl App {
             work: self.work.clone(),
             targets,
             language: self.wizard.language,
+            keyboard: self.wizard.keyboard().layouts,
         };
         let hostnames = (1..=plan.targets.len())
             .map(|n| self.wizard.hostname_for(n))
