@@ -63,8 +63,9 @@ suffix = "-Core-64-bit.iso"
 
 [[entry]]
 id = "popos"
+group = "popos"
 setup_creates_account = false
-name = "Pop!_OS"
+name = "Pop!_OS (Intel/AMD graphics)"
 family = "casper"
 source = "iso"
 secure_boot = "must-be-off"
@@ -73,7 +74,22 @@ estimated_install_gb = 12
 homepage = "https://system76.com/pop/download/"
 
 [entry.download]
-pop_api = "https://api.pop-os.org/builds/24.04/intel"
+pop_api = "https://api.pop-os.org/builds/24.04/generic"
+
+[[entry]]
+id = "popos-nvidia"
+group = "popos"
+setup_creates_account = false
+name = "Pop!_OS (NVIDIA graphics)"
+family = "casper"
+source = "iso"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 13
+homepage = "https://system76.com/pop/download/"
+
+[entry.download]
+pop_api = "https://api.pop-os.org/builds/24.04/nvidia"
 
 [[entry]]
 id = "kubuntu-26.04-desktop"

@@ -373,6 +373,15 @@ fn system(app: &App) -> E<'_> {
     .into()
 }
 
+/// The chip on a card that stands for several entries: Ubuntu's flavours, Pop!_OS's
+/// versions for each kind of graphics.
+fn group_chip(e: &hitch_core::CatalogEntry, members: usize) -> String {
+    match e.group.as_deref() {
+        Some("ubuntu") => format!("{} flavours", members - 1),
+        _ => format!("{members} versions"),
+    }
+}
+
 /// One entry of the flavour picker.
 #[derive(Debug, Clone, PartialEq)]
 struct Flavour {
@@ -406,13 +415,9 @@ fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
     let flavours = app.wizard.group_of(e).len();
     if flavours > 1 && app.wizard.search.trim().is_empty() {
         chips = chips.push(
-            container(
-                text(format!("{} flavours", flavours - 1))
-                    .size(11)
-                    .font(MEDIUM),
-            )
-            .padding([3, 7])
-            .style(style::chip),
+            container(text(group_chip(e, flavours)).size(11).font(MEDIUM))
+                .padding([3, 7])
+                .style(style::chip),
         );
     }
     if e.support == hitch_core::Support::Experimental {

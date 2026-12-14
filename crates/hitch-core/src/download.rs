@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DownloadSpec {
     /// URL of a SHA-256 checksum list; the ISOs sit in the same folder.
@@ -161,6 +161,22 @@ pub fn parse_sums(text: &str) -> Vec<(String, String)> {
 impl DownloadSpec {
     /// Whether an ISO of this name is one this entry downloads (any version).
     pub fn names(&self, file: &str) -> bool {
+        if let Some(api) = &self.pop_api {
+            // ".../builds/24.04/nvidia" names pop-os_24.04_amd64_nvidia_29.iso; the older
+            // "intel" builds are the Intel/AMD ones that "generic" replaced.
+            let mut parts = api.trim_end_matches('/').rsplit('/');
+            let (Some(channel), Some(version)) = (parts.next(), parts.next()) else {
+                return false;
+            };
+            let mut channels = vec![channel];
+            if channel == "generic" {
+                channels.push("intel");
+            }
+            return channels.into_iter().any(|c| {
+                version_of(file, &format!("pop-os_{version}_amd64_{c}_"), ".iso")
+                    .is_some_and(|b| !b.is_empty())
+            });
+        }
         self.sums.is_some()
             && !self.prefix.is_empty()
             && version_of(file, &self.prefix, &self.suffix).is_some()
@@ -317,6 +333,21 @@ mod tests {
         );
         let names: Vec<String> = parse_sums(&text).into_iter().map(|(n, _)| n).collect();
         assert_eq!(names, ["a.iso", "b.iso", "c.iso"]);
+    }
+
+    #[test]
+    fn pop_iso_names_pick_their_variant() {
+        let spec = |c: &str| DownloadSpec {
+            pop_api: Some(format!("https://api.pop-os.org/builds/24.04/{c}")),
+            ..DownloadSpec::default()
+        };
+        assert!(spec("generic").names("pop-os_24.04_amd64_generic_22.iso"));
+        assert!(spec("generic").names("pop-os_24.04_amd64_intel_20.iso"));
+        assert!(!spec("generic").names("pop-os_24.04_amd64_nvidia_29.iso"));
+        assert!(spec("nvidia").names("pop-os_24.04_amd64_nvidia_29.iso"));
+        assert!(!spec("nvidia").names("pop-os_24.04_amd64_generic_29.iso"));
+        assert!(!spec("generic").names("pop-os_22.04_amd64_generic_9.iso"));
+        assert!(!spec("generic").names("pop-os_24.04_amd64_generic_.iso"));
     }
 
     #[test]
