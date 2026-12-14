@@ -110,7 +110,7 @@ pub fn gnome_initial_setup_vendor_conf() -> &'static str {
     "# Written by Hitch.\n\
      [pages]\n\
      skip=language\n\
-     existing_user_only=ubuntu_pro;privacy\n"
+     existing_user_only=ubuntu_pro;privacy;ubuntu-insights\n"
 }
 
 pub fn debconf_selections() -> &'static str {

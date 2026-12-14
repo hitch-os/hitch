@@ -650,7 +650,11 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         if missing.is_empty() && !no_kernel {
             cx.log("kernel and boot packages are already installed");
         }
-        install_from_iso(cx, &iso, &root, &missing, no_kernel, &packs)?
+        let (bootloader, lacking) = install_from_iso(cx, &iso, &root, &missing, no_kernel, &packs)?;
+        if !lacking.is_empty() {
+            fetch_language_support(cx, &root, &lacking);
+        }
+        bootloader
     } else {
         cx.log("kernel and boot packages are already installed");
         Bootloader::Signed
@@ -828,16 +832,15 @@ fn install_from_iso(
     pkgs: &[&str],
     kernel: bool,
     packs: &[String],
-) -> Result<Bootloader> {
+) -> Result<(Bootloader, Vec<String>)> {
     let dists = join(iso, "dists");
     if !cx.host.exists(&dists) || !cx.host.exists(&join(iso, "pool")) {
         if pkgs.is_empty() && !kernel {
             cx.log(format!(
-                "the ISO has no package pool for {}: the system offers to download its \
-                 language support once it is online",
+                "the ISO has no package pool for {}",
                 packs.join(", ")
             ));
-            return Ok(Bootloader::Signed);
+            return Ok((Bootloader::Signed, packs.to_vec()));
         }
         let mut lacks: Vec<&str> = pkgs.to_vec();
         if kernel {
@@ -938,6 +941,7 @@ fn install_from_iso(
         bootloader = Bootloader::Unsigned;
     }
 
+    let mut lacking = Vec::new();
     if !packs.is_empty() {
         let pool = cx.run(apt("apt-cache", &["pkgnames"]))?;
         let pool: BTreeSet<&str> = pool.lines().map(str::trim).collect();
@@ -946,11 +950,9 @@ fn install_from_iso(
             .cloned()
             .partition(|p| pool.contains(p.as_str()));
         if !lack.is_empty() {
-            cx.log(format!(
-                "not on this ISO: {} (the system offers to download them once it is online)",
-                lack.join(", ")
-            ));
+            cx.log(format!("not on this ISO: {}", lack.join(", ")));
         }
+        lacking = lack;
         if !have.is_empty() {
             cx.log(format!("installing language support: {}", have.join(", ")));
             if let Err(e) = cx.run(install(&have)) {
@@ -971,7 +973,58 @@ fn install_from_iso(
             }
         }
     }
-    Ok(bootloader)
+    Ok((bootloader, lacking))
+}
+
+/// Language support the ISO lacks, from the distro's own servers. Without it the system is
+/// only partly in its language, and its first-start setup tries to fetch it, even offline.
+/// Best effort: an offline build leaves that to the system.
+fn fetch_language_support(cx: &mut Ctx, root: &Path, packs: &[String]) {
+    cx.log(format!(
+        "fetching language support from the distro's servers: {}",
+        packs.join(", ")
+    ));
+    // Name lookups in the chroot: its resolv.conf usually points into /run, empty here.
+    let mut made = None;
+    if let Ok(Some(target)) = cx.host.read_link(&join(root, "etc/resolv.conf")) {
+        let path = if target.starts_with('/') {
+            join(root, &target)
+        } else {
+            join(&join(root, "etc"), &target)
+        };
+        if !cx.host.exists(&path)
+            && let Ok(Some(host)) = cx.host.read_to_string(Path::new("/etc/resolv.conf"))
+            && let Some(dir) = path.parent()
+            && cx.host.create_dir_all(dir).is_ok()
+            && cx.host.write_file(&path, &host, 0o644).is_ok()
+        {
+            made = Some(path);
+        }
+    }
+    // The install medium's source would fail the update; it goes in step 11 anyway.
+    let cdrom = join(root, CDROM_SOURCES);
+    let stash = cx.host.read_to_string(&cdrom).ok().flatten();
+    if stash.is_some() {
+        let _ = cx.host.remove_file(&cdrom);
+    }
+    let mut install = vec!["apt-get", "install", "-y", "--no-install-recommends"];
+    install.extend(packs.iter().map(String::as_str));
+    let result = cx
+        .run(chroot(root, &["apt-get", "update"]))
+        .and_then(|_| cx.run(chroot(root, &install)));
+    match result {
+        Ok(_) => cx.log("language support installed"),
+        Err(e) => cx.log(format!(
+            "language support could not be fetched (offline?): {e:#}; the system offers to \
+             download it once it is online"
+        )),
+    }
+    if let Some(text) = stash {
+        let _ = cx.host.write_file(&cdrom, &text, 0o644);
+    }
+    if let Some(p) = made {
+        let _ = cx.host.remove_file(&p);
+    }
 }
 
 #[cfg(test)]
@@ -1281,6 +1334,11 @@ mod tests {
              ii  language-pack-en\nii  language-pack-gnome-en\nii  libreoffice-core\n",
         );
         h.file("/w/root/usr/sbin/locale-gen", "");
+        h.links.insert(
+            "/w/root/etc/resolv.conf".into(),
+            "../run/systemd/resolve/stub-resolv.conf".into(),
+        );
+        h.file("/etc/resolv.conf", "nameserver 127.0.0.53\n");
         let apt = "chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list \
                    -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames";
         h.answer(
@@ -1312,6 +1370,23 @@ mod tests {
         assert!(
             logs.iter()
                 .any(|l| l.starts_with("not on this ISO: language-pack-gnome-de-base")),
+            "{logs:#?}"
+        );
+        // What the ISO lacks comes from the distro's servers, with name lookups working
+        // in the chroot; the files made for that are gone again.
+        let online = h
+            .position("chroot /w/root apt-get install -y --no-install-recommends language-pack-gnome-de-base")
+            .expect("missing packs fetched online");
+        assert!(h.position("chroot /w/root apt-get update").unwrap() < online);
+        let stub = "/w/root/etc/../run/systemd/resolve/stub-resolv.conf";
+        assert!(
+            h.written
+                .iter()
+                .any(|(p, t)| p == stub && t.contains("127.0.0.53"))
+        );
+        assert!(!h.files.contains_key(stub));
+        assert!(
+            logs.iter().any(|l| l == "language support installed"),
             "{logs:#?}"
         );
         let generated = h.position("chroot /w/root locale-gen de_DE.UTF-8").unwrap();
@@ -1357,7 +1432,11 @@ mod tests {
             .find(|(p, _)| p == "/w/root/etc/gnome-initial-setup/vendor.conf")
             .expect("vendor.conf written");
         assert!(vendor.1.contains("skip=language\n"));
-        assert!(vendor.1.contains("existing_user_only=ubuntu_pro;privacy\n"));
+        assert!(
+            vendor
+                .1
+                .contains("existing_user_only=ubuntu_pro;privacy;ubuntu-insights\n")
+        );
         assert!(
             h.ran
                 .iter()
