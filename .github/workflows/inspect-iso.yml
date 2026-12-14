@@ -1,0 +1,53 @@
+name: Inspect ISO
+
+# For development: download an official ISO (checked against the SHA256SUMS beside it), pull
+# a few paths out of its casper squashfs layers and run a script over them. Manual only.
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: ISO URL (a SHA256SUMS file must sit in the same folder)
+        default: https://releases.ubuntu.com/26.04/ubuntu-26.04.1-desktop-amd64.iso
+      paths:
+        description: Space-separated paths (globs) to extract from every layer
+        default: usr/share/gnome-initial-setup etc/gnome-initial-setup usr/libexec/gnome-initial-setup
+      script:
+        description: Shell run in the extracted tree (cwd = tree)
+        default: find . -maxdepth 4 | head -100
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch and check
+        env:
+          URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -qq squashfs-tools >/dev/null
+          name=${URL##*/}
+          curl -fsSL "${URL%/*}/SHA256SUMS" -o SUMS
+          curl -fL --retry 5 --retry-all-errors -s -o "$name" "$URL"
+          grep -E " \*?$name\$" SUMS | sha256sum -c -
+          mkdir iso && sudo mount -o loop,ro "$name" iso
+      - name: Extract
+        env:
+          PATHS: ${{ inputs.paths }}
+        run: |
+          set -uo pipefail
+          mkdir -p tree
+          for layer in iso/casper/*.squashfs; do
+              echo "== $layer"
+              # shellcheck disable=SC2086
+              sudo unsquashfs -f -q -d tree "$layer" $PATHS 2>&1 | tail -n 3 || true
+          done
+          sudo chown -R "$USER" tree
+      - name: Inspect
+        working-directory: tree
+        env:
+          SCRIPT: ${{ inputs.script }}
+        run: bash -c "$SCRIPT"
