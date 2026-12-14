@@ -38,6 +38,14 @@ pub struct CatalogEntry {
     /// Where "Download for me" fetches the ISO from (the distro's own servers).
     #[serde(default)]
     pub download: Option<crate::download::DownloadSpec>,
+    /// The system's own first-start setup can create the first account (GNOME Initial
+    /// Setup can; Pop!_OS's cannot). When not, Hitch asks for the account up front.
+    #[serde(default = "yes")]
+    pub setup_creates_account: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -695,6 +695,9 @@ fn options(app: &App) -> E<'_> {
 
     let mut acct_tabs = Row::new().spacing(0);
     for (a, label) in Accounts::ALL {
+        if a == Accounts::AskOnFirstBoot && !w.can_ask_on_first_boot() {
+            continue; // this system's own setup cannot create the account
+        }
         acct_tabs = acct_tabs.push(
             button(
                 text(label)
@@ -875,6 +878,20 @@ fn options(app: &App) -> E<'_> {
         .spacing(6)
     ];
 
+    let mut account_section = column![acct_tabs].spacing(10);
+    if !w.can_ask_on_first_boot()
+        && let Some(e) = w.picked_entry()
+    {
+        account_section = account_section.push(
+            text(format!(
+                "{}'s own first-start setup can't create the first account, so it is set here.",
+                split_name(&e.name).0
+            ))
+            .size(13)
+            .color(MUTED),
+        );
+    }
+    let account_section = account_section.push(account_body);
     let body = column![
         column![
             text(context_line(app)).size(13).font(MEDIUM).color(TEAL),
@@ -886,7 +903,7 @@ fn options(app: &App) -> E<'_> {
         .spacing(6),
         section("INSTALL MODE", mode),
         section("LANGUAGE", language),
-        section("USER ACCOUNT", column![acct_tabs, account_body].spacing(10)),
+        section("USER ACCOUNT", account_section),
         section(
             "ADVANCED",
             container(advanced).padding([12, 16]).style(style::panel)

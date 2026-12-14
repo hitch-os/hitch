@@ -63,6 +63,7 @@ suffix = "-Core-64-bit.iso"
 
 [[entry]]
 id = "popos"
+setup_creates_account = false
 name = "Pop!_OS"
 family = "casper"
 source = "iso"

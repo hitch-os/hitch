@@ -175,6 +175,7 @@ impl Wizard {
             .find(|e| e.download.as_ref().is_some_and(|d| d.names(&name)))
         {
             self.picked = Some(e.id.clone());
+            self.fit_accounts();
         }
         self.source = Source::Iso(Some(path));
     }
@@ -250,9 +251,28 @@ impl Wizard {
         self.picked.as_deref().and_then(|id| self.catalog.get(id))
     }
 
+    /// Whether "Ask on first start" works for the picked system (its own setup must be able
+    /// to create the first account).
+    pub fn can_ask_on_first_boot(&self) -> bool {
+        self.picked_entry().is_none_or(|e| e.setup_creates_account)
+    }
+
+    /// Leave "Ask on first start" when the picked system cannot do it.
+    fn fit_accounts(&mut self) {
+        if self.accounts == Accounts::AskOnFirstBoot && !self.can_ask_on_first_boot() {
+            self.accounts = Accounts::SameForAll;
+        }
+    }
+
+    pub fn set_accounts(&mut self, a: Accounts) {
+        self.accounts = a;
+        self.fit_accounts();
+    }
+
     pub fn pick(&mut self, id: &str) {
         if self.catalog.get(id).is_some() {
             self.picked = Some(id.to_string());
+            self.fit_accounts();
             // Windows To Go, and systems without a download source, need the user's ISO.
             if !self.can_download() && self.source == Source::Download {
                 self.source = Source::Iso(None);
@@ -610,6 +630,22 @@ pub(crate) mod tests {
         w.use_iso("/isos/my-own-respin.iso".into());
         assert_eq!(w.picked.as_deref(), Some("linuxmint-cinnamon"));
         assert!(matches!(w.source, Source::Iso(Some(_))));
+    }
+
+    #[test]
+    fn systems_whose_setup_cannot_make_the_account_get_one_up_front() {
+        let mut w = wizard();
+        assert_eq!(w.accounts, Accounts::AskOnFirstBoot);
+        w.pick("popos");
+        assert!(!w.can_ask_on_first_boot());
+        assert_eq!(w.accounts, Accounts::SameForAll);
+        w.set_accounts(Accounts::AskOnFirstBoot);
+        assert_eq!(w.accounts, Accounts::SameForAll);
+        w.set_accounts(Accounts::PerDrive);
+        assert_eq!(w.accounts, Accounts::PerDrive);
+        w.pick("ubuntu-26.04-desktop");
+        w.set_accounts(Accounts::AskOnFirstBoot);
+        assert_eq!(w.accounts, Accounts::AskOnFirstBoot);
     }
 
     #[test]

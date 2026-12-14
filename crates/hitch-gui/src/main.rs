@@ -219,7 +219,7 @@ impl App {
             Message::ToggleDrive(id) => w.toggle(&id),
             Message::SelectAllUsb => w.select_all_usb(),
             Message::Mode(m) => w.mode = m,
-            Message::Accounts(a) => w.accounts = a,
+            Message::Accounts(a) => w.set_accounts(a),
             Message::Username(s) => w.username = s,
             Message::Password(s) => w.password = s,
             Message::ForceChange(b) => w.force_change = b,
