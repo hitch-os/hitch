@@ -34,15 +34,19 @@ and a portable drive boots on any UEFI PC.
 
 ## Systems
 
-| System | Editions | Status |
+| System | Editions | Boot-tested (2026-12-14) |
 |---|---|---|
-| Ubuntu | Desktop, Server | boot-tested (24.04, 26.04) |
-| Ubuntu flavours | Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Budgie, Studio, Unity, Cinnamon, Edubuntu, Kylin | boot-tested |
-| Linux Mint | Cinnamon, MATE, Xfce | boot-tested (22.3 Cinnamon) |
-| Zorin OS | Core | boot-tested (18) |
-| Pop!_OS | Intel/AMD, NVIDIA | boot-tested (24.04; Secure Boot must be off) |
+| Ubuntu | Desktop, Server | 26.04, 24.04 |
+| Ubuntu flavours | Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Budgie, Studio, Unity, Cinnamon, Edubuntu, Kylin | 26.04 (MATE: 24.04); Xubuntu and Budgie also 24.04 |
+| Linux Mint | Cinnamon, MATE, Xfce | 22.3 |
+| Zorin OS | Core | 18 |
+| Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (Secure Boot must be off) |
 | Fedora, CachyOS, NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
+
+Each boot test builds from the official ISO, boots it as a USB stick in a fresh UEFI PC
+(Secure Boot on where the system supports it) and checks the first start, in a language other
+than English, and that an account can be created there.
 
 Releases not boot-tested yet are offered but marked "Untested" in the app.
 
