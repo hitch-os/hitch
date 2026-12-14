@@ -126,7 +126,7 @@ case $distro in
         torrent="$base/$iso.torrent"
         ;;
     fedora)
-        release=${release:-44} flavour=${flavour:-Workstation}
+        release=${release:-45} flavour=${flavour:-Workstation}
         # Support Workstation, KDE, Spins (Xfce, Cinnamon, COSMIC, ...), and all Labs.
         case $flavour in
             Workstation) dir="fedora/linux/releases/$release/Workstation/x86_64/iso"; prefix="Fedora-Workstation-Live-$release-" ;;

@@ -72,7 +72,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = ["44"]
 
 [[entry]]
@@ -95,7 +95,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -118,7 +118,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -141,7 +141,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -164,7 +164,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -187,7 +187,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -210,7 +210,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -233,7 +233,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -256,7 +256,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -279,7 +279,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -302,7 +302,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -325,7 +325,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -348,7 +348,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -371,7 +371,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -395,7 +395,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = ["44"]
 
 [[entry]]
@@ -418,7 +418,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -441,7 +441,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -464,7 +464,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -487,7 +487,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -510,7 +510,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -533,7 +533,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
@@ -556,7 +556,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["44", "43"]
+known = ["45", "44"]
 tested = []
 
 [[entry]]
