@@ -127,11 +127,18 @@ case $distro in
         ;;
     fedora)
         release=${release:-44} flavour=${flavour:-Workstation}
+        # Support Workstation, KDE, Spins (Xfce, Cinnamon, COSMIC, ...), and Labs (Security).
+        case $flavour in
+            Workstation) dir="fedora/linux/releases/$release/Workstation/x86_64/iso"; prefix="Fedora-Workstation-Live-$release-" ;;
+            KDE)         dir="fedora/linux/releases/$release/KDE/x86_64/iso"; prefix="Fedora-KDE-Desktop-Live-$release-" ;;
+            Security)    dir="alt/releases/$release/Labs/x86_64/iso"; prefix="Fedora-Security-Live-$release-" ;;
+            *)           dir="fedora/linux/releases/$release/Spins/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
+        esac
         # Fedora's AWS CloudFront mirror is fast and reliable on GitHub Actions runners.
-        base="https://d2lzkl7pfhq30w.cloudfront.net/pub/fedora/linux/releases/$release/$flavour/x86_64/iso"
+        base="https://d2lzkl7pfhq30w.cloudfront.net/pub/$dir"
         sums_file=$(curl -fsSL "$base/" | grep -oE 'Fedora-[A-Za-z0-9._-]+-CHECKSUM' | head -n1)
         curl -fsSL "$base/$sums_file" -o SUMS
-        iso=$(grep -oE "Fedora-$flavour-Live-$release-[0-9.]+\.x86_64\.iso" SUMS | sort -V | tail -n1)
+        iso=$(grep -oE "${prefix}[0-9.]+\.x86_64\.iso" SUMS | sort -V | tail -n1)
         # Convert BSD-style `SHA256 (file) = hash` to GNU `hash  file` for sha256sum -c.
         awk -F'[()= ]+' '/^SHA256 \(/ { print $3 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
         ;;

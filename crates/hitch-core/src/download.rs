@@ -26,6 +26,9 @@ pub struct DownloadSpec {
     /// Pop!_OS publishes builds through an API that answers with the URL and checksum.
     #[serde(default)]
     pub pop_api: Option<String>,
+    /// Fedora publishes current releases (URL + SHA-256) in `https://fedoraproject.org/releases.json`.
+    #[serde(default)]
+    pub fedora_api: Option<String>,
     /// The key (see [`KEYS`]) whose detached signature, at `sums` + `sig_ext` (default `.gpg`),
     /// the checksum list must carry.
     #[serde(default)]
@@ -113,6 +116,7 @@ impl DownloadSpec {
         let url = self
             .pop_api
             .as_deref()
+            .or(self.fedora_api.as_deref())
             .or(self.sums.as_deref())
             .ok_or(DownloadError::NoSource)?;
         https(url)?;
@@ -123,6 +127,8 @@ impl DownloadSpec {
     pub fn resolve(&self, index: &str) -> Result<IsoFile, DownloadError> {
         let iso = if self.pop_api.is_some() {
             pop_build(index)?
+        } else if self.fedora_api.is_some() {
+            fedora_build(index, &self.prefix, &self.suffixes())?
         } else {
             let sums = self.sums.as_deref().ok_or(DownloadError::NoSource)?;
             let (name, sha256) =
@@ -190,7 +196,7 @@ impl DownloadSpec {
                     .is_some_and(|b| !b.is_empty())
             });
         }
-        self.sums.is_some()
+        (self.sums.is_some() || self.fedora_api.is_some())
             && !self.prefix.is_empty()
             && self
                 .suffixes()
@@ -255,6 +261,53 @@ pub fn pop_build(json: &str) -> Result<IsoFile, DownloadError> {
         name,
         url: b.url,
         sha256: b.sha_sum.to_lowercase(),
+    })
+}
+
+fn fedora_build(json: &str, prefix: &str, suffixes: &[&str]) -> Result<IsoFile, DownloadError> {
+    #[derive(Deserialize)]
+    struct Entry {
+        #[serde(default)]
+        arch: String,
+        #[serde(default)]
+        link: String,
+        #[serde(default)]
+        sha256: String,
+    }
+    let entries: Vec<Entry> =
+        serde_json::from_str(json).map_err(|e| DownloadError::BadApi(e.to_string()))?;
+    let mut best: Option<(Vec<u64>, IsoFile)> = None;
+    for e in entries {
+        if e.arch != "x86_64" || !is_sha256(&e.sha256) {
+            continue;
+        }
+        let Some(name) = e.link.rsplit('/').next().filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let Some(ver) = suffixes.iter().find_map(|s| version_of(name, prefix, s)) else {
+            continue;
+        };
+        let key: Vec<u64> = ver
+            .split('.')
+            .filter(|p| !p.is_empty())
+            .filter_map(|p| p.parse().ok())
+            .collect();
+        if best.as_ref().is_none_or(|(k, _)| key > *k) {
+            best = Some((
+                key,
+                IsoFile {
+                    name: name.to_string(),
+                    url: e.link,
+                    sha256: e.sha256.to_lowercase(),
+                },
+            ));
+        }
+    }
+    best.map(|(_, iso)| iso).ok_or_else(|| {
+        DownloadError::NoMatch(format!(
+            "{prefix}*{}",
+            suffixes.first().copied().unwrap_or("")
+        ))
     })
 }
 

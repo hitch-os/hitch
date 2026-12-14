@@ -29,13 +29,348 @@ tested = ["26.10", "26.04", "24.04", "22.04"]
 
 [[entry]]
 id = "fedora-workstation"
-name = "Fedora Workstation"
+group = "fedora"
+name = "Fedora {version} Workstation"
+setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "supported"
+support = "experimental"
 estimated_install_gb = 10
 homepage = "https://fedoraproject.org/workstation/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Workstation-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-kde"
+group = "fedora"
+name = "Fedora {version} KDE Plasma"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 11
+homepage = "https://fedoraproject.org/kde/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-KDE-Desktop-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-xfce"
+group = "fedora"
+name = "Fedora {version} Xfce"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/xfce/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Xfce-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-cinnamon"
+group = "fedora"
+name = "Fedora {version} Cinnamon"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/cinnamon/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Cinnamon-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-mate"
+group = "fedora"
+name = "Fedora {version} MATE-Compiz"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/mate/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-MATE_Compiz-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-lxqt"
+group = "fedora"
+name = "Fedora {version} LXQt"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/lxqt/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-LXQt-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-lxde"
+group = "fedora"
+name = "Fedora {version} LXDE"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/lxde/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-LXDE-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-budgie"
+group = "fedora"
+name = "Fedora {version} Budgie"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/budgie/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Budgie-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-cosmic"
+group = "fedora"
+name = "Fedora {version} COSMIC"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/cosmic/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-COSMIC-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-sway"
+group = "fedora"
+name = "Fedora {version} Sway"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/sway/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Sway-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-i3"
+group = "fedora"
+name = "Fedora {version} i3"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/i3/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-i3-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-miraclewm"
+group = "fedora"
+name = "Fedora {version} MiracleWM"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/miraclewm/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-MiracleWM-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-soas"
+group = "fedora"
+name = "Fedora {version} SoaS"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/soas/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-SoaS-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-kde-mobile"
+group = "fedora"
+name = "Fedora {version} KDE Mobile"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/kde-mobile/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-KDE-Mobile-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-security"
+group = "fedora"
+name = "Fedora {version} Security Lab"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 11
+homepage = "https://fedoraproject.org/labs/security/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Security-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
 
 [[entry]]
 id = "linuxmint-cinnamon"

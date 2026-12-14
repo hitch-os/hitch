@@ -203,10 +203,12 @@ fn build_root(req: &FedoraBuild, cx: &mut Ctx) -> Result<Built> {
         bail!("LiveOS/squashfs.img does not contain a Linux root filesystem");
     }
 
+    // EROFS reports compressed st_blocks to plain `du`; `--apparent-size` gives the real
+    // uncompressed bytes needed on ext4.
     let used = parse_du_value(
         &cx.run(
             Cmd::new("du")
-                .args(["-s", "--block-size=1"])
+                .args(["-s", "--apparent-size", "--block-size=1"])
                 .arg(&source_root),
         )?,
     )?;
@@ -924,7 +926,10 @@ mod tests {
             "/w/root/boot/grub2/grub.cfg",
             "set root='hd0,gpt2'\nsearch --no-floppy --fs-uuid --set=root 1111-2222\nlinux /boot/vmlinuz-6.19 ${hitch_root}\n",
         );
-        h.answer("du -s --block-size=1", "6000000000\t/w/layer\n");
+        h.answer(
+            "du -s --apparent-size --block-size=1",
+            "6000000000\t/w/layer\n",
+        );
         h.answer("du -s --inodes", "250000\t/w/layer\n");
         h.answer("losetup --find", "/dev/loop5\n");
         let root_str = Path::new("/w").join("root").display().to_string();

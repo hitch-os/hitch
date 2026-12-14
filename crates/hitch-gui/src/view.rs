@@ -541,7 +541,7 @@ fn linux_columns<'a>(
                 }
             }
             Family::FedoraLive | Family::Atomic => {
-                if e.edition_id() == "fedora-workstation" {
+                if e.group.as_deref() == Some("fedora") || e.edition_id() == "fedora-workstation" {
                     cols[1].insert(0, e);
                 } else {
                     cols[1].push(e);
