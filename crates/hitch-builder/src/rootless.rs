@@ -206,27 +206,33 @@ pub fn grub_install_stand_in() -> &'static str {
 }
 
 /// A shell script, run in the chroot, that does what `grub-install --removable` and
-/// `grub-install --bootloader-id=ubuntu` do for this image: shim + signed GRUB (or a plain
+/// `grub-install --bootloader-id=<id>` do for this image: shim + signed GRUB (or a plain
 /// GRUB image with Secure Boot off) on the EFI partition, GRUB's modules, font and
 /// translations in /boot/grub.
 pub fn esp_install_script(signed: bool, fs_uuid: &str) -> String {
+    esp_install_script_for("ubuntu", signed, fs_uuid)
+}
+
+/// Like [`esp_install_script`], with an explicit `--bootloader-id` directory under `EFI/`
+/// (e.g. `"ubuntu"` for casper ISOs, `"debian"` for Debian Live ISOs).
+pub fn esp_install_script_for(bootloader_id: &str, signed: bool, fs_uuid: &str) -> String {
     let stub = esp_stub_cfg(fs_uuid);
-    let mut s = String::from(
+    let mut s = format!(
         "set -eu\n\
          efi=/boot/efi/EFI\n\
-         mkdir -p \"$efi/BOOT\" \"$efi/ubuntu\" /boot/grub/fonts /boot/grub/locale\n\
+         mkdir -p \"$efi/BOOT\" \"$efi/{bootloader_id}\" /boot/grub/fonts /boot/grub/locale\n\
          if [ -d /usr/lib/grub/x86_64-efi ]; then\n\
          \x20 mkdir -p /boot/grub/x86_64-efi\n\
          \x20 find /usr/lib/grub/x86_64-efi -maxdepth 1 -type f \\( -name '*.mod' -o -name '*.lst' \\) \
-         -exec cp {} /boot/grub/x86_64-efi/ \\;\n\
+         -exec cp {{}} /boot/grub/x86_64-efi/ \\;\n\
          fi\n\
          if [ -e /usr/share/grub/unicode.pf2 ]; then cp /usr/share/grub/unicode.pf2 /boot/grub/fonts/; fi\n\
          for mo in /usr/share/locale/*/LC_MESSAGES/grub.mo; do\n\
          \x20 [ -e \"$mo\" ] || continue\n\
-         \x20 l=${mo#/usr/share/locale/}\n\
-         \x20 cp \"$mo\" \"/boot/grub/locale/${l%%/*}.mo\"\n\
+         \x20 l=${{mo#/usr/share/locale/}}\n\
+         \x20 cp \"$mo\" \"/boot/grub/locale/${{l%%/*}}.mo\"\n\
          done\n\
-         [ -e /boot/grub/grubenv ] || grub-editenv /boot/grub/grubenv create\n",
+         [ -e /boot/grub/grubenv ] || grub-editenv /boot/grub/grubenv create\n"
     );
     if signed {
         s.push_str(&format!(
@@ -236,12 +242,12 @@ pub fn esp_install_script(signed: bool, fs_uuid: &str) -> String {
              mm=$(first /usr/lib/shim/mmx64.efi.signed /usr/lib/shim/mmx64.efi) || mm=\n\
              cp \"$shim\" \"$efi/BOOT/BOOTX64.EFI\"\n\
              cp \"$grub\" \"$efi/BOOT/grubx64.efi\"\n\
-             cp \"$shim\" \"$efi/ubuntu/shimx64.efi\"\n\
-             cp \"$grub\" \"$efi/ubuntu/grubx64.efi\"\n\
-             if [ -n \"$mm\" ]; then cp \"$mm\" \"$efi/BOOT/mmx64.efi\"; cp \"$mm\" \"$efi/ubuntu/mmx64.efi\"; fi\n\
-             if [ -e /usr/lib/shim/BOOTX64.CSV ]; then cp /usr/lib/shim/BOOTX64.CSV \"$efi/ubuntu/\"; fi\n\
+             cp \"$shim\" \"$efi/{bootloader_id}/shimx64.efi\"\n\
+             cp \"$grub\" \"$efi/{bootloader_id}/grubx64.efi\"\n\
+             if [ -n \"$mm\" ]; then cp \"$mm\" \"$efi/BOOT/mmx64.efi\"; cp \"$mm\" \"$efi/{bootloader_id}/mmx64.efi\"; fi\n\
+             if [ -e /usr/lib/shim/BOOTX64.CSV ]; then cp /usr/lib/shim/BOOTX64.CSV \"$efi/{bootloader_id}/\"; fi\n\
              cat > \"$efi/BOOT/grub.cfg\" <<'HITCH'\n{stub}HITCH\n\
-             cp \"$efi/BOOT/grub.cfg\" \"$efi/ubuntu/grub.cfg\"\n"
+             cp \"$efi/BOOT/grub.cfg\" \"$efi/{bootloader_id}/grub.cfg\"\n"
         ));
     } else {
         // What grub-install builds without Secure Boot: GRUB with the search built in.
@@ -254,7 +260,7 @@ pub fn esp_install_script(signed: bool, fs_uuid: &str) -> String {
             "cat > /tmp/hitch-load.cfg <<'HITCH'\n{load}\nHITCH\n\
              grub-mkimage -O x86_64-efi -d /usr/lib/grub/x86_64-efi -c /tmp/hitch-load.cfg \
              -p /boot/grub -o \"$efi/BOOT/BOOTX64.EFI\" part_gpt ext2 search_fs_uuid\n\
-             cp \"$efi/BOOT/BOOTX64.EFI\" \"$efi/ubuntu/grubx64.efi\"\n\
+             cp \"$efi/BOOT/BOOTX64.EFI\" \"$efi/{bootloader_id}/grubx64.efi\"\n\
              rm -f /tmp/hitch-load.cfg\n"
         ));
     }
@@ -537,6 +543,9 @@ lrwxrwxrwx 0/0                    7 2024-04-24 12:00 squashfs-root/bin -> usr/bi
         assert!(!plain.contains("configfile"));
         assert!(plain.contains("grub-mkimage -O x86_64-efi"));
         assert!(!plain.contains("shim"));
+        let debian = esp_install_script_for("debian", true, u);
+        assert!(debian.contains("$efi/debian/shimx64.efi"));
+        assert!(debian.contains("$efi/debian/grub.cfg"));
     }
 
     #[test]

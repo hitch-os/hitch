@@ -84,21 +84,30 @@ pub fn valid_kernel_arg(a: &str) -> bool {
 }
 
 /// The kernel to install from an ISO's pool: the newest HWE kernel if there is one (what
-/// Ubuntu's own installer picks), else the plain generic kernel.
+/// Ubuntu's own installer picks), else the plain generic/lowlatency kernel, else Debian's
+/// `linux-image-amd64`.
 pub fn pick_kernel_package(names: &[String]) -> Option<String> {
     // Generic first; Ubuntu Studio's pool may carry only the low-latency kernel.
-    ["generic", "lowlatency"].iter().find_map(|flavour| {
-        let hwe_prefix = format!("linux-{flavour}-hwe-");
-        let mut hwe: Vec<&String> = names
-            .iter()
-            .filter(|n| n.starts_with(&hwe_prefix) && !n.ends_with("-edge"))
-            .collect();
-        hwe.sort();
-        let plain = format!("linux-{flavour}");
-        hwe.last()
-            .map(|s| s.to_string())
-            .or_else(|| names.iter().find(|n| **n == plain).cloned())
-    })
+    ["generic", "lowlatency"]
+        .iter()
+        .find_map(|flavour| {
+            let hwe_prefix = format!("linux-{flavour}-hwe-");
+            let mut hwe: Vec<&String> = names
+                .iter()
+                .filter(|n| n.starts_with(&hwe_prefix) && !n.ends_with("-edge"))
+                .collect();
+            hwe.sort();
+            let plain = format!("linux-{flavour}");
+            hwe.last()
+                .map(|s| s.to_string())
+                .or_else(|| names.iter().find(|n| **n == plain).cloned())
+        })
+        .or_else(|| {
+            names
+                .iter()
+                .find(|n| n.as_str() == "linux-image-amd64")
+                .cloned()
+        })
 }
 
 #[cfg(test)]
@@ -112,6 +121,14 @@ fn a_low_latency_kernel_is_taken_when_there_is_no_generic_one() {
     assert_eq!(
         pick_kernel_package(&names(&["linux-lowlatency-hwe-24.04", "linux-lowlatency"])).as_deref(),
         Some("linux-lowlatency-hwe-24.04")
+    );
+    assert_eq!(
+        pick_kernel_package(&names(&[
+            "linux-image-6.12.117+deb13-amd64",
+            "linux-image-amd64"
+        ]))
+        .as_deref(),
+        Some("linux-image-amd64")
     );
     assert_eq!(pick_kernel_package(&names(&["linux-firmware"])), None);
 }

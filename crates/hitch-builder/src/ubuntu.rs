@@ -395,9 +395,38 @@ fn chroot(root: &Path, args: &[&str]) -> Cmd {
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
 }
 
+/// Which kind of apt/dpkg live ISO is being built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveKind {
+    /// Ubuntu, its flavours, Linux Mint, Zorin OS, Pop!_OS (`casper/`).
+    Casper,
+    /// Debian Live, Kali Linux, LMDE (`live/filesystem.squashfs`).
+    DebianLive,
+}
+
+impl LiveKind {
+    fn bootloader_id(self) -> &'static str {
+        match self {
+            LiveKind::Casper => "ubuntu",
+            LiveKind::DebianLive => "debian",
+        }
+    }
+}
+
 /// Build the image. On failure everything is unmounted and the partial image is removed.
 pub fn build(
     req: &UbuntuBuild,
+    host: &mut dyn Host,
+    emit: &mut dyn FnMut(BuildEvent),
+) -> Result<Built> {
+    build_with_kind(req, LiveKind::Casper, host, emit)
+}
+
+/// Build a casper or Debian Live image. On failure everything is unmounted and the partial
+/// image is removed.
+pub(crate) fn build_with_kind(
+    req: &UbuntuBuild,
+    kind: LiveKind,
     host: &mut dyn Host,
     emit: &mut dyn FnMut(BuildEvent),
 ) -> Result<Built> {
@@ -408,7 +437,7 @@ pub fn build(
         step: 0,
         steps: if req.rootless { rootless::STEPS } else { STEPS },
     };
-    match build_inner(req, &mut cx) {
+    match build_inner(req, kind, &mut cx) {
         Ok(b) => Ok(b),
         Err(e) => {
             let Ctx {
@@ -468,7 +497,7 @@ fn sgdisk_cmd(target: &str) -> Cmd {
         .arg(target)
 }
 
-fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
+fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built> {
     if req.rootless && req.out_device {
         bail!("rootless builds write to an image file, not a block device");
     }
@@ -516,22 +545,36 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .host
         .read_to_string(&join(&iso, ".disk/info"))?
         .and_then(|t| IsoInfo::parse(&t));
-    let system = info
-        .as_ref()
-        .map(|i| i.name.clone())
-        .unwrap_or_else(|| "unknown casper system".into());
+    let system = info.as_ref().map(|i| i.name.clone()).unwrap_or_else(|| {
+        match kind {
+            LiveKind::Casper => "unknown casper system",
+            LiveKind::DebianLive => "unknown Debian Live system",
+        }
+        .into()
+    });
     if let Some(arch) = info.as_ref().and_then(|i| i.arch.as_deref())
         && arch != "amd64"
     {
         bail!("{system} is built for {arch}; Hitch builds amd64 systems only for now");
     }
-    let casper_dir = find_casper_dir(cx.host, &iso)?;
-    let files = cx.host.read_dir(&casper_dir)?;
-    let sources = cx
-        .host
-        .read_to_string(&join(&casper_dir, "install-sources.yaml"))?;
+    let live_dir = match kind {
+        LiveKind::Casper => find_casper_dir(cx.host, &iso)?,
+        LiveKind::DebianLive => find_live_dir(cx.host, &iso)?,
+    };
+    let files = cx.host.read_dir(&live_dir)?;
+    let sources = match kind {
+        LiveKind::Casper => cx
+            .host
+            .read_to_string(&join(&live_dir, "install-sources.yaml"))?,
+        LiveKind::DebianLive => None,
+    };
     let layout = casper::select_layout(&files, sources.as_deref(), req.source.as_deref(), lang)
-        .map_err(|e| anyhow!("{e}"))?;
+        .map_err(|e| match (kind, &e) {
+            (LiveKind::DebianLive, casper::LayoutError::NoSquashfs) => {
+                anyhow!("no installable squashfs found in the ISO's live folder")
+            }
+            _ => anyhow!("{e}"),
+        })?;
     cx.log(format!("{system}: layers {}", layout.layers.join(" + ")));
 
     enum Target {
@@ -552,12 +595,16 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         cx.step();
         cx.host.create_dir_all(&root)?;
         let iso_prefix = format!("{}/", s(&iso).trim_end_matches('/'));
-        let casper_rel = s(&casper_dir)
+        let default_rel = match kind {
+            LiveKind::Casper => "casper",
+            LiveKind::DebianLive => "live",
+        };
+        let live_rel = s(&live_dir)
             .strip_prefix(&iso_prefix)
-            .unwrap_or("casper")
+            .unwrap_or(default_rel)
             .to_string();
         for (i, layer) in layout.layers.iter().enumerate() {
-            let want = format!("{casper_rel}/{layer}");
+            let want = format!("{live_rel}/{layer}");
             let iso_layer = iso_layers
                 .iter()
                 .find(|l| l.path == want)
@@ -665,7 +712,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
                     "squashfs",
                     "-o",
                     "loop,ro",
-                    &s(&join(&casper_dir, layer)),
+                    &s(&join(&live_dir, layer)),
                 ],
                 &dir,
             )?;
@@ -771,12 +818,13 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     // 5. Remove the live session.
     cx.step();
     let (installed, protected) = dpkg_status(cx, &root)?;
-    let mut remove: BTreeSet<String> = casper::LIVE_ONLY_PACKAGES
-        .iter()
-        .map(|p| p.to_string())
-        .collect();
+    let live_packages = match kind {
+        LiveKind::Casper => casper::LIVE_ONLY_PACKAGES,
+        LiveKind::DebianLive => crate::debian::LIVE_ONLY_PACKAGES,
+    };
+    let mut remove: BTreeSet<String> = live_packages.iter().map(|p| p.to_string()).collect();
     if let Some(m) = &layout.manifest_remove
-        && let Some(text) = cx.host.read_to_string(&join(&casper_dir, m))?
+        && let Some(text) = cx.host.read_to_string(&join(&live_dir, m))?
     {
         remove.extend(casper::parse_manifest_remove(&text));
     }
@@ -790,7 +838,10 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     } else {
         purge(cx, &root, &remove)?;
     }
-    cx.host.remove_file(&join(&root, "etc/casper.conf"))?;
+    match kind {
+        LiveKind::Casper => cx.host.remove_file(&join(&root, "etc/casper.conf"))?,
+        LiveKind::DebianLive => cx.host.remove_file(&join(&root, "etc/live/config.conf"))?,
+    }
 
     // 6. Portable setup.
     cx.step();
@@ -833,11 +884,18 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .host
         .exists(&join(&root, "usr/libexec/gnome-initial-setup"))
     {
+        let vendor_conf = match kind {
+            LiveKind::Casper => togo::gnome_initial_setup_vendor_conf(),
+            LiveKind::DebianLive => crate::debian::gnome_initial_setup_vendor_conf(),
+        };
         cx.host.write_file(
             &join(&root, "etc/gnome-initial-setup/vendor.conf"),
-            togo::gnome_initial_setup_vendor_conf(),
+            vendor_conf,
             0o644,
         )?;
+    }
+    if kind == LiveKind::DebianLive {
+        strip_live_apt_sources(cx, &root)?;
     }
     if let Some(k) = &req.keyboard {
         cx.log(format!("keyboard: {k}"));
@@ -864,12 +922,16 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .copied()
         .filter(|p| !installed.contains(*p))
         .collect();
-    let mut packs = casper::language_packs_wanted(locale, &installed);
+    let mut packs = match kind {
+        LiveKind::Casper => casper::language_packs_wanted(locale, &installed),
+        LiveKind::DebianLive => crate::debian::language_packs_wanted(locale, &installed),
+    };
     // What the system itself would fetch for this language on first start (GNOME Initial
     // Setup runs check-language-support): taken from the ISO's pool now where it has it.
-    if cx
-        .host
-        .exists(&join(&root, "usr/bin/check-language-support"))
+    if kind == LiveKind::Casper
+        && cx
+            .host
+            .exists(&join(&root, "usr/bin/check-language-support"))
     {
         match cx.run(chroot(&root, &["check-language-support", "-l", lang])) {
             Ok(out) => {
@@ -895,27 +957,33 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         cx.log("kernel and boot packages are already installed");
         Bootloader::Signed
     };
-    set_locale(cx, &root, locale)?;
+    set_locale(cx, &root, locale, kind)?;
 
     // 8. Initramfs with generic drivers, for every installed kernel.
     cx.step();
     let mut kernels = kernels_in(cx.host, &boot)?;
     if kernels.is_empty() {
-        // 22.04 and 24.04's single-squashfs ISOs keep the kernel package installed but its
-        // file stripped (it sits on the ISO as casper/vmlinuz), so apt has nothing to do.
-        // With the modules of exactly one kernel present, that is the same kernel.
+        // 22.04 and 24.04's single-squashfs ISOs (and some Debian Live images) keep the
+        // kernel package installed with its file stripped (it sits on the ISO under
+        // casper/vmlinuz or live/vmlinuz*). With the modules of exactly one kernel present,
+        // that is the same kernel.
         let modules = cx.host.read_dir(&join(&root, "lib/modules"))?;
-        let casper_kernel = join(&iso, "casper/vmlinuz");
-        if let [k] = modules.as_slice()
-            && cx.host.exists(&casper_kernel)
-        {
-            cx.log(format!(
-                "the kernel {k} is installed without its file; taking it from the ISO"
-            ));
-            cx.run(
-                Cmd::new("cp").args([s(&casper_kernel), s(&join(&boot, &format!("vmlinuz-{k}")))]),
-            )?;
-            kernels = vec![k.clone()];
+        if let [k] = modules.as_slice() {
+            let iso_kernel = [
+                join(&live_dir, &format!("vmlinuz-{k}")),
+                join(&live_dir, "vmlinuz"),
+            ]
+            .into_iter()
+            .find(|p| cx.host.exists(p));
+            if let Some(iso_kernel) = iso_kernel {
+                cx.log(format!(
+                    "the kernel {k} is installed without its file; taking it from the ISO"
+                ));
+                cx.run(
+                    Cmd::new("cp").args([s(&iso_kernel), s(&join(&boot, &format!("vmlinuz-{k}")))]),
+                )?;
+                kernels = vec![k.clone()];
+            }
         }
     }
     if kernels.is_empty() {
@@ -948,9 +1016,15 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     if bootloader == Bootloader::Unsigned {
         cx.log("this system has no signed bootloader: PCs need Secure Boot off to start it");
     }
+    let bootloader_id = kind.bootloader_id();
+    let bootloader_id_flag = format!("--bootloader-id={bootloader_id}");
     match &target {
         Target::Rootless { fs_uuid, .. } => {
-            let script = rootless::esp_install_script(bootloader == Bootloader::Signed, fs_uuid);
+            let script = rootless::esp_install_script_for(
+                bootloader_id,
+                bootloader == Bootloader::Signed,
+                fs_uuid,
+            );
             cx.run(chroot(&root, &["sh", "-c", &script]))?;
         }
         Target::Loop { .. } => {
@@ -958,7 +1032,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
                 Bootloader::Signed => "--uefi-secure-boot",
                 Bootloader::Unsigned => "--no-uefi-secure-boot",
             };
-            for extra in [&["--bootloader-id=ubuntu"][..], &["--removable"][..]] {
+            for extra in [&[bootloader_id_flag.as_str()][..], &["--removable"][..]] {
                 let mut args = vec![
                     "grub-install",
                     "--target=x86_64-efi",
@@ -1177,6 +1251,37 @@ fn find_casper_dir(host: &mut dyn Host, iso: &Path) -> Result<PathBuf> {
     bail!("this ISO has no casper folder; it is not an Ubuntu-style live ISO")
 }
 
+/// The Debian Live folder: `live/` containing `*.squashfs` (Debian, Kali Linux, LMDE).
+fn find_live_dir(host: &mut dyn Host, iso: &Path) -> Result<PathBuf> {
+    for name in host.read_dir(iso)? {
+        if name != "live" {
+            continue;
+        }
+        let dir = join(iso, &name);
+        if let Ok(files) = host.read_dir(&dir)
+            && files.iter().any(|f| f.ends_with(".squashfs"))
+        {
+            return Ok(dir);
+        }
+    }
+    bail!("this ISO has no live folder; it is not a Debian Live ISO")
+}
+
+/// Strip `file:/run/live/medium` / `cdrom:` entries from Debian Live's apt sources.
+fn strip_live_apt_sources(cx: &mut Ctx, root: &Path) -> Result<()> {
+    let sources_list = join(root, "etc/apt/sources.list");
+    if let Some(text) = cx.host.read_to_string(&sources_list)? {
+        let (clean, removed) = crate::debian::strip_live_apt_sources(&text);
+        if removed > 0 {
+            cx.log(format!(
+                "removed {removed} install-medium source line(s) from /etc/apt/sources.list"
+            ));
+            cx.host.write_file(&sources_list, &clean, 0o644)?;
+        }
+    }
+    Ok(())
+}
+
 /// Kernel versions with a `vmlinuz-<version>` in /boot.
 fn kernels_in(host: &mut dyn Host, boot: &Path) -> Result<Vec<String>> {
     Ok(host
@@ -1218,14 +1323,26 @@ fn dpkg_status(cx: &mut Ctx, root: &Path) -> Result<(BTreeSet<String>, BTreeSet<
 /// Install packages offline from the ISO's signed package pool, plus a kernel when
 /// `kernel` is set (the ISO's own choice: an HWE kernel if it has one).
 /// The system locale: generated, and set as the default.
-fn set_locale(cx: &mut Ctx, root: &Path, locale: &str) -> Result<()> {
+fn set_locale(cx: &mut Ctx, root: &Path, locale: &str, kind: LiveKind) -> Result<()> {
     if !cx.host.exists(&join(root, "usr/sbin/locale-gen")) {
         cx.log("this system has no locale-gen: its language setting is kept");
         return Ok(());
     }
     let utf8 = format!("{locale}.UTF-8");
     cx.log(format!("language: {utf8}"));
-    cx.run(chroot(root, &["locale-gen", &utf8]))?;
+    match kind {
+        LiveKind::Casper => {
+            cx.run(chroot(root, &["locale-gen", &utf8]))?;
+        }
+        LiveKind::DebianLive => {
+            // Debian's locale-gen reads /etc/locale.gen and does not take locale arguments.
+            let gen_path = join(root, "etc/locale.gen");
+            let current = cx.host.read_to_string(&gen_path)?.unwrap_or_default();
+            let updated = crate::debian::enable_locale_in_gen(&current, &utf8);
+            cx.host.write_file(&gen_path, &updated, 0o644)?;
+            cx.run(chroot(root, &["locale-gen"]))?;
+        }
+    }
     cx.run(chroot(root, &["update-locale", &format!("LANG={utf8}")]))?;
     Ok(())
 }

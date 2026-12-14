@@ -68,7 +68,16 @@ while IFS= read -r arg; do
     set -- "$@" "$arg"
 done </mnt/hitch/job
 
+builder=ubuntu
+if [ -r /mnt/hitch/builder ]; then
+    IFS= read -r builder </mnt/hitch/builder
+fi
+case "$builder" in
+    ubuntu|debian) ;;
+    *) fail "unknown builder: $builder" ;;
+esac
+
 log_event "builder VM: building"
 mkdir -p /tmp/hitch-work
-hitch-build ubuntu --iso "$iso" --out "$out" --force --work /tmp/hitch-work "$@" >"$events"
+hitch-build "$builder" --iso "$iso" --out "$out" --force --work /tmp/hitch-work "$@" >"$events"
 finish $?

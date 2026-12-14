@@ -60,7 +60,9 @@ pub struct VmBuild {
     pub out: PathBuf,
     /// For the config disk and logs.
     pub work: PathBuf,
-    /// Arguments for the guest's `hitch-build ubuntu`, after the ISO and output.
+    /// Which `hitch-build` subcommand to run inside the guest (`"ubuntu"` or `"debian"`).
+    pub builder: String,
+    /// Arguments for the guest's `hitch-build <builder>`, after the ISO and output.
     pub args: Vec<String>,
     pub memory_mib: u32,
     pub cpus: u32,
@@ -234,6 +236,7 @@ pub fn write_config_disk(b: &VmBuild, path: &Path) -> Result<()> {
     let guest = std::fs::read(&b.guest)
         .with_context(|| format!("reading the guest builder {}", b.guest.display()))?;
     put("hitch-build", &guest)?;
+    put("builder", format!("{}\n", b.builder).as_bytes())?;
     put("job", job_file(&b.args)?.as_bytes())?;
     put(
         "repositories",
@@ -633,6 +636,7 @@ mod tests {
             iso: "/isos/my,ubuntu.iso".into(),
             out: "/w/os.img".into(),
             work: "/w".into(),
+            builder: "ubuntu".into(),
             args: vec!["--lang".into(), "en".into()],
             memory_mib: 4096,
             cpus: 4,
@@ -712,6 +716,13 @@ mod tests {
             .read_to_string(&mut job)
             .unwrap();
         assert_eq!(job, "--lang\nen\n");
+        let mut builder = String::new();
+        fs.root_dir()
+            .open_file("builder")
+            .unwrap()
+            .read_to_string(&mut builder)
+            .unwrap();
+        assert_eq!(builder, "ubuntu\n");
         let mut repos = String::new();
         fs.root_dir()
             .open_file("repositories")

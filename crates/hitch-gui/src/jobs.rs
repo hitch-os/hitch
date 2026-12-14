@@ -103,9 +103,20 @@ fn is_root() -> bool {
         .unwrap_or(false)
 }
 
+fn builder_subcommand(family: Family) -> Option<&'static str> {
+    match family {
+        Family::Casper => Some("ubuntu"),
+        Family::DebianLive => Some("debian"),
+        _ => None,
+    }
+}
+
 async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String> {
-    if job.family != Family::Casper {
-        return Err("Hitch can build Ubuntu, Linux Mint, Zorin OS and Pop!_OS so far.".into());
+    if builder_subcommand(job.family).is_none() {
+        return Err(
+            "Hitch can build Ubuntu, Linux Mint, Zorin OS, Pop!_OS, Debian and Kali Linux so far."
+                .into(),
+        );
     }
     std::fs::create_dir_all(&job.work).map_err(|e| format!("{}: {e}", job.work.display()))?;
     let downloaded;
@@ -225,9 +236,13 @@ async fn build_image(
     image: &Path,
     tx: &mut mpsc::Sender<Event>,
 ) -> Result<(), String> {
-    // On Linux the builder runs natively (as root); elsewhere in the builder VM.
+    let builder_cmd = builder_subcommand(job.family).ok_or_else(|| {
+        "Hitch can build Ubuntu, Linux Mint, Zorin OS, Pop!_OS, Debian and Kali Linux so far."
+            .to_string()
+    })?;
+    // On Linux the builder runs natively (rootless or as root); elsewhere in the builder VM.
     let mut build = if cfg!(target_os = "linux") {
-        vec!["ubuntu".to_string()]
+        vec![builder_cmd.to_string()]
     } else {
         let _ = tx
             .send(Event::Note(
@@ -237,6 +252,8 @@ async fn build_image(
         let alpine = alpine_iso(&job.work, tx).await?;
         vec![
             "vm".to_string(),
+            "--builder".into(),
+            builder_cmd.into(),
             "--alpine-iso".into(),
             alpine.display().to_string(),
         ]
@@ -1026,6 +1043,14 @@ mod tests {
         assert_eq!(reusable(&serde_json::json!({}), &key, 42, now), None);
         assert!(image_key(&dir.join("missing.iso"), &builder, "en_US", "us").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn builder_subcommand_maps_supported_families() {
+        assert_eq!(builder_subcommand(Family::Casper), Some("ubuntu"));
+        assert_eq!(builder_subcommand(Family::DebianLive), Some("debian"));
+        assert_eq!(builder_subcommand(Family::FedoraLive), None);
+        assert_eq!(builder_subcommand(Family::Arch), None);
     }
 
     #[test]

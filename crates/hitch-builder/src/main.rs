@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use hitch_builder::debian::{self, DebianBuild};
 use hitch_builder::rootless;
 use hitch_builder::ubuntu::{self, UbuntuBuild};
 use hitch_core::protocol::BuildEvent;
@@ -52,8 +53,38 @@ enum Cmd {
         #[arg(long, hide = true)]
         in_userns: bool,
     },
+    /// Debian Live, Kali Linux, LMDE and other `live/filesystem.squashfs` ISOs.
+    Debian {
+        /// The live ISO, from the distro's own site.
+        #[arg(long)]
+        iso: PathBuf,
+        /// The image to create.
+        #[arg(long)]
+        out: PathBuf,
+        /// Replace `--out` if it exists.
+        #[arg(long)]
+        force: bool,
+        /// The system's language: a locale such as de_DE, or a bare code (en, de).
+        #[arg(long, default_value = "en")]
+        lang: String,
+        /// Keyboard layouts (XKB), e.g. de or us,ru. Default: the ISO's own setting.
+        #[arg(long)]
+        keyboard: Option<String>,
+        /// Folder for mount points (default: a new one in the temp folder).
+        #[arg(long)]
+        work: Option<PathBuf>,
+        /// Extra kernel argument, e.g. console=ttyS0,115200. Repeat for several.
+        #[arg(long = "kernel-arg")]
+        kernel_args: Vec<String>,
+        /// Internal: already running inside the user namespace created by `unshare`.
+        #[arg(long, hide = true)]
+        in_userns: bool,
+    },
     /// Build in the builder VM (QEMU + Alpine Linux): for Windows, or Linux without root.
     Vm {
+        /// Which builder to run inside the VM (`ubuntu` or `debian`).
+        #[arg(long, default_value = "ubuntu")]
+        builder: String,
         /// Alpine's virt ISO (alpine-virt-<version>-x86_64.iso), from alpinelinux.org.
         #[arg(long)]
         alpine_iso: PathBuf,
@@ -117,6 +148,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.cmd {
         Cmd::Vm {
+            builder,
             alpine_iso,
             guest,
             qemu,
@@ -131,6 +163,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
             memory,
         } => {
             use hitch_builder::vm;
+            if !matches!(builder.as_str(), "ubuntu" | "debian") {
+                bail!("unknown VM builder {builder:?}; expected \"ubuntu\" or \"debian\"");
+            }
             if !iso.is_file() {
                 bail!("{} is not a file", iso.display());
             }
@@ -194,6 +229,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 iso: plain(std::fs::canonicalize(&iso)?),
                 out,
                 work: work.clone(),
+                builder,
                 args,
                 memory_mib: memory,
                 cpus,
@@ -250,6 +286,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     return Ok(ExitCode::from(rootless::UNAVAILABLE_EXIT));
                 }
                 let code = reexec_in_userns(
+                    "ubuntu",
                     &iso,
                     &out,
                     force,
@@ -276,6 +313,85 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             let mut host = hitch_builder::host::System;
             let result = ubuntu::build(&req, &mut host, &mut emit);
+            remove_empty_dirs(&work);
+            let built = result?;
+            emit(BuildEvent::Done {
+                image: built.image.display().to_string(),
+                size_bytes: built.size_bytes,
+            });
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Debian {
+            iso,
+            out,
+            force,
+            lang,
+            keyboard,
+            work,
+            kernel_args,
+            in_userns,
+        } => {
+            if !cfg!(target_os = "linux") {
+                bail!(
+                    "the native builder needs a Linux host; Windows builds will use the builder VM"
+                );
+            }
+            if !iso.is_file() && !is_block_device(&iso) {
+                bail!("{} is not a file", iso.display());
+            }
+            let out_device = is_block_device(&out);
+            if out.exists() && !force {
+                bail!("{} exists; pass --force to replace it", out.display());
+            }
+            let iso = std::fs::canonicalize(&iso)?;
+            let out = absolute(&out)?;
+            let work = match work {
+                Some(w) => absolute(&w)?,
+                None => std::env::temp_dir().join(format!("hitch-build-{}", std::process::id())),
+            };
+            std::fs::create_dir_all(&work)?;
+            let work = std::fs::canonicalize(&work)?;
+
+            let euid = effective_uid();
+            if in_userns {
+                if euid != "0" {
+                    bail!("--in-userns requires UID 0 inside the user namespace");
+                }
+            } else if euid != "0" {
+                if let Err(reason) = check_rootless_host(&work, &euid) {
+                    remove_empty_dirs(&work);
+                    emit(BuildEvent::Error {
+                        message: format!("rootless build unavailable: {reason}"),
+                    });
+                    return Ok(ExitCode::from(rootless::UNAVAILABLE_EXIT));
+                }
+                let code = reexec_in_userns(
+                    "debian",
+                    &iso,
+                    &out,
+                    force,
+                    None,
+                    &lang,
+                    keyboard.as_deref(),
+                    &work,
+                    &kernel_args,
+                )?;
+                remove_empty_dirs(&work);
+                return Ok(code);
+            }
+
+            let req = DebianBuild {
+                iso,
+                out,
+                work: work.clone(),
+                lang,
+                keyboard,
+                kernel_args,
+                out_device,
+                rootless: in_userns,
+            };
+            let mut host = hitch_builder::host::System;
+            let result = debian::build(&req, &mut host, &mut emit);
             remove_empty_dirs(&work);
             let built = result?;
             emit(BuildEvent::Done {
@@ -392,6 +508,7 @@ fn check_rootless_host(work: &std::path::Path, uid: &str) -> Result<()> {
 
 #[allow(clippy::too_many_arguments)]
 fn reexec_in_userns(
+    subcmd: &str,
     iso: &std::path::Path,
     out: &std::path::Path,
     force: bool,
@@ -416,7 +533,7 @@ fn reexec_in_userns(
         "--",
     ])
     .arg(exe)
-    .args(["ubuntu", "--in-userns"])
+    .args([subcmd, "--in-userns"])
     .arg("--iso")
     .arg(iso)
     .arg("--out")
