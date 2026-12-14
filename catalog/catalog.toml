@@ -415,11 +415,12 @@ tested = ["44"]
 id = "fedora-design-suite"
 group = "fedora"
 name = "Fedora {version} Design Suite"
+# Boot test (account=ask, 2026-12-14, run 49390031593): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 12
 homepage = "https://fedoraproject.org/labs/design-suite/download"
 
@@ -432,17 +433,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-games"
 group = "fedora"
 name = "Fedora {version} Games"
+# Boot test (account=ask, 2026-12-14, run 49390042761): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 16
 homepage = "https://fedoraproject.org/labs/games/download"
 
@@ -455,17 +457,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-jam"
 group = "fedora"
 name = "Fedora {version} Jam"
+# Boot test (account=ask, 2026-12-14, run 49390053536): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 14
 homepage = "https://fedoraproject.org/labs/jam/download"
 
@@ -478,17 +481,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-scientific"
 group = "fedora"
 name = "Fedora {version} Scientific"
+# Boot test (account=ask, 2026-12-14, run 49390062684): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 14
 homepage = "https://fedoraproject.org/labs/scientific/download"
 
@@ -501,17 +505,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-astronomy"
 group = "fedora"
 name = "Fedora {version} Astronomy"
+# Boot test (account=ask, 2026-12-14, run 49390074375): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 14
 homepage = "https://fedoraproject.org/labs/astronomy/download"
 
@@ -524,17 +529,18 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-python-classroom"
 group = "fedora"
 name = "Fedora {version} Python Classroom"
+# Boot test (account=ask, 2026-12-14, run 49390085819): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 12
 homepage = "https://fedoraproject.org/labs/python-classroom/download"
 
@@ -547,7 +553,7 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["45"]
 
 [[entry]]
 id = "fedora-robotics"
@@ -569,7 +575,7 @@ suffix = ".x86_64.iso"
 [entry.releases]
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
-known = ["45", "44"]
+known = ["44"]
 tested = []
 
 [[entry]]

@@ -73,7 +73,7 @@ manager and never self-update.
 | Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (Secure Boot must be off) |
 | Debian | Live (GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt, LXDE) | 13 (Trixie) |
 | Kali Linux | Live (from your own ISO) | 2026.3 (Secure Boot must be off) |
-| Fedora | Workstation, KDE Plasma, Spins, Security Lab | 44 (Workstation, Security Lab) |
+| Fedora | Workstation, KDE Plasma, all 12 Spins, all Labs | 45 & 44 (Workstation, KDE, all Spins, 7 Labs; Secure Boot & SELinux enforcing) |
 | openSUSE Tumbleweed, Arch Linux, CachyOS, NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
 
