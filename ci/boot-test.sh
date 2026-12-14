@@ -112,31 +112,43 @@ case $distro in
         curl -fsSL "$base/SHA256SUMS" -o SUMS
         iso=$(grep -oE "debian-live-[0-9.]+-amd64-$flavour\.iso" SUMS | sort -V | tail -n1)
         ;;
+    lmde)
+        release=${release:-7} flavour=${flavour:-cinnamon}
+        base="https://mirrors.kernel.org/linuxmint/debian"
+        curl -fsSL "$base/sha256sum.txt" -o SUMS
+        iso=$(grep -oE "lmde-$release-$flavour-64bit\.iso" SUMS | sort -V | tail -n1)
+        ;;
     kali)
         release=${release:-current} flavour=${flavour:-live}
         base="https://cdimage.kali.org/current"
         curl -fsSL "$base/SHA256SUMS" -o SUMS
         iso=$(grep -oE "kali-linux-[0-9.a-z]+-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+        torrent="$base/$iso.torrent"
         ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
 say "Fetching $distro $release $flavour"
 [[ -n $iso ]] || { echo "no $flavour ISO listed for $distro $release"; exit 1; }
 if [[ ! -f $iso ]]; then
-    # Mirrors drop connections now and then: retry, carrying on from where it stopped.
-    for try in 1 2 3 4 5; do
-        curl -fL --http1.1 --retry 5 --retry-all-errors -C - -o "$iso.part" "$base/$iso" && break
-        echo "download attempt $try failed"
-        [[ $try == 5 ]] && exit 1
-        sleep 20
-    done
-    mv "$iso.part" "$iso"
+    if [[ -n ${torrent:-} ]]; then
+        curl -fsSL "$torrent" -o "$iso.torrent"
+        aria2c --seed-time=0 --summary-interval=30 --file-allocation=none "$iso.torrent"
+    else
+        # Mirrors drop connections now and then: retry, carrying on from where it stopped.
+        for try in 1 2 3 4 5; do
+            curl -fL --http1.1 --retry 5 --retry-all-errors -C - -o "$iso.part" "$base/$iso" && break
+            echo "download attempt $try failed"
+            [[ $try == 5 ]] && exit 1
+            sleep 20
+        done
+        mv "$iso.part" "$iso"
+    fi
 fi
 grep -E " \*?$iso\$" SUMS | sha256sum -c -
 
 # --- 2. Build ----------------------------------------------------------------------------
 build_subcmd=ubuntu
-[[ $distro == debian || $distro == kali ]] && build_subcmd=debian
+[[ $distro == debian || $distro == kali || $distro == lmde ]] && build_subcmd=debian
 if [[ ${BUILDER:-native} == vm ]]; then
     say "Fetching Alpine's virt ISO for the builder VM"
     alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64

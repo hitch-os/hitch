@@ -26,10 +26,14 @@ pub struct DownloadSpec {
     /// Pop!_OS publishes builds through an API that answers with the URL and checksum.
     #[serde(default)]
     pub pop_api: Option<String>,
-    /// The key (see [`KEYS`]) whose detached signature, at `sums` + `.gpg`, the checksum list
-    /// must carry.
+    /// The key (see [`KEYS`]) whose detached signature, at `sums` + `sig_ext` (default `.gpg`),
+    /// the checksum list must carry.
     #[serde(default)]
     pub signed_by: Option<String>,
+    /// Extension appended to `sums` for the detached signature (defaults to `.gpg`; Debian
+    /// uses `.sign`).
+    #[serde(default)]
+    pub sig_ext: Option<String>,
 }
 
 /// The distros' signing keys, by the name catalog entries use.
@@ -43,6 +47,11 @@ pub const KEYS: &[(&str, &str)] = &[
     (
         "linuxmint",
         include_str!("../../../assets/keys/linuxmint.asc"),
+    ),
+    // Debian CD signing key <debian-cd@lists.debian.org>, DF9B 9C49 EAA9 2984 3258 9D76 DA87 E80D 6294 BE9B
+    (
+        "debian-cd",
+        include_str!("../../../assets/keys/debian-cd.asc"),
     ),
 ];
 
@@ -95,7 +104,8 @@ impl DownloadSpec {
     /// The checksum list's signature, if the distro signs it.
     pub fn signature_url(&self) -> Option<String> {
         self.signed_by.as_ref()?;
-        Some(format!("{}.gpg", self.sums.as_deref()?))
+        let ext = self.sig_ext.as_deref().unwrap_or(".gpg");
+        Some(format!("{}{ext}", self.sums.as_deref()?))
     }
 
     /// The first URL to fetch: the checksum list, or the API.

@@ -113,6 +113,24 @@ known = ["22.3 LTS", "21.3 LTS"]
 tested = ["22.3", "21.3"]
 
 [[entry]]
+id = "linuxmint-lmde"
+group = "linuxmint"
+name = "LMDE (Cinnamon)"
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 11
+homepage = "https://linuxmint.com/download_lmde.php"
+
+[entry.download]
+sums = "https://mirrors.kernel.org/linuxmint/debian/sha256sum.txt"
+prefix = "lmde-"
+suffix = "-cinnamon-64bit.iso"
+signed_by = "linuxmint"
+
+[[entry]]
 id = "zorin-core"
 name = "Zorin OS {version} Core"
 # Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
@@ -451,8 +469,9 @@ known = ["26.04 LTS", "24.04 LTS"]
 tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
-id = "debian"
-name = "Debian"
+id = "debian-gnome"
+group = "debian"
+name = "Debian (GNOME)"
 # Boot test (account=ask, de_DE, 2026-12-14, run 49347946929): Hitch's prompt creates the first account.
 setup_creates_account = false
 family = "debian-live"
@@ -461,6 +480,127 @@ secure_boot = "works"
 support = "supported"
 estimated_install_gb = 10
 homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-gnome.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-kde"
+group = "debian"
+name = "Debian (KDE Plasma)"
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 11
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-kde.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-xfce"
+group = "debian"
+name = "Debian (Xfce)"
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-xfce.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-cinnamon"
+group = "debian"
+name = "Debian (Cinnamon)"
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-cinnamon.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-mate"
+group = "debian"
+name = "Debian (MATE)"
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-mate.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-lxqt"
+group = "debian"
+name = "Debian (LXQt)"
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 9
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-lxqt.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-lxde"
+group = "debian"
+name = "Debian (LXDE)"
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 9
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-lxde.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
 
 [[entry]]
 id = "kali-linux"

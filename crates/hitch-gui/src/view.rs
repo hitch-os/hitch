@@ -527,6 +527,11 @@ fn linux_columns<'a>(
             tail.push((2, e));
             continue;
         }
+        // Keep the Linux Mint card in the Ubuntu column even when LMDE (debian-live) is picked.
+        if e.group.as_deref() == Some("linuxmint") {
+            cols[0].push(e);
+            continue;
+        }
         match e.family {
             Family::Casper => {
                 if e.group.as_deref() == Some("ubuntu") || e.edition_id() == "ubuntu-desktop" {
@@ -543,7 +548,7 @@ fn linux_columns<'a>(
                 }
             }
             Family::DebianLive => {
-                if e.edition_id() == "debian" {
+                if e.group.as_deref() == Some("debian") || e.edition_id() == "debian" {
                     cols[2].insert(0, e);
                 } else {
                     cols[2].push(e);
@@ -1678,7 +1683,10 @@ mod tests {
             ids(&cols[1]),
             vec!["fedora-workstation", "bazzite", "opensuse-tumbleweed"]
         );
-        assert_eq!(ids(&cols[2]), vec!["debian", "kali-linux", "zorin-core"]);
+        assert_eq!(
+            ids(&cols[2]),
+            vec!["debian-gnome", "kali-linux", "zorin-core"]
+        );
         assert_eq!(ids(&cols[3]), vec!["arch-linux", "cachyos", "nixos"]);
     }
 
@@ -1691,7 +1699,16 @@ mod tests {
         let cols = linux_columns(&entries);
         assert_eq!(cols[0][0].edition_id(), "kubuntu-desktop");
         assert_eq!(cols[1][0].edition_id(), "fedora-workstation");
-        assert_eq!(cols[2][0].edition_id(), "debian");
+        assert_eq!(cols[2][0].edition_id(), "debian-gnome");
         assert_eq!(cols[3][0].edition_id(), "arch-linux");
+
+        // Picking LMDE (debian-live) keeps the Mint card in the Ubuntu column,
+        // and picking another Debian desktop keeps Debian in row 1 col 3.
+        w.pick("linuxmint-lmde");
+        let cols = linux_columns(&w.entries());
+        assert_eq!(cols[0][1].edition_id(), "linuxmint-lmde");
+        w.pick("debian-kde");
+        let cols = linux_columns(&w.entries());
+        assert_eq!(cols[2][0].edition_id(), "debian-kde");
     }
 }
