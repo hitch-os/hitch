@@ -1034,11 +1034,25 @@ fn fetch_language_support(cx: &mut Ctx, root: &Path, packs: &[String]) {
     if stash.is_some() {
         let _ = cx.host.remove_file(&cdrom);
     }
-    let mut install = vec!["apt-get", "install", "-y", "--no-install-recommends"];
-    install.extend(packs.iter().map(String::as_str));
+    // Only what the archive has: one unknown name makes apt refuse the whole install.
     let result = cx
         .run(chroot(root, &["apt-get", "update"]))
-        .and_then(|_| cx.run(chroot(root, &install)));
+        .and_then(|_| cx.run(chroot(root, &["apt-cache", "pkgnames"])))
+        .and_then(|names| {
+            let known: BTreeSet<&str> = names.lines().map(str::trim).collect();
+            let (have, lack): (Vec<&String>, Vec<&String>) =
+                packs.iter().partition(|p| known.contains(p.as_str()));
+            if !lack.is_empty() {
+                let lack: Vec<&str> = lack.iter().map(|p| p.as_str()).collect();
+                cx.log(format!("not in the distro's archive: {}", lack.join(", ")));
+            }
+            if have.is_empty() {
+                return Ok(String::new());
+            }
+            let mut install = vec!["apt-get", "install", "-y", "--no-install-recommends"];
+            install.extend(have.iter().map(|p| p.as_str()));
+            cx.run(chroot(root, &install))
+        });
     match result {
         Ok(_) => cx.log("language support installed"),
         Err(e) => {
@@ -1417,6 +1431,11 @@ mod tests {
             "../run/systemd/resolve/stub-resolv.conf".into(),
         );
         h.file("/etc/resolv.conf", "nameserver 127.0.0.53\n");
+        // The distro's archive, after the online update.
+        h.answer(
+            "chroot /w/root apt-cache pkgnames",
+            "language-pack-gnome-de-base\nbash\n",
+        );
         let apt = "chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list \
                    -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames";
         h.answer(
