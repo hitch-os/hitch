@@ -221,7 +221,45 @@ pub fn select_layout(
             source_id: None,
         });
     }
+
+    // Layers without an install-sources.yaml (Lubuntu, whose installer needs none): the
+    // longest chain of non-live layers, e.g. minimal + minimal.standard.
+    let top = files
+        .iter()
+        .filter_map(|f| f.strip_suffix(".squashfs"))
+        .filter(|stem| {
+            let parts: Vec<&str> = stem.split('.').collect();
+            !parts.contains(&"live")
+                && !(parts.len() > 1 && is_language_code(parts[parts.len() - 1]))
+                && (1..=parts.len()).all(|i| has(&format!("{}.squashfs", parts[..i].join("."))))
+        })
+        .max_by_key(|stem| stem.split('.').count());
+    if let Some(top) = top {
+        let parts: Vec<&str> = top.split('.').collect();
+        let mut layers = Vec::new();
+        for i in 1..=parts.len() {
+            let base = parts[..i].join(".");
+            layers.push(format!("{base}.squashfs"));
+            let lang_file = format!("{base}.{lang}.squashfs");
+            if !lang.is_empty() && has(&lang_file) {
+                layers.push(lang_file);
+            }
+        }
+        return Ok(Layout {
+            layers,
+            manifest_remove: None,
+            source_id: None,
+        });
+    }
     Err(LayoutError::NoSquashfs)
+}
+
+/// `fr`, `pt`, `zh-hans`: the last part of a language layer's name.
+fn is_language_code(s: &str) -> bool {
+    let (lang, script) = s.split_once('-').unwrap_or((s, ""));
+    (2..=3).contains(&lang.len())
+        && lang.chars().all(|c| c.is_ascii_lowercase())
+        && script.chars().all(|c| c.is_ascii_lowercase())
 }
 
 /// Package names from a `filesystem.manifest-remove` file (one per line; `name` or
@@ -519,5 +557,35 @@ mod tests {
             language_packs_wanted("zh_CN", &BTreeSet::new()),
             ["language-pack-zh-hans", "language-pack-zh-hans-base"]
         );
+    }
+
+    #[test]
+    fn layers_without_install_sources_are_found_by_name() {
+        let files: Vec<String> = [
+            "initrd",
+            "minimal.squashfs",
+            "minimal.standard.squashfs",
+            "minimal.standard.live.squashfs",
+            "minimal.standard.fr.squashfs",
+            "minimal.manifest",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let l = select_layout(&files, None, None, "fr").unwrap();
+        assert_eq!(
+            l.layers,
+            [
+                "minimal.squashfs",
+                "minimal.standard.squashfs",
+                "minimal.standard.fr.squashfs"
+            ]
+        );
+        let l = select_layout(&files, None, None, "en").unwrap();
+        assert_eq!(l.layers, ["minimal.squashfs", "minimal.standard.squashfs"]);
+        assert!(matches!(
+            select_layout(&["vmlinuz".to_string()], None, None, "en"),
+            Err(LayoutError::NoSquashfs)
+        ));
     }
 }
