@@ -31,11 +31,12 @@ tested = ["26.10", "26.04", "24.04", "22.04"]
 id = "fedora-workstation"
 group = "fedora"
 name = "Fedora {version} Workstation"
+# Boot test (account=ask, de_DE, 2026-12-14, run 49382191630): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://fedoraproject.org/workstation/download"
 
@@ -48,7 +49,7 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["44", "43"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-kde"
@@ -353,11 +354,12 @@ tested = []
 id = "fedora-security"
 group = "fedora"
 name = "Fedora {version} Security Lab"
+# Boot test (account=ask, 2026-12-14, run 49382214211): Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 11
 homepage = "https://fedoraproject.org/labs/security/download"
 
@@ -370,7 +372,7 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["44", "43"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "linuxmint-cinnamon"
