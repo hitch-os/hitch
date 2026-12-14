@@ -2338,11 +2338,13 @@ dependencies = [
  "clap",
  "fatfs",
  "hitch-core",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
  "windows-sys 0.61.2",
  "winresource",
+ "zbus",
 ]
 
 [[package]]

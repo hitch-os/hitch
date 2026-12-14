@@ -299,7 +299,37 @@ async fn write_drives(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> 
     }
     #[cfg(windows)]
     let r = run_elevated_helper(&write, &job.work, tx).await;
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    let r = {
+        let helper = tool("hitch-helper");
+        if !is_root() {
+            match run_tool_once(&helper, &write, false, true, tx, |line| {
+                HelperEvent::from_line(line).ok().map(Event::Helper)
+            })
+            .await
+            {
+                Ok(()) => Ok(()),
+                Err(ToolErr::RootlessUnavailable(reason)) => {
+                    let _ = tx
+                        .send(Event::Note(format!(
+                            "{reason}; asking for permission to write drives as root"
+                        )))
+                        .await;
+                    run_tool(&helper, &write, true, tx, |line| {
+                        HelperEvent::from_line(line).ok().map(Event::Helper)
+                    })
+                    .await
+                }
+                Err(ToolErr::Failed(e)) => Err(e),
+            }
+        } else {
+            run_tool(&helper, &write, true, tx, |line| {
+                HelperEvent::from_line(line).ok().map(Event::Helper)
+            })
+            .await
+        }
+    };
+    #[cfg(not(any(windows, target_os = "linux")))]
     let r = run_tool(&tool("hitch-helper"), &write, true, tx, |line| {
         HelperEvent::from_line(line).ok().map(Event::Helper)
     })
@@ -733,15 +763,23 @@ async fn run_tool_once(
     });
     let mut lines = BufReader::new(stdout).lines();
     let mut reported = false;
-    let mut held_unavailable: Option<String> = None;
+    let mut held_unavailable: Option<Event> = None;
     while let Ok(Some(line)) = lines.next_line().await {
         if let Some(ev) = parse(&line) {
-            if allow_rootless_fallback
-                && let Event::Build(BuildEvent::Error { ref message }) = ev
-                && message.starts_with("rootless build unavailable:")
-            {
-                held_unavailable = Some(message.clone());
-                continue;
+            if allow_rootless_fallback {
+                let is_unavailable = match &ev {
+                    Event::Build(BuildEvent::Error { message }) => {
+                        message.starts_with("rootless build unavailable:")
+                    }
+                    Event::Helper(HelperEvent::Error { message, .. }) => {
+                        message.starts_with("udisks2 unavailable:")
+                    }
+                    _ => false,
+                };
+                if is_unavailable {
+                    held_unavailable = Some(ev);
+                    continue;
+                }
             }
             reported |= matches!(
                 ev,
@@ -760,14 +798,15 @@ async fn run_tool_once(
     }
     #[cfg(target_os = "linux")]
     if allow_rootless_fallback && status.code() == Some(ROOTLESS_UNAVAILABLE_EXIT) {
-        return Err(ToolErr::RootlessUnavailable(
-            held_unavailable.unwrap_or_else(|| "rootless build unavailable".into()),
-        ));
+        let reason = match held_unavailable {
+            Some(Event::Build(BuildEvent::Error { message }))
+            | Some(Event::Helper(HelperEvent::Error { message, .. })) => message,
+            _ => "unprivileged mode unavailable".into(),
+        };
+        return Err(ToolErr::RootlessUnavailable(reason));
     }
-    if let Some(msg) = held_unavailable {
-        let _ = tx
-            .send(Event::Build(BuildEvent::Error { message: msg }))
-            .await;
+    if let Some(ev) = held_unavailable {
+        let _ = tx.send(ev).await;
         return Err(ToolErr::Failed(String::new()));
     }
     if reported {

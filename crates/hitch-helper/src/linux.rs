@@ -156,6 +156,19 @@ pub fn check_sector_size(drive: &Drive) -> Result<()> {
     }
 }
 
+/// Whether this process has effective UID 0 (root).
+pub fn is_root() -> bool {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("Uid:"))
+                .and_then(|v| v.split_whitespace().nth(1))
+                .map(|u| u == "0")
+        })
+        .unwrap_or(false)
+}
+
 /// Unmount every mounted partition of `disk` before writing.
 pub fn unmount_all(drive: &Drive) -> Result<()> {
     for m in &drive.mountpoints {

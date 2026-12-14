@@ -22,6 +22,24 @@ pub fn write_image(
     emit: &mut dyn FnMut(HelperEvent),
 ) -> Result<File> {
     let tname = target.display().to_string();
+    let dst = OpenOptions::new()
+        .write(true)
+        .read(true)
+        .create(false)
+        .open(target)
+        .with_context(|| format!("opening {tname} for writing"))?;
+    write_image_to(image, dst, &tname, verify, emit)
+}
+
+/// Copy `image` onto an already-opened target file/device (used with udisks2 file
+/// descriptors on Linux, where the helper does not open `/dev/...` directly).
+pub fn write_image_to(
+    image: &Path,
+    mut dst: File,
+    tname: &str,
+    verify: bool,
+    emit: &mut dyn FnMut(HelperEvent),
+) -> Result<File> {
     let mut src =
         File::open(image).with_context(|| format!("opening image {}", image.display()))?;
     let total = src.metadata()?.len();
@@ -29,19 +47,12 @@ pub fn write_image(
         bail!("image {} is empty", image.display());
     }
 
-    let mut dst = OpenOptions::new()
-        .write(true)
-        .read(true)
-        .create(false)
-        .open(target)
-        .with_context(|| format!("opening {tname} for writing"))?;
-
     emit(HelperEvent::Started {
-        target: tname.clone(),
+        target: tname.to_string(),
         total_bytes: total,
     });
 
-    copy_with_progress(&mut src, &mut dst, total, &tname, emit)?;
+    copy_with_progress(&mut src, &mut dst, total, tname, emit)?;
     dst.flush()?;
     dst.sync_all()
         .with_context(|| format!("flushing {tname}"))?;
@@ -49,11 +60,11 @@ pub fn write_image(
     if verify {
         src.seek(SeekFrom::Start(0))?;
         dst.seek(SeekFrom::Start(0))?;
-        verify_with_progress(&mut src, &mut dst, total, &tname, emit)?;
+        verify_with_progress(&mut src, &mut dst, total, tname, emit)?;
     }
 
     emit(HelperEvent::Finished {
-        target: tname,
+        target: tname.to_string(),
         verified: verify,
     });
     Ok(dst)

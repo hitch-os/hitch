@@ -17,6 +17,8 @@ mod ext4;
 mod linux;
 mod personalize;
 mod sectors;
+#[cfg(target_os = "linux")]
+mod udisks2;
 #[cfg(windows)]
 mod windows;
 mod write;
@@ -101,7 +103,7 @@ fn main() -> ExitCode {
         }
     }
     match run(cli) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(err) => {
             emit(HelperEvent::Error {
                 target: None,
@@ -112,13 +114,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> Result<()> {
+fn run(cli: Cli) -> Result<ExitCode> {
     match cli.cmd {
         Cmd::List => {
             emit(HelperEvent::Drives {
                 drives: list_drives()?,
             });
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Cmd::Write {
             image,
@@ -126,6 +128,16 @@ fn run(cli: Cli) -> Result<()> {
             verify,
             firstboot,
         } => {
+            #[cfg(target_os = "linux")]
+            if !linux::is_root()
+                && let Err(why) = udisks2::check_available()
+            {
+                emit(HelperEvent::Error {
+                    target: None,
+                    message: format!("udisks2 unavailable: {why:#}"),
+                });
+                return Ok(ExitCode::from(udisks2::UNAVAILABLE_EXIT));
+            }
             let drives = list_drives()?;
             let image_len = std::fs::metadata(&image)?.len();
             let image_real = std::fs::canonicalize(&image)?;
@@ -166,7 +178,7 @@ fn run(cli: Cli) -> Result<()> {
                 }
             });
             match failed.into_inner() {
-                0 => Ok(()),
+                0 => Ok(ExitCode::SUCCESS),
                 n => bail!("{n} of {} drives failed", targets.len()),
             }
         }
@@ -189,7 +201,7 @@ fn run(cli: Cli) -> Result<()> {
             let p = personalize::personalize(&mut f, conf.as_ref())?;
             f.sync_all()?;
             emit_personalized(&image_file.display().to_string(), p);
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
     }
 }
@@ -201,10 +213,23 @@ const MAX_PARALLEL: usize = 8;
 /// Lock, write, verify and personalize one drive, then report it.
 fn write_one(d: &Drive, image: &Path, verify: bool, conf: Option<&FirstbootConf>) -> Result<()> {
     let p = {
-        // Held to the end of this block (Windows keeps the volumes locked meanwhile).
-        let _prepared = prepare(d)?;
-        let path = Path::new(&d.id.0);
-        let dev = write::write_image(image, path, verify, &mut emit)?;
+        #[cfg(target_os = "linux")]
+        let dev = if !linux::is_root() {
+            let fd = udisks2::unmount_and_open(d)?;
+            write::write_image_to(image, fd, &d.id.0, verify, &mut emit)?
+        } else {
+            let _prepared = prepare(d)?;
+            let path = Path::new(&d.id.0);
+            write::write_image(image, path, verify, &mut emit)?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (_prepared, dev) = {
+            // Held to the end of this block (Windows keeps the volumes locked meanwhile).
+            let prepared = prepare(d)?;
+            let path = Path::new(&d.id.0);
+            let dev = write::write_image(image, path, verify, &mut emit)?;
+            (prepared, dev)
+        };
         let len = disk_len(&dev)?;
         // Whole sectors only: raw disks on Windows take nothing else.
         let mut io = sectors::SectorIo::new(dev, len);
@@ -269,9 +294,13 @@ fn parse_firstboot_args(
 fn reread_partitions(_d: &Drive) {
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("blockdev")
-            .args(["--rereadpt", &_d.id.0])
-            .status();
+        if !linux::is_root() {
+            udisks2::rescan(_d);
+        } else {
+            let _ = std::process::Command::new("blockdev")
+                .args(["--rereadpt", &_d.id.0])
+                .status();
+        }
     }
     #[cfg(windows)]
     windows::reread_partitions(&_d.id.0);
