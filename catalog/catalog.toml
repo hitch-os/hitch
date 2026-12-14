@@ -453,10 +453,12 @@ tested = ["26.10", "26.04", "24.04"]
 [[entry]]
 id = "debian"
 name = "Debian"
+# Boot test (account=ask, de_DE, 2026-12-14, run 49347946929): Hitch's prompt creates the first account.
+setup_creates_account = false
 family = "debian-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://www.debian.org/CD/live/"
 

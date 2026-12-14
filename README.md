@@ -71,7 +71,8 @@ manager and never self-update.
 | Linux Mint | Cinnamon, MATE, Xfce | 22.3, 21.3 |
 | Zorin OS | Core | 18, 17 |
 | Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (Secure Boot must be off) |
-| Debian, Kali Linux, Fedora, openSUSE Tumbleweed, Arch Linux, CachyOS, NixOS, Bazzite | | planned |
+| Debian | Live GNOME | 13 (Trixie) |
+| Kali Linux, Fedora, openSUSE Tumbleweed, Arch Linux, CachyOS, NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
 
 Each boot test builds from the official ISO, writes it as a USB stick, boots it in a fresh UEFI PC
