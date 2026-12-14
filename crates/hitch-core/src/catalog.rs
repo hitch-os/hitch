@@ -86,11 +86,13 @@ pub enum Family {
     Casper,
     /// Fedora spins.
     FedoraLive,
+    /// openSUSE Tumbleweed / Leap.
+    OpenSuse,
     /// Fedora Atomic desktops, Bazzite.
     Atomic,
-    /// LMDE and other Debian Live images.
+    /// Debian, Kali, LMDE and other Debian Live images.
     DebianLive,
-    /// CachyOS (pacstrap).
+    /// Arch Linux, CachyOS (pacstrap).
     Arch,
     NixOs,
     /// Windows To Go (user-supplied ISO only).

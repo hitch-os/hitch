@@ -603,7 +603,7 @@ fn split_name(name: &str) -> (String, String) {
     match name.find(|c: char| c.is_ascii_digit()) {
         Some(i) if i > 0 => (name[..i].trim().to_string(), name[i..].to_string()),
         _ => match name.rsplit_once(' ') {
-            Some((a, b)) if ["Core", "Workstation", "Lite"].contains(&b) => {
+            Some((a, b)) if ["Core", "Workstation", "Lite", "Tumbleweed"].contains(&b) => {
                 (a.to_string(), b.to_string())
             }
             _ => (name.to_string(), "Latest release".to_string()),

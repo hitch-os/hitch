@@ -451,6 +451,46 @@ known = ["26.04 LTS", "24.04 LTS"]
 tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
+id = "debian"
+name = "Debian"
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://www.debian.org/CD/live/"
+
+[[entry]]
+id = "kali-linux"
+name = "Kali Linux"
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://www.kali.org/get-kali/"
+
+[[entry]]
+id = "arch-linux"
+name = "Arch Linux"
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 8
+homepage = "https://archlinux.org/download/"
+
+[[entry]]
+id = "opensuse-tumbleweed"
+name = "openSUSE Tumbleweed"
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://get.opensuse.org/tumbleweed/"
+
+[[entry]]
 id = "cachyos"
 name = "CachyOS"
 family = "arch"

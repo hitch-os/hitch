@@ -41,7 +41,7 @@ and a portable drive boots on any UEFI PC.
 | Linux Mint | Cinnamon, MATE, Xfce | 22.3, 21.3 |
 | Zorin OS | Core | 18, 17 |
 | Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (Secure Boot must be off) |
-| Fedora, CachyOS, NixOS, Bazzite | | planned |
+| Debian, Kali Linux, Fedora, openSUSE Tumbleweed, Arch Linux, CachyOS, NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
 
 Each boot test builds from the official ISO, boots it as a USB stick in a fresh UEFI PC

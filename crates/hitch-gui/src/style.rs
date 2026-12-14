@@ -35,7 +35,7 @@ pub const MEDIUM: Font = Font {
 /// Pastel card colour and its strong "selected" colour, per distro. Names only, no logos.
 pub fn card_colours(catalog_id: &str) -> (Color, Color) {
     // Longest names first: the first prefix that fits wins ("ubuntu-mate" before "ubuntu").
-    let table: [(&str, u32, u32); 19] = [
+    let table: [(&str, u32, u32); 23] = [
         ("kubuntu", 0xD3E2F8, 0x0E6FC4),
         ("xubuntu", 0xD9EAF7, 0x3B7FB8),
         ("lubuntu", 0xE0E4FA, 0x4A5BD6),
@@ -51,6 +51,10 @@ pub fn card_colours(catalog_id: &str) -> (Color, Color) {
         ("linuxmint", 0xDDEDCB, 0x559A2B),
         ("zorin", 0xCFEAFA, 0x168ED0),
         ("popos", 0xCFEBEF, 0x1C96A5),
+        ("debian", 0xF7D8DF, 0xA81D33),
+        ("kali", 0xD5E0F2, 0x2653A8),
+        ("arch", 0xD2ECFA, 0x1793D1),
+        ("opensuse", 0xDFF0CF, 0x64A625),
         ("cachyos", 0xC9EAE2, 0x0E9479),
         ("nixos", 0xD9E1F3, 0x5277C3),
         ("bazzite", 0xE3D9FA, 0x8B5CF6),
