@@ -5,32 +5,62 @@
   </picture>
 </h1>
 
-Install a full, persistent Linux system (or Windows To Go) onto USB drives or
-secondary internal drives — one drive or many at once — from Windows or Linux.
+<p align="center">
+  Install a full, persistent Linux system (or Windows To Go) onto USB drives or secondary internal drives — one drive or many at once — from Windows or Linux.
+</p>
+
+<p align="center">
+  <a href="https://hitch-os.github.io">Website</a> ·
+  <a href="https://github.com/hitch-os/hitch/releases">Releases</a> ·
+  <a href="https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.1">v0.1.0-rc.1</a>
+</p>
 
 Unlike live-USB tools, Hitch makes a real install: updates, apps and files stay,
 and a portable drive boots on any UEFI PC.
 
-> Status: early, not released yet. The app builds a system from an official ISO and writes it
-> to drives on Linux; on Windows the build runs in a small bundled VM. Every Ubuntu-based
-> system below passes an automated boot test (UEFI, Secure Boot where the system supports it,
-> a USB stick on a fresh PC); first runs on real PCs are under way.
+> **Status:** [`v0.1.0-rc.1`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.1) is live
+> as a pre-release for Windows and Linux. Every Ubuntu-based system below passes automated UEFI
+> boot tests (with Secure Boot where the system supports it) on both native Linux and the Windows
+> builder VM.
+
+## Download
+
+Prebuilt packages are published on [GitHub Releases](https://github.com/hitch-os/hitch/releases)
+(latest: [`v0.1.0-rc.1`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.1)) and linked
+from [hitch-os.github.io](https://hitch-os.github.io):
+
+- **Windows (x64):** `Setup.exe` installer or portable `.zip` — both bundle QEMU and the Linux
+  builder VM (uses WHPX hardware acceleration when available, with software fallback; no WSL2
+  needed).
+- **Linux (x86_64):** `AppImage`, `.deb`, `.rpm`, or `.tar.gz`.
+
+Every release includes `SHA256SUMS`.
+
+**Updates:** Windows installs (installer and portable) and Linux AppImages support in-app
+self-update against GitHub Releases on the **Stable** or **Beta** channel (SHA-256 verified, and
+can be turned off in settings). `.deb` and `.rpm` packages update through your system package
+manager and never self-update.
 
 ## What it does
 
-- **A real install, portable:** the drive boots on any UEFI PC (the removable boot path, no
-  boot entries needed), and updates, apps and files stay.
-- **Many drives at once:** one build, written to every selected drive, each with its own
-  identity (new partition GUIDs, machine-id, SSH keys, hostname such as `lab-1`, `lab-2`).
+- **A real install, portable:** the drive boots on any UEFI PC via the removable boot path (no
+  firmware boot entries needed, and your internal disk's EFI partition is never touched); updates,
+  apps and files stay.
+- **Many drives at once:** one build, written in parallel to every selected drive, each with its
+  own identity (new GPT disk and partition GUIDs, machine-id, SSH host keys, and hostname such as
+  `lab-1`, `lab-2`).
 - **Accounts:** set one account for all drives, one per drive, or let each drive's user create
-  their own on first start. Where the system's own first start cannot do that, Hitch asks on
-  a short screen before the login screen. Passwords only ever leave the app as hashes.
-- **Language and keyboard:** chosen in the app and built in, with the language packs fetched
-  during the build, so the first start does not have to download them.
+  their own on first start. Where a system's own first start cannot do that, Hitch asks on a short
+  screen before the login screen. Passwords only ever leave the app as hashes.
+- **Language, keyboard and time zone:** chosen in the app and built in, with language packs fetched
+  during the build so the first start does not have to download them.
 - **Releases from the distros themselves:** the app reads which releases are still supported
-  (Ubuntu 26.04, 24.04, ...) and offers those; there is no list in Hitch to go out of date.
-- **Safe by design:** a separate helper re-checks every target itself and never touches the
-  disk the running system is on.
+  (Ubuntu 26.04, 24.04, ...) and offers those, verifying checksums and OpenPGP signatures against
+  each project's signing keys; there is no hardcoded release list to go out of date.
+- **Safe and least-privileged by design:** on Linux, builds run rootless in a user namespace and
+  disk writes go through `udisks2` + `polkit` (falling back to `pkexec` when needed); on Windows, a
+  separate elevated helper handles disks via UAC. The helper re-checks every target itself and
+  never touches the disk the running system is on.
 
 ## Systems
 
@@ -44,15 +74,16 @@ and a portable drive boots on any UEFI PC.
 | Debian, Kali Linux, Fedora, openSUSE Tumbleweed, Arch Linux, CachyOS, NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
 
-Each boot test builds from the official ISO, boots it as a USB stick in a fresh UEFI PC
-(Secure Boot on where the system supports it) and checks the first start, in a language other
-than English, and that an account can be created there.
+Each boot test builds from the official ISO, writes it as a USB stick, boots it in a fresh UEFI PC
+(Secure Boot on where the system supports it), and checks the first start in a language other than
+English and that an account can be created there.
 
 Releases not boot-tested yet are offered but marked "Untested" in the app.
 
-Everything is built on your own PC from each project's official ISO, downloaded by Hitch from
-the project's servers (checksums verified, and signatures where the project signs them) or
-supplied by you. Hitch does not host or redistribute operating system images.
+Everything is built on your own PC from each project's official ISO, downloaded by Hitch from the
+project's servers (checksums verified, and signatures where the project signs them) or supplied by
+you. Hitch does not host or redistribute operating system images. If you distribute drives made
+with Hitch to the public, check the distribution's trademark policy.
 
 ## Testing
 
@@ -60,6 +91,8 @@ Every push runs `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test`
 Windows (`.github/workflows/ci.yml`). The boot test (`.github/workflows/boot-test.yml`, started
 by hand) builds a system from an official ISO with `ci/boot-test.sh`, writes it as a USB stick
 would be written, then boots it in QEMU with UEFI and Secure Boot and checks the first start.
+Release builds (`.github/workflows/release.yml`) package and smoke-test all Windows and Linux
+artifacts and publish `SHA256SUMS`.
 
 ## Layout
 
@@ -68,7 +101,7 @@ hitch/
 ├─ crates/
 │  ├─ hitch-core     # catalog, drives, install plans, safety checks, first-boot config
 │  ├─ hitch-helper   # privileged: list, write and verify drives (Linux and Windows)
-│  ├─ hitch-builder  # builds a portable os.img from an ISO (natively on Linux, in a VM on Windows)
+│  ├─ hitch-builder  # builds a portable os.img from an ISO (rootless on Linux, VM on Windows)
 │  └─ hitch-gui      # the app (hitch-os): choose a system, drives, options; watch it work
 ├─ assets/brand/     # logo, icons and colours (see its README)
 ├─ assets/firstboot/ # first-boot services installed into every built system
@@ -79,7 +112,9 @@ hitch/
 └─ ci/               # boot test and its helpers
 ```
 
-## Build
+## Build from source
+
+Requires a recent stable Rust toolchain (edition 2024).
 
 ```
 cargo test
@@ -87,7 +122,7 @@ cargo test
 
 On Linux, `cargo test` also runs the first-boot script's own tests (needs bash).
 
-Try the helper on Linux (uses udisks2 + polkit when available, or `sudo`):
+Try the helper on Linux (uses `udisks2` + `polkit` when available, or `sudo`):
 
 ```
 cargo run -p hitch-helper -- list
@@ -97,15 +132,16 @@ cargo run -p hitch-helper -- list
 It refuses the disk the running system is on, drives under 16 GB, and drives
 smaller than the image.
 
-Build an image from an ISO (Linux; runs without root in a user namespace when available, or
-with `sudo`; nothing is written to any drive):
+Build an image from an ISO on Linux (runs rootless in a user namespace when available, or with
+`sudo`; nothing is written to any drive):
 
 ```
 cargo build -p hitch-builder
 ./target/debug/hitch-build ubuntu --iso ubuntu-26.04.1-desktop-amd64.iso --out os.img
 ```
 
-On Windows the same build runs in QEMU (`hitch-build vm ...`); the Windows package bundles QEMU.
+On Windows the same build runs in QEMU (`hitch-build vm ...`); the Windows release packages bundle
+QEMU.
 
 Try the app. `--demo` shows made-up drives and a simulated install, so it is safe on any PC:
 
@@ -113,11 +149,9 @@ Try the app. `--demo` shows made-up drives and a simulated install, so it is saf
 cargo run -p hitch-gui -- --demo
 ```
 
-Without `--demo` it lists real drives through `hitch-helper`, builds through `hitch-build` and
-writes through `hitch-helper` (asking for permission once per job: pkexec on Linux, UAC on
-Windows).
-
-Requires a recent stable Rust toolchain (edition 2024).
+Without `--demo` it lists real drives through `hitch-helper`, builds through `hitch-build`
+(rootless on Linux when available, falling back to `pkexec`; bundled QEMU VM on Windows), and
+writes through `hitch-helper` (`udisks2` + `polkit` or `pkexec` on Linux, UAC on Windows).
 
 ## Brand
 
