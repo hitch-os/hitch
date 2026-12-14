@@ -141,25 +141,33 @@ fn run(cli: Cli) -> Result<()> {
             }
             let confs = parse_firstboot_args(&firstboot, &targets)?;
 
-            // Drives are written one after another for now; parallel writes come with the batch scheduler.
-            for d in chosen {
-                let p = {
-                    // Held to the end of this block (Windows keeps the volumes locked meanwhile).
-                    let _prepared = prepare(d)?;
-                    let path = Path::new(&d.id.0);
-                    let dev = write::write_image(&image, path, verify, &mut emit)?;
-                    let len = disk_len(&dev)?;
-                    // Whole sectors only: raw disks on Windows take nothing else.
-                    let mut io = sectors::SectorIo::new(dev, len);
-                    let p = personalize::personalize(&mut io, confs.get(&d.id.0))
-                        .with_context(|| format!("personalizing {}", d.id.0))?;
-                    io.into_inner().sync_all()?;
-                    p
-                }; // the device is closed and the volumes unlocked here
-                reread_partitions(d);
-                emit_personalized(&d.id.0, p);
+            // Every drive is written at the same time (up to MAX_PARALLEL), each by its own
+            // thread: locking, writing, personalizing. A drive that fails is reported on its
+            // own and does not stop the others.
+            let queue = std::sync::Mutex::new(chosen.into_iter());
+            let failed = std::sync::atomic::AtomicUsize::new(0);
+            let workers = targets.len().clamp(1, MAX_PARALLEL);
+            std::thread::scope(|s| {
+                for _ in 0..workers {
+                    s.spawn(|| {
+                        loop {
+                            let next = queue.lock().unwrap().next();
+                            let Some(d) = next else { break };
+                            if let Err(err) = write_one(d, &image, verify, confs.get(&d.id.0)) {
+                                failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                emit(HelperEvent::Error {
+                                    target: Some(d.id.0.clone()),
+                                    message: format!("{err:#}"),
+                                });
+                            }
+                        }
+                    });
+                }
+            });
+            match failed.into_inner() {
+                0 => Ok(()),
+                n => bail!("{n} of {} drives failed", targets.len()),
             }
-            Ok(())
         }
         Cmd::Personalize {
             image_file,
@@ -183,6 +191,30 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Drives written at once. USB hubs share their bandwidth, and every write reads the image
+/// again; past this many, more threads do not finish sooner.
+const MAX_PARALLEL: usize = 8;
+
+/// Lock, write, verify and personalize one drive, then report it.
+fn write_one(d: &Drive, image: &Path, verify: bool, conf: Option<&FirstbootConf>) -> Result<()> {
+    let p = {
+        // Held to the end of this block (Windows keeps the volumes locked meanwhile).
+        let _prepared = prepare(d)?;
+        let path = Path::new(&d.id.0);
+        let dev = write::write_image(image, path, verify, &mut emit)?;
+        let len = disk_len(&dev)?;
+        // Whole sectors only: raw disks on Windows take nothing else.
+        let mut io = sectors::SectorIo::new(dev, len);
+        let p = personalize::personalize(&mut io, conf)
+            .with_context(|| format!("personalizing {}", d.id.0))?;
+        io.into_inner().sync_all()?;
+        p
+    }; // the device is closed and the volumes unlocked here
+    reread_partitions(d);
+    emit_personalized(&d.id.0, p);
+    Ok(())
 }
 
 fn emit_personalized(target: &str, p: personalize::Personalized) {
