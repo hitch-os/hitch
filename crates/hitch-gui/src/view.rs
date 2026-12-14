@@ -416,6 +416,7 @@ fn system(app: &App) -> E<'_> {
             } else {
                 width.into()
             })
+            .menu_height(Length::Fixed(320.0))
             .style(style::pick)
             .menu_style(style::pick_menu)
             .into()
@@ -1041,6 +1042,7 @@ fn options(app: &App) -> E<'_> {
             .text_size(13)
             .padding([8, 12])
             .width(220)
+            .menu_height(Length::Fixed(320.0))
             .style(style::pick)
             .menu_style(style::pick_menu),
         text("Time zone. The clock is set to it on first start.")
@@ -1058,6 +1060,7 @@ fn options(app: &App) -> E<'_> {
         .text_size(13)
         .padding([8, 12])
         .width(220)
+        .menu_height(Length::Fixed(320.0))
         .style(style::pick)
         .menu_style(style::pick_menu),
         pick_list(
@@ -1068,6 +1071,7 @@ fn options(app: &App) -> E<'_> {
         .text_size(13)
         .padding([8, 12])
         .width(220)
+        .menu_height(Length::Fixed(320.0))
         .style(style::pick)
         .menu_style(style::pick_menu),
         text(if w.keyboard().layouts.contains(',') {
