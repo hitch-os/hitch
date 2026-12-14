@@ -74,7 +74,9 @@ fn wordmark() -> E<'static> {
 
 fn header(app: &App) -> E<'_> {
     let current = app.wizard.screen;
-    let mut steps = Row::new().spacing(28).align_y(Alignment::End);
+    let mut steps = Row::new()
+        .spacing(if app.narrow { 18 } else { 28 })
+        .align_y(Alignment::End);
     if !matches!(current, Screen::Progress | Screen::Done) {
         let t = app.motion.screen.value(app.motion.now);
         for (i, (s, label)) in Screen::STEPS.iter().enumerate() {
@@ -116,13 +118,23 @@ fn header(app: &App) -> E<'_> {
     let mut right = Row::new().spacing(10).align_y(Alignment::Center);
     if app.demo {
         right = right.push(
-            container(text("Demo — no drive is touched").size(12).font(MEDIUM))
-                .padding([4, 10])
-                .style(style::tinted(style::WARN_TINT)),
+            container(
+                text(if app.narrow {
+                    "Demo"
+                } else {
+                    "Demo — no drive is touched"
+                })
+                .size(12)
+                .font(MEDIUM),
+            )
+            .padding([4, 10])
+            .style(style::tinted(style::WARN_TINT)),
         );
     }
     row![
-        row![wordmark(), steps].spacing(40).align_y(Alignment::End),
+        row![wordmark(), steps]
+            .spacing(if app.narrow { 28 } else { 40 })
+            .align_y(Alignment::End),
         space::horizontal(),
         right
     ]
@@ -219,24 +231,32 @@ fn system(app: &App) -> E<'_> {
         .on_input(Message::Search)
         .size(13)
         .padding([9, 12])
-        .width(200)
+        .width(if app.narrow { Length::Fill } else { 200.into() })
         .style(style::input);
-    let top = row![
-        title(
-            "What do you want to install?",
-            "Pick a system, or drop an ISO anywhere on this window."
-        ),
-        space::horizontal(),
-        tabs,
-        search
-    ]
-    .spacing(12)
-    .align_y(Alignment::Center);
+    let heading = title(
+        "What do you want to install?",
+        "Pick a system, or drop an ISO anywhere on this window.",
+    );
+    // Narrow: the tabs and search go under the heading.
+    let top: E<'_> = if app.narrow {
+        column![
+            heading,
+            row![tabs, search].spacing(12).align_y(Alignment::Center)
+        ]
+        .spacing(14)
+        .into()
+    } else {
+        row![heading, space::horizontal(), tabs, search]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into()
+    };
 
     let entries = w.entries();
     let mut grid = Column::new().spacing(14);
     let mut grid_index = 0;
-    for chunk in entries.chunks(4) {
+    let cols = if app.narrow { 3 } else { 4 };
+    for chunk in entries.chunks(cols) {
         let mut r = Row::new().spacing(14);
         for e in chunk {
             let i = grid_index;
@@ -245,7 +265,7 @@ fn system(app: &App) -> E<'_> {
                 container(rise(app.motion.stagger(i), card(app, e))).width(Length::FillPortion(1)),
             );
         }
-        for _ in chunk.len()..4 {
+        for _ in chunk.len()..cols {
             r = r.push(space().width(Length::FillPortion(1)));
         }
         grid = grid.push(r);
@@ -271,41 +291,43 @@ fn system(app: &App) -> E<'_> {
         ),
         _ => "Use my ISO…".into(),
     };
-    let source = container(
-        row![
-            column![
-                text("SELECTED").size(12).font(SEMIBOLD).color(MUTED),
-                text(selected).size(15).font(SEMIBOLD),
-            ]
-            .spacing(2)
-            .width(190),
-            container(space())
-                .width(1)
-                .height(40)
-                .style(|_| container::Style {
-                    background: Some(BORDER.into()),
-                    ..container::Style::default()
-                }),
-            source_choice(
-                "Download for me".into(),
-                w.source == Source::Download,
-                w.can_download().then_some(Message::UseDownload)
-            ),
-            source_choice(
-                iso_label,
-                matches!(w.source, Source::Iso(_)),
-                Some(Message::ChooseIso)
-            ),
+    let mut source_row = row![
+        column![
+            text("SELECTED").size(12).font(SEMIBOLD).color(MUTED),
+            text(selected).size(15).font(SEMIBOLD),
+        ]
+        .spacing(2)
+        .width(if app.narrow { Length::Fill } else { 190.into() }),
+        container(space())
+            .width(1)
+            .height(40)
+            .style(|_| container::Style {
+                background: Some(BORDER.into()),
+                ..container::Style::default()
+            }),
+        source_choice(
+            "Download for me".into(),
+            w.source == Source::Download,
+            w.can_download().then_some(Message::UseDownload)
+        ),
+        source_choice(
+            iso_label,
+            matches!(w.source, Source::Iso(_)),
+            Some(Message::ChooseIso)
+        ),
+    ]
+    .spacing(if app.narrow { 14 } else { 20 })
+    .align_y(Alignment::Center);
+    // Narrow: no drop box (the heading says an ISO can be dropped anywhere).
+    if !app.narrow {
+        source_row = source_row.push(
             container(text("Or drop an ISO here — Hitch will recognise it").size(13))
                 .padding([10, 14])
                 .width(Length::Fill)
                 .style(style::dashed),
-        ]
-        .spacing(20)
-        .align_y(Alignment::Center),
-    )
-    .padding([16, 20])
-    .style(style::panel);
+        );
+    }
+    let source = container(source_row).padding([16, 20]).style(style::panel);
 
     column![
         main_area(column![top, scroll(grid).height(Length::Fill), source].spacing(18)),
@@ -419,13 +441,19 @@ fn drives(app: &App) -> E<'_> {
                 "Pick one drive, or several to write them all at once. The list updates as you plug drives in."
             )
         ]
-        .spacing(6),
-        space::horizontal(),
-        button(text("Select all USB drives").size(13).font(MEDIUM))
+        .spacing(6)
+        .width(Length::Fill),
+        button(
+            text("Select all USB drives")
+                .size(13)
+                .font(MEDIUM)
+                .wrapping(text::Wrapping::None)
+        )
             .padding([9, 14])
             .style(style::secondary)
             .on_press(Message::SelectAllUsb)
     ]
+    .spacing(16)
     .align_y(Alignment::End);
 
     let mut list = Column::new().spacing(8);
@@ -948,21 +976,30 @@ fn review(app: &App) -> E<'_> {
         notes,
     ]
     .spacing(18);
+    let warning = text(format!(
+        "Everything on these {n} {drives_word} will be erased."
+    ))
+    .size(13)
+    .font(MEDIUM)
+    .color(style::DANGER);
+    // Narrow: the warning and the backup box go on a line of their own above the buttons.
+    if app.narrow {
+        return column![
+            main_area(body),
+            column![warning, confirm]
+                .spacing(10)
+                .padding(Padding::from([0, 28]).top(12)),
+            footer(secondary("Back", Message::Back), vec![erase.into()])
+        ]
+        .into();
+    }
     column![
         main_area(body),
         footer(
-            row![
-                secondary("Back", Message::Back),
-                text(format!(
-                    "Everything on these {n} {drives_word} will be erased."
-                ))
-                .size(13)
-                .font(MEDIUM)
-                .color(style::DANGER),
-            ]
-            .spacing(14)
-            .align_y(Alignment::Center)
-            .into(),
+            row![secondary("Back", Message::Back), warning]
+                .spacing(14)
+                .align_y(Alignment::Center)
+                .into(),
             vec![confirm.into(), erase.into()]
         )
     ]

@@ -42,6 +42,8 @@ pub struct App {
     pub motion: motion::Motion,
     /// The window fills the screen (the title bar shows "restore"; no resize edges).
     pub maximized: bool,
+    /// The window is narrower than the mockups (half a screen): screens stack their parts.
+    pub narrow: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +95,7 @@ pub enum Message {
     /// The app's own title bar and window edges.
     Window(chrome::Chrome),
     Maximized(bool),
+    Resized(Size),
 }
 
 const CATALOG: &str = include_str!("../../../catalog/catalog.toml");
@@ -121,6 +124,7 @@ impl App {
             notice: None,
             motion: motion::Motion::new(),
             maximized: false,
+            narrow: is_narrow(start_size()),
         };
         let first = if app.shots.is_some() {
             Task::done(Message::Shot(0))
@@ -319,6 +323,10 @@ impl App {
             Message::Shotted(n, s) => return shots::save(self, n, s),
             Message::Window(c) => return chrome::act(c),
             Message::Maximized(m) => self.maximized = m,
+            Message::Resized(size) => {
+                self.narrow = is_narrow(size);
+                return chrome::act(chrome::Chrome::Resized);
+            }
             Message::MakeMore => {
                 if !self.keep_image {
                     let _ = std::fs::remove_file(self.work.join("os.img"));
@@ -382,9 +390,7 @@ impl App {
     fn subscription(&self) -> Subscription<Message> {
         let drops = event::listen_with(|e, _, _| match e {
             UiEvent::Window(window::Event::FileDropped(p)) => Some(Message::FileDropped(p)),
-            UiEvent::Window(window::Event::Resized(_)) => {
-                Some(Message::Window(chrome::Chrome::Resized))
-            }
+            UiEvent::Window(window::Event::Resized(size)) => Some(Message::Resized(size)),
             _ => None,
         });
         let mut subs = vec![drops];
@@ -467,6 +473,22 @@ fn refresh(demo: bool) -> Task<Message> {
     Task::perform(jobs::list_drives(demo), Message::Drives)
 }
 
+/// Below this width the screens use their narrow layout.
+fn is_narrow(size: Size) -> bool {
+    size.width < 900.0
+}
+
+/// 1100×640 like the mockups; `HITCH_SIZE=WxH` starts at another size (screenshots).
+fn start_size() -> Size {
+    std::env::var("HITCH_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some(Size::new(w.parse().ok()?, h.parse().ok()?))
+        })
+        .unwrap_or(Size::new(1100.0, 640.0))
+}
+
 fn main() -> iced::Result {
     // On Windows, wgpu's default probe loads the Vulkan and OpenGL backends together, which
     // crashes some drivers at startup (access violation). DirectX 12 with Vulkan as fallback
@@ -492,8 +514,9 @@ fn main() -> iced::Result {
         })
         .subscription(App::subscription)
         .window(window::Settings {
-            size: Size::new(1100.0, 640.0),
-            min_size: Some(Size::new(960.0, 600.0)),
+            size: start_size(),
+            // Half of a 1366-wide screen still fits, for side-by-side tiling.
+            min_size: Some(Size::new(660.0, 560.0)),
             icon,
             // The app draws its own title bar (`chrome.rs`), alike on Windows and Linux.
             decorations: false,
