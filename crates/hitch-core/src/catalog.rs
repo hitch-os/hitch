@@ -1,9 +1,8 @@
 //! The distro catalog.
 //!
 //! The catalog is data, not code: new distro releases ship as a catalog update
-//! without a new app release. In production the app downloads it from the repo
-//! and verifies a minisign (ed25519) signature before trusting it.
-//! TODO: signature verification.
+//! without a new app release. Before trusting a fetched catalog, the app verifies its
+//! minisign (ed25519) signature with [`Catalog::from_signed_toml`].
 
 use crate::releases::{Release, ReleaseSource};
 use serde::{Deserialize, Serialize};
@@ -136,6 +135,24 @@ pub enum CatalogError {
     Parse(#[from] toml::de::Error),
     #[error("duplicate catalog id: {0}")]
     DuplicateId(String),
+    #[error("catalog signature error: {0}")]
+    Signature(String),
+}
+
+/// Verify a minisign signature (`sig`, the `.minisig` text) over `data` against `pubkey`
+/// (either a base64 `RW...` key or a two-line `.pub` file).
+pub fn verify_signature(data: &[u8], sig: &str, pubkey: &str) -> Result<(), CatalogError> {
+    let key_line = pubkey
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("untrusted comment:"))
+        .ok_or_else(|| CatalogError::Signature("empty public key".into()))?;
+    let pk = minisign_verify::PublicKey::from_base64(key_line)
+        .map_err(|e| CatalogError::Signature(e.to_string()))?;
+    let signature = minisign_verify::Signature::decode(sig)
+        .map_err(|e| CatalogError::Signature(e.to_string()))?;
+    pk.verify(data, &signature, false)
+        .map_err(|e| CatalogError::Signature(e.to_string()))
 }
 
 impl Catalog {
@@ -148,6 +165,12 @@ impl Catalog {
             }
         }
         Ok(cat)
+    }
+
+    /// Verify `toml` against its minisign signature `sig` and `pubkey`, then parse it.
+    pub fn from_signed_toml(toml: &str, sig: &str, pubkey: &str) -> Result<Self, CatalogError> {
+        verify_signature(toml.as_bytes(), sig, pubkey)?;
+        Self::from_toml(toml)
     }
 
     pub fn get(&self, id: &str) -> Option<&CatalogEntry> {
@@ -258,6 +281,37 @@ support = "supported"
         assert!(matches!(
             Catalog::from_toml(s),
             Err(CatalogError::DuplicateId(_))
+        ));
+    }
+
+    #[test]
+    fn verifies_minisign_signatures_and_rejects_tampering() {
+        // Official minisign-verify test vector ("test").
+        let pubkey = "untrusted comment: minisign public key\n\
+                      RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3\n";
+        let sig = "untrusted comment: signature from minisign secret key\n\
+                   RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\n\
+                   trusted comment: timestamp:1556193335\tfile:test\n\
+                   y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==\n";
+        verify_signature(b"test", sig, pubkey).unwrap();
+        // Raw base64 key without comment line works too.
+        verify_signature(
+            b"test",
+            sig,
+            "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+        )
+        .unwrap();
+        assert!(matches!(
+            verify_signature(b"tampered", sig, pubkey),
+            Err(CatalogError::Signature(_))
+        ));
+        assert!(matches!(
+            verify_signature(b"test", "not a signature", pubkey),
+            Err(CatalogError::Signature(_))
+        ));
+        assert!(matches!(
+            Catalog::from_signed_toml("version = 1\n", sig, pubkey),
+            Err(CatalogError::Signature(_))
         ));
     }
 }

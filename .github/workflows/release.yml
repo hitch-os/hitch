@@ -1,10 +1,13 @@
 name: Release
 
-# Builds the Windows package: the app, the builder and helper, the static Linux builder for
-# the builder VM, and QEMU (from MSYS2) with the DLLs and BIOS files it needs. Started by
-# hand for now; downloadable as a workflow artifact.
+# Builds release packages for Windows (zip with bundled QEMU + static Linux VM builder) and
+# Linux (tar.gz + .deb). Manual runs upload workflow artifacts; pushing a `v*` tag (e.g.
+# `v0.1.0-rc.1` or `v0.1.0`) also publishes a GitHub Release with SHA256SUMS.
 on:
   workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
@@ -96,7 +99,6 @@ jobs:
           if (-not $p.WaitForExit(60000)) {
             $p.Refresh()
             Write-Host "QEMU did not finish within a minute; its window: '$($p.MainWindowTitle)'"
-            # Read the dialog's text.
             Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
             $el = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
             $el.FindAll([System.Windows.Automation.TreeScope]::Descendants,
@@ -104,7 +106,6 @@ jobs:
               ForEach-Object { Write-Host "  dialog: $($_.Current.Name)" }
             Get-Content qemu-out.txt, qemu-err.txt -ErrorAction SilentlyContinue | Write-Host
             $p.Kill()
-            # For comparison: the same with MSYS2 on the PATH.
             $env:PATH = "${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin;$env:PATH"
             $q = Start-Process -FilePath "$dir\qemu-system-x86_64.exe" -ArgumentList "--version" `
               -RedirectStandardOutput qemu-out2.txt -NoNewWindow -PassThru
@@ -148,15 +149,134 @@ jobs:
           https://packages.msys2.org/.
           EOF
           du -sh "$out" "$out/qemu"
-      - name: Check that the bundled QEMU starts
+      - name: Check that the bundled QEMU and tools start
         shell: pwsh
         run: |
           & dist/hitch-windows-x64/qemu/qemu-system-x86_64.exe --version
           if ($LASTEXITCODE -ne 0) { exit 1 }
           & dist/hitch-windows-x64/hitch-build.exe vm --help
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          & dist/hitch-windows-x64/hitch-helper.exe --version
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Zip Windows package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/hitch-windows-x64 -DestinationPath dist/hitch-windows-x64.zip
       - uses: actions/upload-artifact@v7
         with:
           name: hitch-windows-x64
           path: dist/hitch-windows-x64/
           retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: dist/hitch-windows-x64.zip
+          retention-days: 14
+
+  linux:
+    name: Linux packages (tar.gz + deb)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
+      - name: Smoke-test binaries
+        run: |
+          ./target/release/hitch-build --version
+          ./target/release/hitch-helper --version
+          ./target/release/hitch-helper list | head -c 200
+          echo
+      - name: Assemble tarball and .deb
+        run: |
+          set -euxo pipefail
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            base=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+            ver="${base}+g$(git rev-parse --short HEAD)"
+          fi
+          # Debian sorts ~ before the base version (0.1.0~rc.1 < 0.1.0).
+          deb_ver="${ver/-/~}"
+
+          # 1. Portable tarball
+          tar_dir="dist/hitch-linux-x86_64"
+          mkdir -p "$tar_dir/share/applications" "$tar_dir/share/icons"
+          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper "$tar_dir/"
+          cp LICENSE NOTICE "$tar_dir/"
+          cp assets/linux/hitch-os.desktop "$tar_dir/share/applications/"
+          cp -r assets/brand/linux/hicolor "$tar_dir/share/icons/"
+          tar -C dist -czf "dist/hitch-linux-x86_64.tar.gz" hitch-linux-x86_64
+
+          # 2. Debian/Ubuntu .deb
+          deb_root="dist/deb"
+          mkdir -p "$deb_root/DEBIAN" \
+            "$deb_root/usr/bin" \
+            "$deb_root/usr/share/applications" \
+            "$deb_root/usr/share/icons" \
+            "$deb_root/usr/share/doc/hitch"
+          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper "$deb_root/usr/bin/"
+          install -m 644 assets/linux/hitch-os.desktop "$deb_root/usr/share/applications/"
+          cp -r assets/brand/linux/hicolor "$deb_root/usr/share/icons/"
+          install -m 644 LICENSE NOTICE "$deb_root/usr/share/doc/hitch/"
+          size_kb=$(du -sk "$deb_root/usr" | awk '{print $1}')
+          cat > "$deb_root/DEBIAN/control" <<EOF
+          Package: hitch
+          Version: ${deb_ver}
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Installed-Size: ${size_kb}
+          Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
+          Homepage: https://github.com/hitch-os/hitch
+          Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux
+          Recommends: udisks2, polkitd | policykit-1
+          Description: Install full, persistent Linux systems onto USB drives
+           Hitch builds portable Linux installations from official distro ISOs on your
+           own PC and writes them to one or more USB or secondary drives at once.
+          EOF
+          dpkg-deb --root-owner-group --build "$deb_root" "dist/hitch_${deb_ver}_amd64.deb"
+          dpkg-deb --info "dist/hitch_${deb_ver}_amd64.deb"
+          ls -lh dist/*.tar.gz dist/*.deb
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          path: |
+            dist/hitch-linux-x86_64.tar.gz
+            dist/hitch_*_amd64.deb
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-windows
+          path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: release-assets
+      - name: Checksums and GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          prerelease=()
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            prerelease+=(--prerelease)
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "Hitch ${GITHUB_REF_NAME}" \
+            --generate-notes \
+            "${prerelease[@]}" \
+            -- *

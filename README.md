@@ -87,11 +87,11 @@ cargo test
 
 On Linux, `cargo test` also runs the first-boot script's own tests (needs bash).
 
-Try the helper on Linux (writing needs root for now; udisks2/polkit support is planned):
+Try the helper on Linux (uses udisks2 + polkit when available, or `sudo`):
 
 ```
 cargo run -p hitch-helper -- list
-sudo ./target/debug/hitch-helper write --image os.img --target /dev/sdX --verify
+./target/debug/hitch-helper write --image os.img --target /dev/sdX --verify
 ```
 
 It refuses the disk the running system is on, drives under 16 GB, and drives
