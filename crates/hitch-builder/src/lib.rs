@@ -8,6 +8,7 @@
 
 pub mod casper;
 pub mod host;
+pub mod iso;
 pub mod togo;
 pub mod ubuntu;
 pub mod vm;
