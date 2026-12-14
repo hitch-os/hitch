@@ -85,7 +85,7 @@ list = "endoflife"
 url = "https://endoflife.date/api/v1/products/linuxmint/"
 one_per_major = true
 known = ["22.3 LTS", "21.3 LTS"]
-tested = ["22.3"]
+tested = ["22.3", "21.3"]
 
 [[entry]]
 id = "linuxmint-xfce"
