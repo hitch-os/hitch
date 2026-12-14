@@ -106,6 +106,18 @@ case $distro in
         iso=${url##*/} base=${url%/*}
         printf '%s  %s\n' "$(jq -r .sha_sum build.json)" "$iso" > SUMS
         ;;
+    debian)
+        release=${release:-current} flavour=${flavour:-gnome}
+        base="https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid"
+        curl -fsSL "$base/SHA256SUMS" -o SUMS
+        iso=$(grep -oE "debian-live-[0-9.]+-amd64-$flavour\.iso" SUMS | sort -V | tail -n1)
+        ;;
+    kali)
+        release=${release:-current} flavour=${flavour:-live}
+        base="https://cdimage.kali.org/current"
+        curl -fsSL "$base/SHA256SUMS" -o SUMS
+        iso=$(grep -oE "kali-linux-[0-9.a-z]+-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+        ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
 say "Fetching $distro $release $flavour"
@@ -123,6 +135,8 @@ fi
 grep -E " \*?$iso\$" SUMS | sha256sum -c -
 
 # --- 2. Build ----------------------------------------------------------------------------
+build_subcmd=ubuntu
+[[ $distro == debian || $distro == kali ]] && build_subcmd=debian
 if [[ ${BUILDER:-native} == vm ]]; then
     say "Fetching Alpine's virt ISO for the builder VM"
     alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64
@@ -133,18 +147,18 @@ if [[ ${BUILDER:-native} == vm ]]; then
         virt && /sha256:/ { print f, $2; exit }' alpine.yaml)
     [[ -f $alpine_iso ]] || curl -fL --retry 3 -o "$alpine_iso" "$alpine/$alpine_iso"
     echo "$alpine_sum  $alpine_iso" | sha256sum -c -
-    say "Building os.img from $iso in the builder VM"
-    "$build_bin" vm --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
+    say "Building os.img from $iso in the builder VM ($build_subcmd)"
+    "$build_bin" vm --builder "$build_subcmd" --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
         --out os.img --force --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
 elif [[ ${BUILDER:-native} == rootless ]]; then
-    say "Building os.img from $iso without root"
-    "$build_bin" ubuntu --iso "$iso" --out os.img --force \
+    say "Building os.img from $iso without root ($build_subcmd)"
+    "$build_bin" "$build_subcmd" --iso "$iso" --out os.img --force \
         --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
 else
-    say "Building os.img from $iso"
-    sudo "$build_bin" ubuntu --iso "$iso" --out os.img --force \
+    say "Building os.img from $iso ($build_subcmd)"
+    sudo "$build_bin" "$build_subcmd" --iso "$iso" --out os.img --force \
         --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
     sudo chown "$(id -u):$(id -g)" os.img

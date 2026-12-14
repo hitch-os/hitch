@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       distro:
-        description: ubuntu, mint, zorin, pop, or a flavour (kubuntu, xubuntu, lubuntu, ubuntu-mate, ubuntu-budgie, ubuntustudio, ubuntu-unity, ubuntucinnamon, edubuntu, ubuntukylin)
+        description: ubuntu, debian, kali, mint, zorin, pop, or a flavour (kubuntu, xubuntu, lubuntu, ubuntu-mate, ubuntu-budgie, ubuntustudio, ubuntu-unity, ubuntucinnamon, edubuntu, ubuntukylin)
         default: ubuntu
       release:
         description: Release (empty for the newest; ubuntu defaults to 24.04)
