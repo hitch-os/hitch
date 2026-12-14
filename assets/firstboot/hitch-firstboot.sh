@@ -219,13 +219,20 @@ cleanup() {
 
 # The first boot's log says whether the firmware has Secure Boot on (helps when a PC won't boot
 # a drive later).
+# The SecureBoot variable: 4 attribute bytes, then 1 (on) or 0 (off). Read with `tail -c 1`:
+# `od -j` read it as off on Ubuntu 26.10 (Rust coreutils) while Secure Boot was on.
+secure_boot_on() {
+    local b
+    b=$(tail -c 1 "$1" 2>/dev/null | tr -d '\0')
+    [[ $b == $'\x01' ]]
+}
+
 log_secure_boot() {
-    local var=/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c state
+    local var=${SB_VAR:-/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c}
     if [[ ! -d /sys/firmware/efi ]]; then
         log "booted without UEFI"
     elif [[ -r $var ]]; then
-        state=$(od -An -t u1 -j 4 -N 1 "$var" 2>/dev/null | tr -d ' ')
-        if [[ $state == 1 ]]; then log "Secure Boot is on"; else log "Secure Boot is off"; fi
+        if secure_boot_on "$var"; then log "Secure Boot is on"; else log "Secure Boot is off"; fi
     else
         log "Secure Boot is off (this firmware has no Secure Boot)"
     fi

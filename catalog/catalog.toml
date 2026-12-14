@@ -332,6 +332,8 @@ homepage = "https://ubuntustudio.org/download/"
 sums = "https://cdimage.ubuntu.com/ubuntustudio/releases/{version}/release/SHA256SUMS"
 prefix = "ubuntustudio-{version}"
 suffix = "-desktop-amd64.iso"
+# 24.04 shipped a "dvd" ISO.
+other_suffixes = ["-dvd-amd64.iso"]
 signed_by = "ubuntu-cdimage"
 
 [entry.releases]

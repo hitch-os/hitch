@@ -696,7 +696,25 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
 
     // 8. Initramfs with generic drivers, for every installed kernel.
     cx.step();
-    let kernels = kernels_in(cx.host, &boot)?;
+    let mut kernels = kernels_in(cx.host, &boot)?;
+    if kernels.is_empty() {
+        // 22.04 and 24.04's single-squashfs ISOs keep the kernel package installed but its
+        // file stripped (it sits on the ISO as casper/vmlinuz), so apt has nothing to do.
+        // With the modules of exactly one kernel present, that is the same kernel.
+        let modules = cx.host.read_dir(&join(&root, "lib/modules"))?;
+        let casper_kernel = join(&iso, "casper/vmlinuz");
+        if let [k] = modules.as_slice()
+            && cx.host.exists(&casper_kernel)
+        {
+            cx.log(format!(
+                "the kernel {k} is installed without its file; taking it from the ISO"
+            ));
+            cx.run(
+                Cmd::new("cp").args([s(&casper_kernel), s(&join(&boot, &format!("vmlinuz-{k}")))]),
+            )?;
+            kernels = vec![k.clone()];
+        }
+    }
     if kernels.is_empty() {
         bail!("the system in this ISO has no kernel in /boot, and none could be installed");
     }
@@ -1415,6 +1433,7 @@ mod tests {
             "chroot /w/root apt-cache",
             "linux-generic\nlinux-generic-hwe-24.04\n",
         );
+        h.dir("/w/root/lib/modules", &[]);
         let err = run(&mut h).0.unwrap_err().to_string();
         // The fake's /boot never gains a kernel, so the build stops after the install.
         assert!(err.contains("none could be installed"), "{err}");
@@ -1424,6 +1443,29 @@ mod tests {
         assert!(h.ran.iter().any(|l| l.contains("apt-get")
             && l.ends_with("install -y --no-install-recommends grub-efi-amd64-signed shim-signed linux-generic-hwe-24.04")));
         mounts_balanced(&h);
+    }
+
+    #[test]
+    fn a_kernel_installed_without_its_file_comes_from_the_iso() {
+        // Kubuntu 24.04, Ubuntu 22.04: linux-image is installed, /boot is empty, the kernel
+        // is casper/vmlinuz on the ISO.
+        let mut h = host();
+        h.dir("/w/root/boot", &["grub"]);
+        h.answer(
+            "chroot /w/root apt-cache",
+            "linux-generic\nlinux-generic-hwe-24.04\n",
+        );
+        h.dir("/w/root/lib/modules", &["6.8.0-41-generic"]);
+        h.file("/w/iso/casper/vmlinuz", "");
+        run(&mut h).0.unwrap();
+        assert!(
+            h.ran
+                .contains(&"cp /w/iso/casper/vmlinuz /w/root/boot/vmlinuz-6.8.0-41-generic".into())
+        );
+        assert!(
+            h.ran
+                .contains(&"chroot /w/root update-initramfs -c -k 6.8.0-41-generic".into())
+        );
     }
 
     #[test]

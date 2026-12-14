@@ -71,7 +71,11 @@ case $distro in
         release=${release:-$default} flavour=${flavour:-desktop}
         base="https://cdimage.ubuntu.com/$distro/releases/$release/release"
         curl -fsSL "$base/SHA256SUMS" -o SUMS
-        iso=$(grep -oE "$distro-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+        # (|| true: no match must reach the "no ISO listed" message, not stop set -e here.)
+        iso=$(grep -oE "$distro-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1 || true)
+        # Ubuntu Studio 24.04 named its desktop ISO "dvd".
+        [[ -z $iso && $flavour == desktop ]] &&
+            iso=$(grep -oE "$distro-$release(\.[0-9]+)?-dvd-amd64\.iso" SUMS | sort -V | tail -n1 || true)
         ;;
     mint)
         root=https://mirrors.kernel.org/linuxmint/stable

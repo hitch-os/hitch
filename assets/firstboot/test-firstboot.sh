@@ -63,6 +63,14 @@ check grep -q "^PARTUUID=$root_uuid	/	ext4" "$fstab"
 check grep -q "^PARTUUID=$esp_uuid	/boot/efi	vfat" "$fstab"
 check grep -q '^PARTLABEL=hitch-rootfs	/srv' "$fstab"
 
+# The SecureBoot EFI variable: 4 attribute bytes, then the state.
+sb=$(mktemp)
+printf '\x06\x00\x00\x00\x01' >"$sb"
+check secure_boot_on "$sb"
+printf '\x06\x00\x00\x00\x00' >"$sb"
+check_not secure_boot_on "$sb"
+rm -f "$sb"
+
 # account=ask without a username leaves the mark for hitch-account; with one, it does not.
 ask_dir=$(mktemp -d)
 ASK_MARK=$ask_dir/ask-account

@@ -20,6 +20,9 @@ pub struct DownloadSpec {
     pub prefix: String,
     #[serde(default)]
     pub suffix: String,
+    /// Other endings the ISO had in some releases (Ubuntu Studio 24.04: `-dvd-amd64.iso`).
+    #[serde(default)]
+    pub other_suffixes: Vec<String>,
     /// Pop!_OS publishes builds through an API that answers with the URL and checksum.
     #[serde(default)]
     pub pop_api: Option<String>,
@@ -113,7 +116,7 @@ impl DownloadSpec {
         } else {
             let sums = self.sums.as_deref().ok_or(DownloadError::NoSource)?;
             let (name, sha256) =
-                pick_from_sums(index, &self.prefix, &self.suffix).ok_or_else(|| {
+                pick_from_sums(index, &self.prefix, &self.suffixes()).ok_or_else(|| {
                     DownloadError::NoMatch(format!("{}*{}", self.prefix, self.suffix))
                 })?;
             let dir = &sums[..sums.rfind('/').map_or(0, |i| i + 1)];
@@ -179,7 +182,16 @@ impl DownloadSpec {
         }
         self.sums.is_some()
             && !self.prefix.is_empty()
-            && version_of(file, &self.prefix, &self.suffix).is_some()
+            && self
+                .suffixes()
+                .iter()
+                .any(|s| version_of(file, &self.prefix, s).is_some())
+    }
+
+    fn suffixes(&self) -> Vec<&str> {
+        std::iter::once(self.suffix.as_str())
+            .chain(self.other_suffixes.iter().map(String::as_str))
+            .collect()
     }
 }
 
@@ -198,12 +210,13 @@ fn version_key(v: &str) -> Vec<u64> {
         .collect()
 }
 
-/// The newest ISO in a checksum list whose name fits `prefix` + version + `suffix`.
-pub fn pick_from_sums(text: &str, prefix: &str, suffix: &str) -> Option<(String, String)> {
+/// The newest ISO in a checksum list whose name fits `prefix` + version + one of `suffixes`.
+pub fn pick_from_sums(text: &str, prefix: &str, suffixes: &[&str]) -> Option<(String, String)> {
     parse_sums(text)
         .into_iter()
         .filter_map(|(name, hash)| {
-            let key = version_key(version_of(&name, prefix, suffix)?);
+            let v = suffixes.iter().find_map(|s| version_of(&name, prefix, s))?;
+            let key = version_key(v);
             Some((key, name, hash))
         })
         .max_by(|a, b| a.0.cmp(&b.0))
@@ -297,6 +310,7 @@ mod tests {
             suffix: "-desktop-amd64.iso".into(),
             pop_api: None,
             signed_by: Some("ubuntu-cdimage".into()),
+            ..Default::default()
         }
     }
 
@@ -321,7 +335,7 @@ mod tests {
             "{H1}  Zorin-OS-18.9-Core-64-bit.iso\n{H2}  Zorin-OS-18.10-Core-64-bit.iso\n\
              {H3}  Zorin-OS-18-Core-Beta-64-bit.iso\n"
         );
-        let (name, _) = pick_from_sums(&sums, "Zorin-OS-18", "-Core-64-bit.iso").unwrap();
+        let (name, _) = pick_from_sums(&sums, "Zorin-OS-18", &["-Core-64-bit.iso"]).unwrap();
         assert_eq!(name, "Zorin-OS-18.10-Core-64-bit.iso");
     }
 
@@ -358,6 +372,7 @@ mod tests {
             prefix: String::new(),
             suffix: String::new(),
             signed_by: None,
+            ..Default::default()
         };
         let json = format!(
             r#"{{"version":"24.04","url":"https://iso.pop-os.org/24.04/amd64/intel/20/pop-os_24.04_amd64_intel_20.iso","sha_sum":"{H1}","build":"20"}}"#
@@ -380,6 +395,27 @@ mod tests {
             ubuntu().resolve(&sums),
             Err(DownloadError::NoMatch(_))
         ));
+    }
+
+    #[test]
+    fn other_suffixes_find_older_names() {
+        let spec = DownloadSpec {
+            sums: Some(
+                "https://cdimage.ubuntu.com/ubuntustudio/releases/24.04/release/SHA256SUMS".into(),
+            ),
+            prefix: "ubuntustudio-24.04".into(),
+            suffix: "-desktop-amd64.iso".into(),
+            other_suffixes: vec!["-dvd-amd64.iso".into()],
+            ..Default::default()
+        };
+        let sums = format!(
+            "{H1} *ubuntustudio-24.04.4-dvd-amd64.iso\n{H2} *ubuntustudio-24.04.5-dvd-amd64.iso\n"
+        );
+        assert_eq!(
+            spec.resolve(&sums).unwrap().name,
+            "ubuntustudio-24.04.5-dvd-amd64.iso"
+        );
+        assert!(spec.names("ubuntustudio-24.04.5-dvd-amd64.iso"));
     }
 
     #[test]

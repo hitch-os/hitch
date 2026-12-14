@@ -295,6 +295,7 @@ pub async fn discover_releases(
                 d.sums = d.sums.as_deref().map(fill);
                 d.prefix = fill(&d.prefix);
                 d.suffix = fill(&d.suffix);
+                d.other_suffixes = d.other_suffixes.iter().map(|x| fill(x)).collect();
                 d.pop_api = d.pop_api.as_deref().map(fill);
                 d
             });
