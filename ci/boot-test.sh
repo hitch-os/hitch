@@ -198,6 +198,19 @@ printf '[Service]\nTTYPath=/dev/ttyS1\n' |
 sudo umount mnt
 sudo losetup -d "$loop"
 
+if [[ $twin == yes ]]; then
+    # What GRUB will see on each drive: the roots' filesystem UUIDs, and the UUIDs the
+    # ESPs' grub.cfg files search for.
+    for img in os.img twin.img; do
+        l=$(sudo losetup --find --show --partscan "$img")
+        say "$img root: $(sudo blkid -o value -s UUID "${l}p2")"
+        sudo mount -o ro "${l}p1" mnt
+        sudo grep -rH -e search -e prefix -e configfile mnt/EFI --include=grub.cfg || true
+        sudo umount mnt
+        sudo losetup -d "$l"
+    done
+fi
+
 # The drive is bigger than the image: the backup GPT is no longer at the end.
 truncate -s +2G os.img
 
