@@ -602,7 +602,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
                     text.push('\n');
                 }
                 cx.host.write_file(&excl_file, &text, 0o644)?;
-                cmd = cmd.args(["-excludes", "-ef", &s(&excl_file)]);
+                cmd = cmd.args(["-exclude-file", &s(&excl_file)]);
             }
             let r = cx.run(cmd.arg(s(&req.iso)));
             if !special.is_empty() {
@@ -2430,7 +2430,7 @@ mod tests {
             .position("unsquashfs -no-progress -f -d /w/root -o 8192")
             .unwrap();
         assert!(rm_whiteout < unpack_upper);
-        assert!(h.ran[unpack_upper].contains("-excludes -ef /w/excludes-1"));
+        assert!(h.ran[unpack_upper].contains("-exclude-file /w/excludes-1"));
         assert!(!h.files.contains_key("/w/excludes-1"));
         // Diverted tools put in place before apt/update-grub and restored before packing.
         let add_divert = h
