@@ -9,7 +9,7 @@
 #   ubuntu   24.04, 26.04, ...         live-server | desktop
 #   mint     22.3, ...                 cinnamon | mate | xfce
 #   zorin    18, ...                   Core | Lite | Education
-#   pop      24.04, 22.04              intel | nvidia
+#   pop      26.04, 24.04              generic | nvidia | intel (24.04 only)
 #
 # BUILDER=vm builds in the builder VM (QEMU + Alpine, as on Windows) instead of natively;
 # GUEST must then name a static (musl) hitch-build for inside the VM.
