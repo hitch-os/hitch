@@ -467,7 +467,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     bail!("--in-userns requires UID 0 inside the user namespace");
                 }
             } else if euid != "0" {
-                if let Err(reason) = check_rootless_host(&work, &euid) {
+                let reason = check_rootless_host(&work, &euid)
+                    .err()
+                    .map(|e| e.to_string())
+                    .or_else(|| {
+                        Command::new("fsck.erofs")
+                            .arg("--version")
+                            .output()
+                            .err()
+                            .map(|e| format!("fsck.erofs (erofs-utils) is not available: {e}"))
+                    });
+                if let Some(reason) = reason {
                     remove_empty_dirs(&work);
                     emit(BuildEvent::Error {
                         message: format!("rootless build unavailable: {reason}"),

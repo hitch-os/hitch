@@ -334,16 +334,18 @@ fn build_rootless(req: &FedoraBuild, cx: &mut Ctx) -> Result<Built> {
 
     // 2. Opening/unpacking the system image
     cx.next_step();
-    cx.host.create_dir_all(&root)?;
     let erofs = file_is_erofs(&live_img)?;
     if erofs {
+        // `--overwrite` prevents interactive prompts if any path already exists; stdin is null.
         cx.run(
             Cmd::new("fsck.erofs")
                 .arg(format!("--extract={}", root.display()))
+                .arg("--overwrite")
                 .arg(&live_img),
         )
         .context("unpacking Fedora EROFS image (is erofs-utils installed?)")?;
     } else {
+        cx.host.create_dir_all(&root)?;
         cx.run(
             Cmd::new("unsquashfs")
                 .args(["-f", "-no-progress", "-d"])
@@ -509,6 +511,21 @@ fn configure_system(
     // 9. Adding the first-boot service
     cx.next_step();
     install_firstboot(cx, root)?;
+    // Ensure SELinux (both `setfiles` and first-boot `/.autorelabel` on rootless images) labels
+    // `/usr/lib/hitch/*` as `bin_t` so systemd runs them in `unconfined_service_t` instead of
+    // `init_t` (which cannot read `dosfs_t` `/boot/efi/hitch/firstboot.conf`).
+    let fc_local = root.join("etc/selinux/targeted/contexts/files/file_contexts.local");
+    if let Some(parent) = fc_local.parent() {
+        let _ = cx.host.create_dir_all(parent);
+    }
+    let mut fc_text = cx.host.read_to_string(&fc_local)?.unwrap_or_default();
+    if !fc_text.contains("/usr/lib/hitch") {
+        if !fc_text.is_empty() && !fc_text.ends_with('\n') {
+            fc_text.push('\n');
+        }
+        fc_text.push_str("/usr/lib/hitch(/.*)?\tsystem_u:object_r:bin_t:s0\n");
+        cx.host.write_file(&fc_local, &fc_text, 0o644)?;
+    }
     if rootless_mode {
         cx.host.write_file(&root.join(".autorelabel"), "", 0o644)?;
     } else if cx
@@ -526,9 +543,6 @@ fn configure_system(
         ))
         .is_ok()
     {
-        // Label Hitch's service scripts as bin_t so systemd transitions them to
-        // unconfined_service_t instead of running them in init_t (which cannot read
-        // dosfs_t /boot/efi/hitch/firstboot.conf under SELinux enforcing).
         let _ = cx.run(chroot(
             root,
             &[
