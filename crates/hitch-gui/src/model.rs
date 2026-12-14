@@ -761,7 +761,7 @@ pub(crate) mod tests {
         assert!(!cards.iter().any(|id| id.starts_with("kubuntu")));
         let ubuntu = w.catalog.get("ubuntu-desktop@26.04").unwrap();
         let editions = w.editions_in_group(ubuntu);
-        assert_eq!(editions.len(), 11);
+        assert_eq!(editions.len(), 12);
         assert_eq!(editions[0].id, "ubuntu-desktop@26.04");
         // MATE has no 26.04: its newest release stands in.
         assert!(editions.iter().any(|e| e.id == "ubuntu-mate-desktop@24.04"));

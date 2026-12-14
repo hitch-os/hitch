@@ -28,6 +28,30 @@ known = ["26.04 LTS", "24.04 LTS"]
 tested = ["26.10", "26.04", "24.04", "22.04"]
 
 [[entry]]
+id = "ubuntu-server"
+group = "ubuntu"
+name = "Ubuntu {version} Server"
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 6
+homepage = "https://ubuntu.com/download/server"
+
+[entry.download]
+sums = "https://releases.ubuntu.com/{version}/SHA256SUMS"
+prefix = "ubuntu-{version}"
+suffix = "-live-server-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["24.04"]
+
+[[entry]]
 id = "fedora-workstation"
 group = "fedora"
 name = "Fedora {version} Workstation"
@@ -373,6 +397,167 @@ list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["44", "43"]
 tested = ["44"]
+
+[[entry]]
+id = "fedora-design-suite"
+group = "fedora"
+name = "Fedora {version} Design Suite"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://fedoraproject.org/labs/design-suite/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Design_suite-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-games"
+group = "fedora"
+name = "Fedora {version} Games"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 16
+homepage = "https://fedoraproject.org/labs/games/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Games-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-jam"
+group = "fedora"
+name = "Fedora {version} Jam"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/labs/jam/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Jam_KDE-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-scientific"
+group = "fedora"
+name = "Fedora {version} Scientific"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/labs/scientific/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Scientific_KDE-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-astronomy"
+group = "fedora"
+name = "Fedora {version} Astronomy"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/labs/astronomy/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Astronomy_KDE-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-python-classroom"
+group = "fedora"
+name = "Fedora {version} Python Classroom"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://fedoraproject.org/labs/python-classroom/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Python-Classroom-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
+
+[[entry]]
+id = "fedora-robotics"
+group = "fedora"
+name = "Fedora {version} Robotics"
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 13
+homepage = "https://fedoraproject.org/labs/robotics/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Robotics-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44", "43"]
+tested = []
 
 [[entry]]
 id = "linuxmint-cinnamon"
