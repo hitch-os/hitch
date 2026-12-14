@@ -1002,7 +1002,18 @@ fn review(app: &App) -> E<'_> {
         ),
         Source::Iso(None) => String::new(),
     };
-    let summary = format!("{mode} · {} · {account} · {source}", w.language.name);
+    // The keyboard only when it isn't the language's own.
+    let keyboard = match w.keyboard {
+        Some(k) if Some(k) != hitch_core::lang::keyboard(w.language.keyboard) => {
+            format!(" · {k}")
+        }
+        _ => String::new(),
+    };
+    let summary = format!(
+        "{mode} · {}{keyboard} · {} · {account} · {source}",
+        w.language.name,
+        w.timezone.replace('_', " ")
+    );
 
     let headers = row![
         text("Drive")
