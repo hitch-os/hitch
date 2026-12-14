@@ -5,3 +5,6 @@
 *.zst
 .DS_Store
 Thumbs.db
+# Contributor notes live in a separate private repo, checked out here.
+/docs/
+/CLAUDE.md

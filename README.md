@@ -54,12 +54,12 @@ Everything is built on your own PC from each project's official ISO, downloaded 
 the project's servers (checksums verified, and signatures where the project signs them) or
 supplied by you. Hitch does not host or redistribute operating system images.
 
-## Documentation
+## Testing
 
-- [`docs/distro-notes.md`](docs/distro-notes.md): what each system's ISO and first start really
-  do, as found by boot tests and real PCs. Read before changing the builder or the catalog.
-- [`docs/testing-and-releases.md`](docs/testing-and-releases.md): local checks, CI, the boot
-  test, looking inside ISOs, building the Windows package.
+Every push runs `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` on Linux and
+Windows (`.github/workflows/ci.yml`). The boot test (`.github/workflows/boot-test.yml`, started
+by hand) builds a system from an official ISO with `ci/boot-test.sh`, writes it as a USB stick
+would be written, then boots it in QEMU with UEFI and Secure Boot and checks the first start.
 
 ## Layout
 
@@ -76,8 +76,7 @@ hitch/
 ├─ assets/linux/     # desktop entry
 ├─ assets/vm/        # the builder VM's guest script (Windows hosts)
 ├─ catalog/          # distro catalog (signed in releases)
-├─ ci/               # boot test and its helpers
-└─ docs/             # findings and how-tos for contributors
+└─ ci/               # boot test and its helpers
 ```
 
 ## Build
@@ -105,8 +104,7 @@ cargo build -p hitch-builder
 sudo ./target/debug/hitch-build ubuntu --iso ubuntu-26.04.1-desktop-amd64.iso --out os.img
 ```
 
-On Windows the same build runs in QEMU (`hitch-build vm ...`); the Windows package bundles QEMU
-(see [`docs/testing-and-releases.md`](docs/testing-and-releases.md)).
+On Windows the same build runs in QEMU (`hitch-build vm ...`); the Windows package bundles QEMU.
 
 Try the app. `--demo` shows made-up drives and a simulated install, so it is safe on any PC:
 

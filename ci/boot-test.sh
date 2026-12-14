@@ -19,8 +19,8 @@
 #
 # HITCH_TWIN=yes also writes a second drive from the same image (its own GUIDs, hostname
 # hitch-twin) and plugs it in ahead of the stick, as when two Hitch drives sit in one PC.
-# The stick must still start its own system (docs/distro-notes.md, "Several Hitch drives
-# in one PC"; systems with GRUB older than 2.12 still share the filesystem UUID and fail).
+# The stick must still start its own system, not the twin's (GRUB finds its root by filesystem
+# UUID; systems with GRUB older than 2.12 still share the UUID and fail).
 #
 # BUILDER=vm builds in the builder VM (QEMU + Alpine, as on Windows) instead of natively;
 # GUEST must then name a static (musl) hitch-build for inside the VM.
