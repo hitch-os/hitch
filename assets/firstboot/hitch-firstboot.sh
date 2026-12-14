@@ -263,16 +263,26 @@ log_language() {
     log "language ${lang:-unset}, keyboard ${kb:-unset}"
 }
 
-# The EFI partition's fstab entry is `nofail`, so it may not be mounted yet. If no config is
-# visible, mount this drive's own hitch-esp partition at /boot/efi.
+# Mount this drive's own hitch-esp partition at /boot/efi. fstab names it by label until
+# pin_fstab runs, and every Hitch drive has a hitch-esp: with two in one PC, /boot/efi may hold
+# the other drive's ESP (and its firstboot.conf). The entry is also `nofail`, so it may be
+# missing. Either way, put this drive's own there.
 mount_own_esp() {
-    findmnt -rn /boot/efi >/dev/null 2>&1 && return 0
-    local src dev disk esp
+    local src dev disk esp cur
     src=$(findmnt -no SOURCE /) || return 0
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
     esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
     [[ -n $esp ]] || return 0
+    if cur=$(findmnt -no SOURCE /boot/efi 2>/dev/null); then
+        [[ $(readlink -f "$cur") == "$(readlink -f "$esp")" ]] && return 0
+        if umount /boot/efi; then
+            log "/boot/efi held $cur, another drive's EFI partition"
+        else
+            log "could not unmount $cur from /boot/efi"
+            return 0
+        fi
+    fi
     mkdir -p /boot/efi
     if mount "$esp" /boot/efi; then
         log "mounted $esp at /boot/efi"
@@ -296,7 +306,8 @@ main() {
     log_secure_boot
     log_language
     local conf
-    conf=$(find_conf) || { mount_own_esp; conf=$(find_conf) || conf=""; }
+    mount_own_esp
+    conf=$(find_conf) || conf=""
     [[ -n $conf ]] && read_conf "$conf"
 
     new_identity
