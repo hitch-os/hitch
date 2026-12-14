@@ -107,7 +107,7 @@ name = "Lubuntu 26.04 LTS"
 family = "casper"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://lubuntu.me/downloads/"
 
