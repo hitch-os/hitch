@@ -3,7 +3,7 @@
 //!
 //! Needs root for now (loop devices, squashfs and overlay mounts, chroot); on Windows the
 //! same steps will run inside the builder VM. Tools used: mount, umount, losetup, sgdisk,
-//! mkfs.vfat, mkfs.ext4, e2fsck, du, cp, truncate, chroot.
+//! mkfs.vfat, mkfs.ext4, tune2fs, e2fsck, du, cp, truncate, chroot.
 //!
 //! Nothing here touches a real drive: everything happens in `work` and the image file.
 
@@ -774,6 +774,21 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     if !cfg.contains("hitch_root") {
         bail!("update-grub did not pick up Hitch's GRUB settings; the drive would not boot");
     }
+    // Each drive gets its own filesystem UUID (when GRUB can read the checksum seed that
+    // allows it), so grub.cfg must not look for the image's.
+    let (cfg, _) = togo::drop_root_searches(&cfg);
+    cx.host
+        .write_file(&join(&root, "boot/grub/grub.cfg"), &cfg, 0o644)?;
+    let grub_version = cx.run(chroot(
+        &root,
+        &[
+            "dpkg-query",
+            "--showformat=${Version}",
+            "--show",
+            "grub-common",
+        ],
+    ))?;
+    let own_fs_uuid = togo::grub_reads_csum_seed(&grub_version);
 
     // 10. First-boot service.
     cx.step();
@@ -818,6 +833,24 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     stop_chroot_processes(*host, *emit, &root);
     undo.unwind_to(loop_mark, *host, *emit, true)
         .context("unmounting the image")?;
+    if own_fs_uuid {
+        // Metadata checksums no longer depend on the UUID: the writer can give each drive
+        // its own (GRUB finds the root by it; drives sharing one could start each other).
+        let c = Cmd::new("tune2fs").args(["-O", "metadata_csum_seed", &root_dev]);
+        emit(BuildEvent::Log {
+            line: format!("$ {}", c.line()),
+        });
+        host.run(&c)
+            .context("letting each drive get its own filesystem UUID")?;
+    } else {
+        emit(BuildEvent::Log {
+            line: format!(
+                "GRUB {} cannot read a filesystem whose UUID can change: drives written \
+                 from this image share one filesystem UUID",
+                grub_version.trim()
+            ),
+        });
+    }
     let c = Cmd::new("e2fsck").args(["-fn", &root_dev]);
     emit(BuildEvent::Log {
         line: format!("$ {}", c.line()),
@@ -1182,6 +1215,11 @@ mod tests {
 
     fn host() -> FakeHost {
         let mut h = FakeHost::default();
+        // Before the general dpkg-query answer below (the first that matches is used).
+        h.answer(
+            "chroot /w/root dpkg-query --showformat=${Version} --show grub-common",
+            "2.12-1ubuntu7",
+        );
         h.dir(
             "/w/iso",
             &[".disk", "EFI", "boot", "casper", "dists", "pool"],
@@ -1304,6 +1342,9 @@ mod tests {
         );
         assert!(pos("chroot /w/root grub-install") < pos("chroot /w/root update-grub"));
         assert!(pos("umount /w/root") < pos("e2fsck -fn /dev/loop7p2"));
+        // GRUB 2.12 reads a checksum seed: the writer may give each drive its own fs UUID.
+        assert!(pos("umount /w/root") < pos("tune2fs -O metadata_csum_seed /dev/loop7p2"));
+        assert!(pos("tune2fs -O metadata_csum_seed") < pos("e2fsck -fn /dev/loop7p2"));
         assert!(pos("e2fsck -fn /dev/loop7p2") < pos("losetup -d /dev/loop7"));
         assert_eq!(h.ran.last().unwrap(), "umount /w/iso");
         assert!(
@@ -1845,6 +1886,32 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("grub-install") && l.contains(" --uefi-secure-boot"))
         );
+    }
+
+    #[test]
+    fn grub_older_than_2_12_keeps_one_filesystem_uuid() {
+        let mut h = host();
+        h.outputs[0].1 = "2.06-2ubuntu14.4".into();
+        let (r, events) = run(&mut h);
+        r.unwrap();
+        assert!(h.position("tune2fs").is_none());
+        assert!(events.iter().any(|e| matches!(e,
+            BuildEvent::Log { line } if line.contains("GRUB 2.06-2ubuntu14.4 cannot read")
+        )));
+    }
+
+    #[test]
+    fn grub_cfg_does_not_look_for_the_images_filesystem_uuid() {
+        let mut h = host();
+        h.file(
+            "/w/root/boot/grub/grub.cfg",
+            "set root='hd0,gpt2'\nsearch --no-floppy --fs-uuid --set=root abc\n\
+             linux /boot/vmlinuz root=UUID=abc ro ${hitch_root}\n",
+        );
+        let (r, _) = run(&mut h);
+        r.unwrap();
+        let cfg = h.files.get("/w/root/boot/grub/grub.cfg").unwrap();
+        assert_eq!(cfg, "linux /boot/vmlinuz root=UUID=abc ro ${hitch_root}\n");
     }
 
     #[test]

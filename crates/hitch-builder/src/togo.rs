@@ -89,6 +89,67 @@ pub fn pick_kernel_package(names: &[String]) -> Option<String> {
         .or_else(|| names.iter().find(|n| *n == "linux-generic").cloned())
 }
 
+/// grub.cfg without the lines that look for the root filesystem by its UUID (`set root=`
+/// with the build's disk number, then `search --fs-uuid`). When GRUB reads this file, `$root`
+/// is already the partition it read it from, the root; and each drive gets its own
+/// filesystem UUID, so the image's would not be found. `update-grub` on the drive writes them
+/// again with the drive's own UUID. Returns the new text and how many were taken out.
+pub fn drop_root_searches(cfg: &str) -> (String, usize) {
+    let lines: Vec<&str> = cfg.lines().collect();
+    let is_search = |l: &str| {
+        let l = l.trim();
+        l.starts_with("search ") && l.contains("--fs-uuid") && l.contains("--set=root")
+    };
+    let is_set_root = |l: &str| {
+        let l = l.trim();
+        l.strip_prefix("set root='hd")
+            .and_then(|r| r.strip_suffix('\''))
+            .and_then(|r| r.split_once(','))
+            .is_some_and(|(disk, part)| {
+                disk.chars().all(|c| c.is_ascii_digit())
+                    && (part.starts_with("gpt") || part.starts_with("msdos"))
+            })
+    };
+    let mut out = String::with_capacity(cfg.len());
+    let mut dropped = 0;
+    let mut i = 0;
+    while i < lines.len() {
+        let l = lines[i];
+        if l.trim() == "if [ x$feature_platform_search_hint = xy ]; then"
+            && i + 4 < lines.len()
+            && is_search(lines[i + 1])
+            && lines[i + 2].trim() == "else"
+            && is_search(lines[i + 3])
+            && lines[i + 4].trim() == "fi"
+        {
+            i += 5;
+            dropped += 1;
+            continue;
+        }
+        if is_search(l) || is_set_root(l) {
+            i += 1;
+            dropped += 1;
+            continue;
+        }
+        out.push_str(l);
+        out.push('\n');
+        i += 1;
+    }
+    (out, dropped)
+}
+
+/// Whether this GRUB (the `grub-common` package version) reads an ext4 filesystem with
+/// `metadata_csum_seed`, which lets each drive get its own filesystem UUID. GRUB 2.12 skips
+/// the feature; 2.06 refuses the whole filesystem.
+pub fn grub_reads_csum_seed(version: &str) -> bool {
+    let v = version.trim();
+    let v = v.split_once(':').map_or(v, |(_, rest)| rest);
+    let mut parts = v.split(|c: char| !c.is_ascii_digit());
+    let major: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let minor: u32 = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    (major, minor) >= (2, 12)
+}
+
 /// `/etc/grub.d/01_hitch`: a generator whose output goes near the top of grub.cfg.
 pub fn grub_d_script() -> &'static str {
     "#!/bin/sh\n\
@@ -190,6 +251,86 @@ pub fn pick_suite(dists: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Parts of a grub.cfg written by GRUB 2.12's update-grub for a root on hd0,gpt2.
+    const GRUB_CFG: &str = "\
+if [ x$feature_default_font_path = xy ] ; then
+   font=unicode
+else
+insmod part_gpt
+insmod ext2
+set root='hd0,gpt2'
+if [ x$feature_platform_search_hint = xy ]; then
+  search --no-floppy --fs-uuid --set=root --hint-bios=hd0,gpt2 --hint-efi=hd0,gpt2 --hint-baremetal=ahci0,gpt2  0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f
+else
+  search --no-floppy --fs-uuid --set=root 0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f
+fi
+    font=\"/usr/share/grub/unicode.pf2\"
+fi
+if probe --set=hitch_partuuid --part-uuid \"($root)\"; then
+  set hitch_root=\"root=PARTUUID=$hitch_partuuid\"
+fi
+menuentry 'Ubuntu' --class ubuntu $menuentry_id_option 'gnulinux-simple-0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f' {
+\tinsmod part_gpt
+\tinsmod ext2
+\tset root='hd0,gpt2'
+\tif [ x$feature_platform_search_hint = xy ]; then
+\t  search --no-floppy --fs-uuid --set=root --hint-bios=hd0,gpt2 --hint-efi=hd0,gpt2 --hint-baremetal=ahci0,gpt2  0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f
+\telse
+\t  search --no-floppy --fs-uuid --set=root 0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f
+\tfi
+\tlinux\t/boot/vmlinuz-6.8.0-31-generic root=UUID=0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f ro quiet splash ${hitch_root}
+\tinitrd\t/boot/initrd.img-6.8.0-31-generic
+}
+submenu 'Advanced options' {
+\tmenuentry 'Ubuntu, with Linux 6.8.0-31-generic (recovery mode)' {
+\t\tset root='hd0,gpt2'
+\t\tsearch --no-floppy --fs-uuid --set=root 0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f
+\t\tlinux\t/boot/vmlinuz-6.8.0-31-generic root=UUID=0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f ro recovery nomodeset ${hitch_root}
+\t}
+}
+";
+
+    #[test]
+    fn root_searches_are_dropped_and_nothing_else() {
+        let (cfg, n) = drop_root_searches(GRUB_CFG);
+        assert_eq!(n, 6);
+        assert!(!cfg.contains("search "), "{cfg}");
+        assert!(!cfg.contains("set root="), "{cfg}");
+        // The rest is untouched: fonts, Hitch's probe, the entries and their kernels.
+        assert!(cfg.contains(
+            "else\ninsmod part_gpt\ninsmod ext2\n    font=\"/usr/share/grub/unicode.pf2\"\nfi\n"
+        ));
+        assert!(cfg.contains("if probe --set=hitch_partuuid"));
+        assert!(cfg.contains("\tinsmod ext2\n\tlinux\t/boot/vmlinuz-6.8.0-31-generic root=UUID="));
+        assert!(cfg.contains("recovery nomodeset ${hitch_root}\n\t}\n}\n"));
+        assert_eq!(cfg.matches("menuentry ").count(), 2);
+        // Twice changes nothing more.
+        assert_eq!(drop_root_searches(&cfg), (cfg.clone(), 0));
+    }
+
+    #[test]
+    fn other_searches_and_roots_stay() {
+        let cfg = "search --file --set=root /.disk/info\nset root=(hd0,gpt1)\nset root='lvmid/x'\n";
+        assert_eq!(drop_root_searches(cfg), (cfg.to_string(), 0));
+    }
+
+    #[test]
+    fn grub_versions_that_read_a_checksum_seed() {
+        for (v, ok) in [
+            ("2.12-1ubuntu7", true),
+            ("2.12-5ubuntu2.1", true),
+            ("2.14-1", true),
+            ("3.0-1", true),
+            ("2.06-2ubuntu14.4", false),
+            ("2.04-1ubuntu26", false),
+            ("1:2.12-1", true),
+            ("", false),
+            ("garbage", false),
+        ] {
+            assert_eq!(grub_reads_csum_seed(v), ok, "{v}");
+        }
+    }
 
     #[test]
     fn inodes_follow_the_file_count() {

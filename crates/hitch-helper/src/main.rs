@@ -12,6 +12,7 @@
 //! through the UAC prompt and follows `--events FILE`, since an elevated process's output
 //! cannot be piped back).
 
+mod ext4;
 #[cfg(target_os = "linux")]
 mod linux;
 mod personalize;

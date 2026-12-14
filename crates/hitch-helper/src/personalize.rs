@@ -1,7 +1,8 @@
-//! After a drive is written and verified: give it its own GPT GUIDs and put its
-//! `hitch/firstboot.conf` on the EFI partition. Works on the raw device, no mounting, so it
-//! is the same on Windows and Linux.
+//! After a drive is written and verified: give it its own GPT GUIDs and root filesystem UUID,
+//! and put its `hitch/firstboot.conf` on the EFI partition. Works on the raw device, no
+//! mounting, so it is the same on Windows and Linux.
 
+use crate::ext4;
 use anyhow::{Context, Result, anyhow, bail};
 use hitch_core::firstboot::{CONF_PATH, FirstbootConf};
 use hitch_core::gpt;
@@ -12,7 +13,12 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 pub struct Personalized {
     pub disk_guid: String,
     pub firstboot_conf: bool,
+    /// The root filesystem's new UUID, or why it kept the image's.
+    pub fs_uuid: Result<String, &'static str>,
 }
+
+/// GPT name of the root partition (the builder's `togo::ROOT_LABEL`).
+const ROOT_PARTITION: &str = "hitch-root";
 
 /// Rewrite the GUIDs, then (if given) write the config. `conf` was already parsed with
 /// [`FirstbootConf::parse`], and is rendered again here, so only checked content lands.
@@ -22,6 +28,7 @@ pub fn personalize<D: Read + Write + Seek>(
 ) -> Result<Personalized> {
     let r =
         gpt::rewrite_guids(disk, &mut gpt::random_guid).context("giving the drive new GUIDs")?;
+    let fs_uuid = new_fs_uuid(disk).context("giving the root filesystem a new UUID")?;
     if let Some(c) = conf {
         let text = c.render().map_err(|e| anyhow!("{e}"))?;
         write_esp_file(disk, CONF_PATH, text.as_bytes()).context("writing firstboot.conf")?;
@@ -29,7 +36,81 @@ pub fn personalize<D: Read + Write + Seek>(
     Ok(Personalized {
         disk_guid: gpt::guid_string(&r.disk_guid),
         firstboot_conf: conf.is_some(),
+        fs_uuid,
     })
+}
+
+/// A new UUID for the root filesystem, also where the EFI partition names the old one
+/// (GRUB's `search.fs_uuid` in `EFI/*/grub.cfg`, or built into an unsigned GRUB).
+fn new_fs_uuid<D: Read + Write + Seek>(disk: &mut D) -> Result<Result<String, &'static str>> {
+    let table = gpt::read(disk)?;
+    let Some(root) = table.partitions.iter().find(|p| p.name == ROOT_PARTITION) else {
+        return Ok(Err("the drive has no hitch-root partition"));
+    };
+    let new = ext4::random_uuid()?;
+    match ext4::set_uuid(disk, root.offset_bytes(), root.len_bytes(), new)? {
+        ext4::Outcome::Kept(why) => Ok(Err(why)),
+        ext4::Outcome::Changed { old, .. } => {
+            let (old, new) = (ext4::uuid_string(&old), ext4::uuid_string(&new));
+            replace_on_esp(disk, old.as_bytes(), new.as_bytes())?;
+            Ok(Ok(new))
+        }
+    }
+}
+
+/// Replace `old` with `new` (same length) in every file under `EFI/` on the EFI partition.
+/// Returns how many files changed.
+pub fn replace_on_esp<D: Read + Write + Seek>(
+    disk: &mut D,
+    old: &[u8],
+    new: &[u8],
+) -> Result<usize> {
+    if old.len() != new.len() || old.is_empty() {
+        bail!("replacement must keep the length");
+    }
+    let table = gpt::read(disk)?;
+    let Some(esp) = table.esp().cloned() else {
+        return Ok(0);
+    };
+    let part = Slice::new(disk, esp.offset_bytes(), esp.len_bytes())?;
+    let fs = fatfs::FileSystem::new(part, fatfs::FsOptions::new())
+        .context("the EFI partition is not a FAT filesystem")?;
+    let mut changed = 0;
+    if let Ok(efi) = fs.root_dir().open_dir("EFI") {
+        let mut dirs = vec![efi];
+        while let Some(dir) = dirs.pop() {
+            for entry in dir.iter() {
+                let entry = entry?;
+                let name = entry.file_name();
+                if name == "." || name == ".." {
+                    continue;
+                }
+                if entry.is_dir() {
+                    dirs.push(entry.to_dir());
+                    continue;
+                }
+                let mut file = entry.to_file();
+                let mut data = Vec::new();
+                file.read_to_end(&mut data)?;
+                let mut hit = false;
+                let mut i = 0;
+                while let Some(pos) = data[i..].windows(old.len()).position(|w| w == old) {
+                    let at = i + pos;
+                    data[at..at + old.len()].copy_from_slice(new);
+                    i = at + old.len();
+                    hit = true;
+                }
+                if hit {
+                    file.seek(SeekFrom::Start(0))?;
+                    file.write_all(&data)?;
+                    file.flush()?;
+                    changed += 1;
+                }
+            }
+        }
+    }
+    fs.unmount()?;
+    Ok(changed)
 }
 
 /// Create or replace `path` (folders separated by `/`) on the disk's EFI partition.
@@ -223,6 +304,66 @@ pub(crate) mod tests {
         let part = Slice::new(&mut d, esp.offset_bytes(), esp.len_bytes()).unwrap();
         let fs = fatfs::FileSystem::new(part, fatfs::FsOptions::new()).unwrap();
         assert!(fs.root_dir().open_dir("hitch").is_err());
+    }
+
+    /// The test disk with a small ext4 root (superblocks only) whose UUID the ESP's GRUB
+    /// config names, as grub-install writes it.
+    fn disk_with_root(incompat: u32, ro: u32) -> std::io::Cursor<Vec<u8>> {
+        let mut d = disk();
+        let root = gpt::read(&mut d).unwrap().partitions[1].clone();
+        let fs = ext4::tests::fs(0, incompat, ro).into_inner();
+        assert!(fs.len() as u64 <= root.len_bytes());
+        let at = root.offset_bytes() as usize;
+        d.get_mut()[at..at + fs.len()].copy_from_slice(&fs);
+        let old = ext4::uuid_string(&[0xAA; 16]);
+        let cfg = format!("search.fs_uuid {old} root hd0,gpt2\nset prefix=($root)'/boot/grub'\n");
+        write_esp_file(&mut d, "EFI/BOOT/grub.cfg", cfg.as_bytes()).unwrap();
+        write_esp_file(&mut d, "EFI/ubuntu/grub.cfg", cfg.as_bytes()).unwrap();
+        let mut bin = vec![0u8; 5000];
+        bin[3000..3036].copy_from_slice(old.as_bytes());
+        write_esp_file(&mut d, "EFI/BOOT/BOOTX64.EFI", &bin).unwrap();
+        d
+    }
+
+    #[test]
+    fn the_root_filesystem_gets_its_own_uuid_and_grub_follows() {
+        let old = ext4::uuid_string(&[0xAA; 16]);
+        let mut d = disk_with_root(0x2000, 0x401);
+        let r = personalize(&mut d, None).unwrap();
+        let new = r.fs_uuid.clone().unwrap();
+        assert_ne!(new, old);
+        for f in ["EFI/BOOT/grub.cfg", "EFI/ubuntu/grub.cfg"] {
+            let cfg = read_esp_file(&mut d, f);
+            assert!(
+                cfg.starts_with(&format!("search.fs_uuid {new} root")),
+                "{f}: {cfg}"
+            );
+        }
+        // Unsigned GRUB keeps that config inside its binary: same length, same place.
+        let esp = gpt::read(&mut d).unwrap().esp().unwrap().clone();
+        let part = Slice::new(&mut d, esp.offset_bytes(), esp.len_bytes()).unwrap();
+        let fs = fatfs::FileSystem::new(part, fatfs::FsOptions::new()).unwrap();
+        let mut bin = Vec::new();
+        fs.root_dir()
+            .open_file("EFI/BOOT/BOOTX64.EFI")
+            .unwrap()
+            .read_to_end(&mut bin)
+            .unwrap();
+        assert_eq!(bin.len(), 5000);
+        assert_eq!(&bin[3000..3036], new.as_bytes());
+        drop(fs);
+        // A second drive from the same image gets another one.
+        let mut d2 = disk_with_root(0x2000, 0x401);
+        assert_ne!(personalize(&mut d2, None).unwrap().fs_uuid.unwrap(), new);
+    }
+
+    #[test]
+    fn without_a_checksum_seed_the_uuid_and_grub_stay() {
+        let old = ext4::uuid_string(&[0xAA; 16]);
+        let mut d = disk_with_root(0, 0x401);
+        let r = personalize(&mut d, None).unwrap();
+        assert!(r.fs_uuid.is_err());
+        assert!(read_esp_file(&mut d, "EFI/BOOT/grub.cfg").contains(&old));
     }
 
     #[test]

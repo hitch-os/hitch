@@ -38,6 +38,8 @@ pub const GUEST_PACKAGES: &[&str] = &[
     "coreutils",
     "util-linux",
     "e2fsprogs",
+    // tune2fs
+    "e2fsprogs-extra",
     "sgdisk",
     "dosfstools",
     "findutils",
