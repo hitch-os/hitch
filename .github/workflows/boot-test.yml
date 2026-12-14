@@ -26,6 +26,10 @@ on:
       account:
         description: preset (Hitch creates the account) or ask (Ask on first start - the system's own setup, or Hitch's prompt where it has none)
         default: preset
+      twin:
+        description: Plug in a second drive written from the same image (two Hitch drives in one PC)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,6 +73,7 @@ jobs:
           HITCH_LANG: ${{ inputs.lang }}
           HITCH_KEYBOARD: ${{ inputs.keyboard }}
           HITCH_ACCOUNT: ${{ inputs.account }}
+          HITCH_TWIN: ${{ inputs.twin && 'yes' || 'no' }}
           GUEST: target/x86_64-unknown-linux-musl/release/hitch-build
         run: >-
           ci/boot-test.sh target/release/hitch-build target/release/hitch-helper

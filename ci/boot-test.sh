@@ -17,6 +17,11 @@
 # (prompt.log), then checks the account exists before the login screen. Desktops also get a
 # screenshot (first-start.png) of what the first start shows.
 #
+# HITCH_TWIN=yes also writes a second drive from the same image (its own GUIDs, hostname
+# hitch-twin) and plugs it in ahead of the stick, as when two Hitch drives sit in one PC.
+# The stick must still start its own system (docs/distro-notes.md, "Several Hitch drives
+# in one PC"; expected to fail until each drive gets its own filesystem UUID).
+#
 # BUILDER=vm builds in the builder VM (QEMU + Alpine, as on Windows) instead of natively;
 # GUEST must then name a static (musl) hitch-build for inside the VM.
 #
@@ -30,6 +35,7 @@ build_bin=$(realpath "$1")
 helper_bin=$(realpath "$2")
 probe_src=$(realpath "$(dirname "$0")/first-start-probe.sh")
 account=${HITCH_ACCOUNT:-preset}
+twin=${HITCH_TWIN:-no}
 guest_bin=
 if [[ ${BUILDER:-native} == vm ]]; then
     guest_bin=$(realpath "${GUEST:?BUILDER=vm needs GUEST, a static hitch-build}")
@@ -140,6 +146,13 @@ fi
 
 # --- 3. What the writer does to each drive, with the helper's own code -----------------
 say "New GPT GUIDs and a first-boot config (hitch-helper personalize), a bigger drive"
+if [[ $twin == yes ]]; then
+    # A second drive written from the same image, as the app writes several at once.
+    cp --sparse=always os.img twin.img
+    printf '%s\n' "hostname=hitch-twin" "username=twin" \
+        "password_hash=$(openssl passwd -6 twin)" > twin.conf
+    "$helper_bin" personalize --image-file twin.img --firstboot twin.conf > twin-personalize.log
+fi
 hash=$(openssl passwd -6 'hitch-ci-password')
 # Whose first start can make the first account itself (catalog: setup_creates_account).
 system_setup=no
@@ -201,14 +214,21 @@ else
 fi
 say "Booting"
 : > serial.log
+# The twin drive comes first on the PCI bus (so GRUB numbers it first); the firmware still
+# starts the stick (bootindex).
+twin_args=()
+if [[ $twin == yes ]]; then
+    twin_args=(-drive 'if=none,id=twin,format=raw,file=twin.img' -device 'virtio-blk-pci,drive=twin')
+fi
 qemu-system-x86_64 \
     -machine q35,smm=on -accel kvm -cpu host -m 3072 -smp 2 \
     -global driver=cfi.pflash01,property=secure,value=on \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$code" \
     -drive if=pflash,format=raw,unit=1,file=vars.fd \
+    "${twin_args[@]}" \
     -device qemu-xhci \
     -drive if=none,id=stick,format=raw,file=os.img \
-    -device usb-storage,drive=stick,removable=on \
+    -device usb-storage,drive=stick,removable=on,bootindex=0 \
     -nic user,model=virtio-net-pci \
     -vga std -display none -monitor unix:monitor.sock,server,nowait -serial file:serial.log \
     -chardev socket,id=prompt,path=prompt.sock,server=on,wait=off -serial chardev:prompt &
@@ -283,6 +303,13 @@ expect() {
 }
 expect "hitch-firstboot: Secure Boot is $secure_boot" "Secure Boot was $secure_boot"
 expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
+if [[ $twin == yes ]]; then
+    if grep -q 'setting hostname to hitch-twin' serial.log; then
+        echo "FAIL: the stick started the other drive's system"; fail=1
+    else
+        echo "ok:   the stick started its own system with another Hitch drive plugged in"
+    fi
+fi
 expect 'hitch-firstboot: time zone Asia/Dhaka' "time zone from firstboot.conf"
 expect "hitch-firstboot: fstab now uses this drive's PARTUUIDs" "fstab pinned to the new GUIDs"
 expect 'hitch-firstboot: growing ' "root partition grown"
