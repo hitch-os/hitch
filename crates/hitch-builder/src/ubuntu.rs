@@ -1049,7 +1049,7 @@ fn install_from_iso(
     cx.run(apt("apt-get", &["update"]))?;
     let mut kernel_pkg = Vec::new();
     if kernel {
-        let names = cx.run(apt("apt-cache", &["pkgnames", "linux-generic"]))?;
+        let names = cx.run(apt("apt-cache", &["pkgnames", "linux-"]))?;
         let names: Vec<String> = names.lines().map(|l| l.trim().to_string()).collect();
         match togo::pick_kernel_package(&names) {
             Some(k) => {
@@ -1058,7 +1058,7 @@ fn install_from_iso(
             }
             // Ubuntu Studio 24.04: no kernel in the pool, but its modules are installed and
             // the kernel itself is casper/vmlinuz, which step 8 takes.
-            None => cx.log("the ISO's package pool has no generic kernel"),
+            None => cx.log("the ISO's package pool has no generic or low-latency kernel"),
         }
     }
     let install = |pkgs: &[String]| {
@@ -1516,7 +1516,7 @@ mod tests {
         // The fake's /boot never gains a kernel, so the build stops after the install.
         assert!(err.contains("none could be installed"), "{err}");
         assert!(h.ran.contains(
-            &"chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames linux-generic".into()
+            &"chroot /w/root apt-cache -o Dir::Etc::SourceList=/etc/apt/hitch-iso.list -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 pkgnames linux-".into()
         ));
         assert!(h.ran.iter().any(|l| l.contains("apt-get")
             && l.ends_with("install -y --no-install-recommends grub-efi-amd64-signed shim-signed linux-generic-hwe-24.04")));

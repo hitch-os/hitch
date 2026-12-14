@@ -79,14 +79,34 @@ pub fn valid_kernel_arg(a: &str) -> bool {
 /// The kernel to install from an ISO's pool: the newest HWE kernel if there is one (what
 /// Ubuntu's own installer picks), else the plain generic kernel.
 pub fn pick_kernel_package(names: &[String]) -> Option<String> {
-    let mut hwe: Vec<&String> = names
-        .iter()
-        .filter(|n| n.starts_with("linux-generic-hwe-") && !n.ends_with("-edge"))
-        .collect();
-    hwe.sort();
-    hwe.last()
-        .map(|s| s.to_string())
-        .or_else(|| names.iter().find(|n| *n == "linux-generic").cloned())
+    // Generic first; Ubuntu Studio's pool may carry only the low-latency kernel.
+    ["generic", "lowlatency"].iter().find_map(|flavour| {
+        let hwe_prefix = format!("linux-{flavour}-hwe-");
+        let mut hwe: Vec<&String> = names
+            .iter()
+            .filter(|n| n.starts_with(&hwe_prefix) && !n.ends_with("-edge"))
+            .collect();
+        hwe.sort();
+        let plain = format!("linux-{flavour}");
+        hwe.last()
+            .map(|s| s.to_string())
+            .or_else(|| names.iter().find(|n| **n == plain).cloned())
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn a_low_latency_kernel_is_taken_when_there_is_no_generic_one() {
+    let names = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        pick_kernel_package(&names(&["linux-lowlatency", "linux-generic"])).as_deref(),
+        Some("linux-generic")
+    );
+    assert_eq!(
+        pick_kernel_package(&names(&["linux-lowlatency-hwe-24.04", "linux-lowlatency"])).as_deref(),
+        Some("linux-lowlatency-hwe-24.04")
+    );
+    assert_eq!(pick_kernel_package(&names(&["linux-firmware"])), None);
 }
 
 /// grub.cfg without the lines that look for the root filesystem by its UUID (`set root=`
