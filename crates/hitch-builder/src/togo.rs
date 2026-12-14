@@ -200,10 +200,11 @@ pub fn grub_d_script() -> &'static str {
      # Written by Hitch. Partition GUIDs differ on every drive Hitch writes, so the root\n\
      # partition is found at boot: the one GRUB loaded this grub.cfg from.\n\
      cat <<'EOF'\n\
-     set hitch_root=\"\"\n\
-     if probe --set=hitch_partuuid --part-uuid \"($root)\"; then\n\
-     \x20 if [ -n \"$hitch_partuuid\" ]; then\n\
-     \x20   set hitch_root=\"root=PARTUUID=$hitch_partuuid\"\n\
+     if [ -z \"$hitch_root\" ]; then\n\
+     \x20 if probe --set=hitch_partuuid --part-uuid \"($root)\"; then\n\
+     \x20   if [ -n \"$hitch_partuuid\" ]; then\n\
+     \x20     set hitch_root=\"root=PARTUUID=$hitch_partuuid\"\n\
+     \x20   fi\n\
      \x20 fi\n\
      fi\n\
      if [ -z \"$hitch_root\" ]; then\n\

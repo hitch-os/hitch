@@ -153,9 +153,12 @@ pub fn fedora_dracut_conf() -> &'static str {
 }
 
 /// EFI stub `grub.cfg` pointing at `/boot/grub2/grub.cfg` on the root filesystem with `fs_uuid`.
+/// Sets `hitch_root` directly because Fedora's signed GRUB omits the `probe` module; `hitch-helper`
+/// rewrites `fs_uuid` in every file under `EFI/` when writing each drive.
 pub fn esp_stub_cfg(fs_uuid: &str) -> String {
     format!(
         "search.fs_uuid {fs_uuid} root\n\
+         set hitch_root=\"root=UUID={fs_uuid}\"\n\
          set prefix=($root)'/boot/grub2'\n\
          configfile $prefix/grub.cfg\n"
     )
@@ -521,8 +524,21 @@ fn configure_system(
                 "/var/lib/hitch",
             ],
         ))
-        .is_err()
+        .is_ok()
     {
+        // Label Hitch's service scripts as bin_t so systemd transitions them to
+        // unconfined_service_t instead of running them in init_t (which cannot read
+        // dosfs_t /boot/efi/hitch/firstboot.conf under SELinux enforcing).
+        let _ = cx.run(chroot(
+            root,
+            &[
+                "chcon",
+                "system_u:object_r:bin_t:s0",
+                "/usr/lib/hitch/hitch-firstboot",
+                "/usr/lib/hitch/hitch-account",
+            ],
+        ));
+    } else {
         cx.log("setfiles unavailable; marking /.autorelabel for first boot");
         cx.host.write_file(&root.join(".autorelabel"), "", 0o644)?;
     }

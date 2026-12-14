@@ -245,6 +245,13 @@ sudo ln -sf /etc/systemd/system/hitch-ci-probe.service \
 sudo mkdir -p mnt/etc/systemd/system/hitch-account.service.d
 printf '[Service]\nTTYPath=/dev/ttyS1\n' |
     sudo tee mnt/etc/systemd/system/hitch-account.service.d/ci.conf >/dev/null
+if [[ -f mnt/etc/selinux/config ]]; then
+    sudo chroot mnt setfiles -F /etc/selinux/targeted/contexts/files/file_contexts \
+        /etc/systemd/system/hitch-ci-probe.service \
+        /etc/systemd/system/graphical.target.wants/hitch-ci-probe.service \
+        /etc/systemd/system/hitch-account.service.d >/dev/null 2>&1 || true
+    sudo chroot mnt chcon system_u:object_r:bin_t:s0 /usr/lib/hitch/ci-first-start-probe >/dev/null 2>&1 || true
+fi
 sudo umount mnt
 sudo losetup -d "$loop"
 
