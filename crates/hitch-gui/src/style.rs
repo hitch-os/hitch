@@ -368,6 +368,7 @@ pub fn window_button(close: bool, status: button::Status) -> button::Style {
     button::Style {
         background: bg.map(Background::Color),
         text_color: INK,
+        border: radius(6.0),
         ..button::Style::default()
     }
 }

@@ -56,16 +56,18 @@ pub fn title_bar<'a>(header: E<'a>, maximized: bool) -> E<'a> {
             ),
             control(CLOSE, Chrome::Close, true),
         ]
+        .spacing(2)
+        .padding([8, 10]),
     ]
     .into()
 }
 
-/// One window button, 46×32 like the system's. The glyph is drawn in a 46×32 picture that
+/// One window button, 34×28, rounded on hover. The glyph is drawn in a 34×28 picture that
 /// fills the button, so the picture's hover is the button's hover.
 fn control(glyph: &'static str, action: Chrome, close: bool) -> E<'static> {
     let icon = svg(svg::Handle::from_memory(glyph.as_bytes()))
-        .width(46)
-        .height(32)
+        .width(34)
+        .height(28)
         .style(move |_, status| svg::Style {
             color: Some(if close && status == svg::Status::Hovered {
                 WHITE
@@ -117,7 +119,7 @@ pub fn frame<'a>(page: E<'a>, maximized: bool) -> E<'a> {
     stack![page, edges].into()
 }
 
-const MINIMIZE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="46" height="32" viewBox="0 0 46 32"><path d="M18 16.5h10" stroke="#000" stroke-width="1"/></svg>"##;
-const MAXIMIZE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="46" height="32" viewBox="0 0 46 32"><rect x="18.5" y="11.5" width="9" height="9" rx="1.5" fill="none" stroke="#000" stroke-width="1"/></svg>"##;
-const RESTORE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="46" height="32" viewBox="0 0 46 32"><rect x="18.5" y="13.5" width="7" height="7" rx="1.2" fill="none" stroke="#000" stroke-width="1"/><path d="M20.5 11.5h5.5a1.5 1.5 0 0 1 1.5 1.5v5.5" fill="none" stroke="#000" stroke-width="1"/></svg>"##;
-const CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="46" height="32" viewBox="0 0 46 32"><path d="M18.5 11.5l9 9M27.5 11.5l-9 9" stroke="#000" stroke-width="1" stroke-linecap="round"/></svg>"##;
+const MINIMIZE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="34" height="28" viewBox="0 0 34 28"><path d="M13 14.5h8" stroke="#000" stroke-width="1"/></svg>"##;
+const MAXIMIZE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="34" height="28" viewBox="0 0 34 28"><rect x="13.5" y="10.5" width="7" height="7" rx="1.2" fill="none" stroke="#000" stroke-width="1"/></svg>"##;
+const RESTORE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="34" height="28" viewBox="0 0 34 28"><rect x="13.5" y="12.5" width="5.5" height="5.5" rx="1" fill="none" stroke="#000" stroke-width="1"/><path d="M15.5 10.5h4a1.5 1.5 0 0 1 1.5 1.5v4" fill="none" stroke="#000" stroke-width="1"/></svg>"##;
+const CLOSE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="34" height="28" viewBox="0 0 34 28"><path d="M13.5 10.5l7 7M20.5 10.5l-7 7" stroke="#000" stroke-width="1" stroke-linecap="round"/></svg>"##;
