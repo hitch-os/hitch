@@ -1,6 +1,7 @@
 //! The six screens, laid out like the mockups (1100×640).
 
 use crate::anim::{alpha, mix};
+use crate::chrome;
 use crate::model::{Accounts, Screen, Source, Tab, drive_blocker};
 use crate::progress::DriveState;
 use crate::reveal::reveal;
@@ -27,11 +28,17 @@ pub fn view(app: &App) -> E<'_> {
         Screen::Progress => progress(app),
         Screen::Done => done(app),
     };
-    container(column![header(app), enter(app, body)].height(Length::Fill))
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(style::page)
-        .into()
+    let page = container(
+        column![
+            chrome::title_bar(header(app), app.maximized),
+            enter(app, body)
+        ]
+        .height(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(style::page);
+    chrome::frame(page.into(), app.maximized)
 }
 
 /// A screen coming in: it slides a little from the side it comes from (right when moving on,

@@ -7,6 +7,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod anim;
+mod chrome;
 #[cfg(any(windows, test))]
 mod elevate;
 mod jobs;
@@ -39,6 +40,8 @@ pub struct App {
     /// A short message on the Options screen (import / save results).
     pub notice: Option<String>,
     pub motion: motion::Motion,
+    /// The window fills the screen (the title bar shows "restore"; no resize edges).
+    pub maximized: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -87,6 +90,9 @@ pub enum Message {
     /// `HITCH_SHOTS`: show scripted screen `n`, then save a screenshot of it.
     Shot(usize),
     Shotted(usize, window::Screenshot),
+    /// The app's own title bar and window edges.
+    Window(chrome::Chrome),
+    Maximized(bool),
 }
 
 const CATALOG: &str = include_str!("../../../catalog/catalog.toml");
@@ -114,6 +120,7 @@ impl App {
             shots,
             notice: None,
             motion: motion::Motion::new(),
+            maximized: false,
         };
         let first = if app.shots.is_some() {
             Task::done(Message::Shot(0))
@@ -310,6 +317,8 @@ impl App {
             Message::KeepImage(b) => self.keep_image = b,
             Message::Shot(n) => return shots::show(self, n),
             Message::Shotted(n, s) => return shots::save(self, n, s),
+            Message::Window(c) => return chrome::act(c),
+            Message::Maximized(m) => self.maximized = m,
             Message::MakeMore => {
                 if !self.keep_image {
                     let _ = std::fs::remove_file(self.work.join("os.img"));
@@ -373,6 +382,9 @@ impl App {
     fn subscription(&self) -> Subscription<Message> {
         let drops = event::listen_with(|e, _, _| match e {
             UiEvent::Window(window::Event::FileDropped(p)) => Some(Message::FileDropped(p)),
+            UiEvent::Window(window::Event::Resized(_)) => {
+                Some(Message::Window(chrome::Chrome::Resized))
+            }
             _ => None,
         });
         let mut subs = vec![drops];
@@ -483,6 +495,14 @@ fn main() -> iced::Result {
             size: Size::new(1100.0, 640.0),
             min_size: Some(Size::new(960.0, 600.0)),
             icon,
+            // The app draws its own title bar (`chrome.rs`), alike on Windows and Linux.
+            decorations: false,
+            #[cfg(windows)]
+            platform_specific: window::settings::PlatformSpecific {
+                undecorated_shadow: true,
+                corner_preference: window::settings::platform::CornerPreference::Round,
+                ..Default::default()
+            },
             ..window::Settings::default()
         })
         .run()

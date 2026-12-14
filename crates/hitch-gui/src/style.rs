@@ -355,3 +355,19 @@ pub fn scroll(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     }
     s
 }
+
+/// A title bar button: a light grey wash on hover, red for close (as on both systems).
+pub fn window_button(close: bool, status: button::Status) -> button::Style {
+    let bg = match (status, close) {
+        (button::Status::Hovered, true) => Some(rgb(0xC42B1C)),
+        (button::Status::Pressed, true) => Some(rgb(0xA3261A)),
+        (button::Status::Hovered, false) => Some(Color { a: 0.06, ..INK }),
+        (button::Status::Pressed, false) => Some(Color { a: 0.1, ..INK }),
+        _ => None,
+    };
+    button::Style {
+        background: bg.map(Background::Color),
+        text_color: INK,
+        ..button::Style::default()
+    }
+}
