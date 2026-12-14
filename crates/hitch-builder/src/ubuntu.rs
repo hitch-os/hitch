@@ -814,6 +814,11 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         0o644,
     )?;
     h.write_file(
+        &join(&root, "etc/dracut.conf.d/hitch.conf"),
+        togo::dracut_conf(),
+        0o644,
+    )?;
+    h.write_file(
         &join(&root, "etc/default/grub.d/hitch.cfg"),
         &togo::grub_default(&req.kernel_args),
         0o644,

@@ -50,6 +50,13 @@ pub fn initramfs_conf() -> &'static str {
      MODULES=most\n"
 }
 
+/// `/etc/dracut.conf.d/hitch.conf`: the same for dracut (Ubuntu 26.04+): generic drivers for
+/// any PC, and never bake the build host's root UUID into the initramfs.
+pub fn dracut_conf() -> &'static str {
+    "# Written by Hitch: include drivers for any PC, not just the one that built the image.\n\
+     hostonly=\"no\"\n"
+}
+
 /// `/etc/default/grub.d/hitch.cfg`, sourced by `update-grub`. `extra` are kernel arguments
 /// already checked with [`valid_kernel_arg`].
 pub fn grub_default(extra: &[String]) -> String {
