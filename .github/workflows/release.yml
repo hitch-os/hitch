@@ -178,6 +178,27 @@ jobs:
           & $iscc "/DAppVersion=$ver" "/DSourceDir=..\..\dist\hitch-windows-x64" packaging\windows\hitch.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
           Get-ChildItem dist\*.zip, dist\*-Setup.exe | Select-Object Name, Length
+      - name: Smoke-test Windows installer (install, run, uninstall)
+        shell: pwsh
+        run: |
+          $setup = (Get-Item dist\Hitch-*-Setup.exe | Select-Object -First 1).FullName
+          $dir = "C:\hitch-install-test"
+          $p = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer failed ($($p.ExitCode))" }
+          foreach ($f in "hitch-os.exe","hitch-build.exe","hitch-helper.exe","hitch-build-linux","unins000.exe","qemu\qemu-system-x86_64.exe") {
+            if (-not (Test-Path "$dir\$f")) { throw "missing installed file: $f" }
+          }
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          & "$dir\hitch-build.exe" vm --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "installed hitch-build failed" }
+          & "$dir\hitch-helper.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "installed hitch-helper failed" }
+          & "$dir\qemu\qemu-system-x86_64.exe" --version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw "installed QEMU failed" }
+          $u = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstaller failed ($($u.ExitCode))" }
+          if (Test-Path "$dir\hitch-os.exe") { throw "hitch-os.exe still present after uninstall" }
+          Write-Host "Windows installer install/run/uninstall OK"
       - uses: actions/upload-artifact@v7
         with:
           name: hitch-windows-x64
@@ -201,7 +222,7 @@ jobs:
       - name: Install packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm file
+          sudo apt-get install -y --no-install-recommends rpm file xvfb xauth libgl1 libegl1 libxkbcommon0 libwayland-client0
       - name: Build
         run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - name: Smoke-test binaries
@@ -296,6 +317,40 @@ jobs:
           rm -f dist/appimagetool
 
           ls -lh dist/*.tar.gz dist/*.deb dist/*.rpm dist/*.AppImage
+      - name: Smoke-test .deb (install, run GUI headless, uninstall)
+        run: |
+          set -euxo pipefail
+          sudo apt-get install -y ./dist/hitch_*_amd64.deb
+          /usr/bin/hitch-build --version
+          /usr/bin/hitch-helper --version
+          /usr/bin/hitch-helper list | head -c 200; echo
+          test -f /usr/share/applications/hitch-os.desktop
+          test -f /usr/share/icons/hicolor/256x256/apps/hitch-os.png
+          mkdir -p /tmp/deb-shots
+          xvfb-run -a env ICED_BACKEND=tiny-skia HITCH_NO_ANIMATIONS=1 HITCH_SHOTS=/tmp/deb-shots \
+            timeout 60 /usr/bin/hitch-os
+          ls -la /tmp/deb-shots
+          test -s /tmp/deb-shots/01-system.png
+          sudo apt-get remove -y hitch
+      - name: Smoke-test AppImage (run GUI headless)
+        run: |
+          set -euxo pipefail
+          mkdir -p /tmp/appimage-shots
+          appimg=$(ls dist/Hitch-*-x86_64.AppImage)
+          xvfb-run -a env ICED_BACKEND=tiny-skia HITCH_NO_ANIMATIONS=1 HITCH_SHOTS=/tmp/appimage-shots \
+            timeout 60 "./$appimg" --appimage-extract-and-run
+          ls -la /tmp/appimage-shots
+          test -s /tmp/appimage-shots/01-system.png
+      - name: Smoke-test .rpm on Fedora container
+        run: |
+          set -euxo pipefail
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest bash -euxo pipefail -c '
+            dnf install -y --setopt=install_weak_deps=False /dist/hitch-*.rpm
+            hitch-build --version
+            hitch-helper --version
+            test -f /usr/share/applications/hitch-os.desktop
+            rpm -V hitch
+          '
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux
