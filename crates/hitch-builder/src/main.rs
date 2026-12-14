@@ -4,12 +4,13 @@
 //!
 //! Linux only for now, run as root. On Windows the same build will run in the builder VM.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use hitch_builder::rootless;
 use hitch_builder::ubuntu::{self, UbuntuBuild};
 use hitch_core::protocol::BuildEvent;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 #[derive(Parser)]
 #[command(name = "hitch-build", version, about = "Build a portable system image")]
@@ -47,6 +48,9 @@ enum Cmd {
         /// Extra kernel argument, e.g. console=ttyS0,115200. Repeat for several.
         #[arg(long = "kernel-arg")]
         kernel_args: Vec<String>,
+        /// Internal: already running inside the user namespace created by `unshare`.
+        #[arg(long, hide = true)]
+        in_userns: bool,
     },
     /// Build in the builder VM (QEMU + Alpine Linux): for Windows, or Linux without root.
     Vm {
@@ -100,7 +104,7 @@ fn is_block_device(_: &std::path::Path) -> bool {
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(e) => {
             emit(BuildEvent::Error {
                 message: format!("{e:#}"),
@@ -110,7 +114,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> Result<()> {
+fn run(cli: Cli) -> Result<ExitCode> {
     match cli.cmd {
         Cmd::Vm {
             alpine_iso,
@@ -196,7 +200,7 @@ fn run(cli: Cli) -> Result<()> {
             };
             vm::run(&b, &mut emit)?;
             let _ = std::fs::remove_dir_all(&work);
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
         Cmd::Ubuntu {
             iso,
@@ -207,8 +211,13 @@ fn run(cli: Cli) -> Result<()> {
             keyboard,
             work,
             kernel_args,
+            in_userns,
         } => {
-            preflight()?;
+            if !cfg!(target_os = "linux") {
+                bail!(
+                    "the native builder needs a Linux host; Windows builds will use the builder VM"
+                );
+            }
             // Block devices are allowed for the builder VM, whose ISO and output are disks.
             if !iso.is_file() && !is_block_device(&iso) {
                 bail!("{} is not a file", iso.display());
@@ -226,6 +235,34 @@ fn run(cli: Cli) -> Result<()> {
             std::fs::create_dir_all(&work)?;
             // Real path, so processes left in the chroot can be matched by /proc/<pid>/root.
             let work = std::fs::canonicalize(&work)?;
+
+            let euid = effective_uid();
+            if in_userns {
+                if euid != "0" {
+                    bail!("--in-userns requires UID 0 inside the user namespace");
+                }
+            } else if euid != "0" {
+                if let Err(reason) = check_rootless_host(&work, &euid) {
+                    remove_empty_dirs(&work);
+                    emit(BuildEvent::Error {
+                        message: format!("rootless build unavailable: {reason}"),
+                    });
+                    return Ok(ExitCode::from(rootless::UNAVAILABLE_EXIT));
+                }
+                let code = reexec_in_userns(
+                    &iso,
+                    &out,
+                    force,
+                    source.as_deref(),
+                    &lang,
+                    keyboard.as_deref(),
+                    &work,
+                    &kernel_args,
+                )?;
+                remove_empty_dirs(&work);
+                return Ok(code);
+            }
+
             let req = UbuntuBuild {
                 iso,
                 out,
@@ -235,6 +272,7 @@ fn run(cli: Cli) -> Result<()> {
                 keyboard,
                 kernel_args,
                 out_device,
+                rootless: in_userns,
             };
             let mut host = hitch_builder::host::System;
             let result = ubuntu::build(&req, &mut host, &mut emit);
@@ -244,7 +282,7 @@ fn run(cli: Cli) -> Result<()> {
                 image: built.image.display().to_string(),
                 size_bytes: built.size_bytes,
             });
-            Ok(())
+            Ok(ExitCode::SUCCESS)
         }
     }
 }
@@ -265,20 +303,141 @@ fn absolute(p: &std::path::Path) -> Result<PathBuf> {
     })
 }
 
-fn preflight() -> Result<()> {
-    if !cfg!(target_os = "linux") {
-        bail!("the native builder needs a Linux host; Windows builds will use the builder VM");
-    }
+fn effective_uid() -> String {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let euid = status
+    status
         .lines()
         .find_map(|l| l.strip_prefix("Uid:"))
         .and_then(|v| v.split_whitespace().nth(1))
-        .unwrap_or("");
-    if euid != "0" {
-        bail!("hitch-build needs root for now (loop devices and mounts); run it with sudo");
+        .unwrap_or("")
+        .to_string()
+}
+
+fn check_tool_version(program: &str, flag: &str, min: (u32, u32)) -> Result<()> {
+    let out = Command::new(program)
+        .arg(flag)
+        .output()
+        .with_context(|| format!("{program} is not installed"))?;
+    if !out.status.success() {
+        bail!("{program} {flag} failed ({})", out.status);
+    }
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let Some(v) = rootless::tool_version(&text) else {
+        bail!("could not read {program}'s version");
+    };
+    if v < min {
+        bail!(
+            "{program} {}.{} is too old (need {}.{} or newer)",
+            v.0,
+            v.1,
+            min.0,
+            min.1
+        );
     }
     Ok(())
+}
+
+fn check_rootless_host(work: &std::path::Path, uid: &str) -> Result<()> {
+    check_tool_version("unshare", "--version", rootless::MIN_UTIL_LINUX)?;
+    check_tool_version("unsquashfs", "-version", rootless::MIN_SQUASHFS_TOOLS)?;
+    let user = std::env::var("USER").ok();
+    for file in ["/etc/subuid", "/etc/subgid"] {
+        let text =
+            std::fs::read_to_string(file).with_context(|| format!("could not read {file}"))?;
+        if !rootless::has_subid_range(&text, user.as_deref(), uid) {
+            bail!("{file} has no range of 65,535+ IDs for this user");
+        }
+    }
+    let probe = work.join("userns-probe");
+    std::fs::create_dir_all(&probe)?;
+    let out = Command::new("unshare")
+        .args([
+            "--user",
+            "--map-root-user",
+            "--map-auto",
+            "--mount",
+            "--pid",
+            "--fork",
+            "--propagation",
+            "private",
+            "--",
+            "sh",
+            "-c",
+            "mount -t tmpfs tmpfs \"$1\" && umount \"$1\"",
+            "_",
+        ])
+        .arg(&probe)
+        .output()
+        .context("starting unshare")?;
+    let _ = std::fs::remove_dir(&probe);
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!(
+            "unprivileged user namespaces cannot mount here ({}){}",
+            out.status,
+            if err.is_empty() {
+                String::new()
+            } else {
+                format!(": {err}")
+            }
+        );
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reexec_in_userns(
+    iso: &std::path::Path,
+    out: &std::path::Path,
+    force: bool,
+    source: Option<&str>,
+    lang: &str,
+    keyboard: Option<&str>,
+    work: &std::path::Path,
+    kernel_args: &[String],
+) -> Result<ExitCode> {
+    let exe = std::env::current_exe().context("locating hitch-build")?;
+    let mut c = Command::new("unshare");
+    c.args([
+        "--user",
+        "--map-root-user",
+        "--map-auto",
+        "--mount",
+        "--pid",
+        "--fork",
+        "--kill-child",
+        "--propagation",
+        "private",
+        "--",
+    ])
+    .arg(exe)
+    .args(["ubuntu", "--in-userns"])
+    .arg("--iso")
+    .arg(iso)
+    .arg("--out")
+    .arg(out);
+    if force {
+        c.arg("--force");
+    }
+    if let Some(s) = source {
+        c.args(["--source", s]);
+    }
+    c.args(["--lang", lang]);
+    if let Some(k) = keyboard {
+        c.args(["--keyboard", k]);
+    }
+    c.arg("--work").arg(work);
+    for a in kernel_args {
+        c.args(["--kernel-arg", a]);
+    }
+    let status = c
+        .status()
+        .context("starting hitch-build in a user namespace")?;
+    Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
 }
 
 /// Remove the work folder's mount points, but only if they are empty: never recurse into a
@@ -288,7 +447,7 @@ fn remove_empty_dirs(work: &std::path::Path) {
     if let Ok(rd) = std::fs::read_dir(work.join("layers")) {
         dirs.extend(rd.flatten().map(|e| e.path()));
     }
-    for d in ["layers", "merged", "iso", "root"] {
+    for d in ["layers", "merged", "iso", "root", "esp", "userns-probe"] {
         dirs.push(work.join(d));
     }
     dirs.push(work.to_path_buf());

@@ -24,6 +24,7 @@
 #
 # BUILDER=vm builds in the builder VM (QEMU + Alpine, as on Windows) instead of natively;
 # GUEST must then name a static (musl) hitch-build for inside the VM.
+# BUILDER=rootless runs hitch-build without root (in a user namespace).
 #
 # Needs: root (via sudo) for the native build, KVM, qemu-system-x86, ovmf, openssl, curl, jq.
 # Passes when the first boot logs that it set the hostname, pinned fstab, grew the root
@@ -135,6 +136,11 @@ if [[ ${BUILDER:-native} == vm ]]; then
     say "Building os.img from $iso in the builder VM"
     "$build_bin" vm --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
         --out os.img --force --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
+    grep -q '"event":"done"' build.log
+elif [[ ${BUILDER:-native} == rootless ]]; then
+    say "Building os.img from $iso without root"
+    "$build_bin" ubuntu --iso "$iso" --out os.img --force \
+        --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
 else
     say "Building os.img from $iso"

@@ -255,7 +255,30 @@ async fn build_image(
     let _ = tx
         .send(Event::Note(format!("building from {}", iso.display())))
         .await;
-    run_tool(&tool("hitch-build"), &build, tx, |line| {
+    let builder = tool("hitch-build");
+    #[cfg(target_os = "linux")]
+    if !is_root() {
+        match run_tool_once(&builder, &build, false, true, tx, |line| {
+            BuildEvent::from_line(line).ok().map(Event::Build)
+        })
+        .await
+        {
+            Ok(()) => return Ok(()),
+            Err(ToolErr::RootlessUnavailable(reason)) => {
+                let _ = tx
+                    .send(Event::Note(format!(
+                        "{reason}; asking for permission to build as root"
+                    )))
+                    .await;
+                return run_tool(&builder, &build, true, tx, |line| {
+                    BuildEvent::from_line(line).ok().map(Event::Build)
+                })
+                .await;
+            }
+            Err(ToolErr::Failed(e)) => return Err(e),
+        }
+    }
+    run_tool(&builder, &build, true, tx, |line| {
         BuildEvent::from_line(line).ok().map(Event::Build)
     })
     .await
@@ -277,7 +300,7 @@ async fn write_drives(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> 
     #[cfg(windows)]
     let r = run_elevated_helper(&write, &job.work, tx).await;
     #[cfg(not(windows))]
-    let r = run_tool(&tool("hitch-helper"), &write, tx, |line| {
+    let r = run_tool(&tool("hitch-helper"), &write, true, tx, |line| {
         HelperEvent::from_line(line).ok().map(Event::Helper)
     })
     .await;
@@ -636,18 +659,46 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Run a tool (through pkexec unless we are root), forwarding each stdout line it prints.
+/// Matches `hitch_builder::rootless::UNAVAILABLE_EXIT`.
+#[cfg(target_os = "linux")]
+const ROOTLESS_UNAVAILABLE_EXIT: i32 = 42;
+
+enum ToolErr {
+    #[cfg(target_os = "linux")]
+    RootlessUnavailable(String),
+    Failed(String),
+}
+
+/// Run a tool (through pkexec when `elevate` is set on Linux and we are not root),
+/// forwarding each stdout line it prints.
 async fn run_tool(
     program: &Path,
     args: &[String],
+    elevate: bool,
     tx: &mut mpsc::Sender<Event>,
     parse: impl Fn(&str) -> Option<Event>,
 ) -> Result<(), String> {
+    match run_tool_once(program, args, elevate, false, tx, parse).await {
+        Ok(()) => Ok(()),
+        Err(ToolErr::Failed(e)) => Err(e),
+        #[cfg(target_os = "linux")]
+        Err(ToolErr::RootlessUnavailable(e)) => Err(e),
+    }
+}
+
+async fn run_tool_once(
+    program: &Path,
+    args: &[String],
+    elevate: bool,
+    allow_rootless_fallback: bool,
+    tx: &mut mpsc::Sender<Event>,
+    parse: impl Fn(&str) -> Option<Event>,
+) -> Result<(), ToolErr> {
     use tokio::io::{AsyncBufReadExt, BufReader};
     let mut cmd;
     #[cfg(target_os = "linux")]
     {
-        if is_root() {
+        if !elevate || is_root() {
             cmd = tokio::process::Command::new(program);
         } else {
             cmd = tokio::process::Command::new("pkexec");
@@ -656,6 +707,7 @@ async fn run_tool(
     }
     #[cfg(not(target_os = "linux"))]
     {
+        let _ = (elevate, allow_rootless_fallback);
         cmd = tokio::process::Command::new(program);
     }
     no_window(&mut cmd);
@@ -665,7 +717,7 @@ async fn run_tool(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .map_err(|e| format!("could not start {}: {e}", program.display()))?;
+        .map_err(|e| ToolErr::Failed(format!("could not start {}: {e}", program.display())))?;
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
     let err_task = tokio::spawn(async move {
@@ -681,8 +733,16 @@ async fn run_tool(
     });
     let mut lines = BufReader::new(stdout).lines();
     let mut reported = false;
+    let mut held_unavailable: Option<String> = None;
     while let Ok(Some(line)) = lines.next_line().await {
         if let Some(ev) = parse(&line) {
+            if allow_rootless_fallback
+                && let Event::Build(BuildEvent::Error { ref message }) = ev
+                && message.starts_with("rootless build unavailable:")
+            {
+                held_unavailable = Some(message.clone());
+                continue;
+            }
             reported |= matches!(
                 ev,
                 Event::Build(BuildEvent::Error { .. }) | Event::Helper(HelperEvent::Error { .. })
@@ -690,16 +750,34 @@ async fn run_tool(
             let _ = tx.send(ev).await;
         }
     }
-    let status = child.wait().await.map_err(|e| e.to_string())?;
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| ToolErr::Failed(e.to_string()))?;
     let tail = err_task.await.unwrap_or_default();
     if status.success() {
-        Ok(())
-    } else if reported {
-        Err(String::new()) // the tool already said what went wrong
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if allow_rootless_fallback && status.code() == Some(ROOTLESS_UNAVAILABLE_EXIT) {
+        return Err(ToolErr::RootlessUnavailable(
+            held_unavailable.unwrap_or_else(|| "rootless build unavailable".into()),
+        ));
+    }
+    if let Some(msg) = held_unavailable {
+        let _ = tx
+            .send(Event::Build(BuildEvent::Error { message: msg }))
+            .await;
+        return Err(ToolErr::Failed(String::new()));
+    }
+    if reported {
+        Err(ToolErr::Failed(String::new())) // the tool already said what went wrong
     } else if status.code() == Some(126) || status.code() == Some(127) {
-        Err("Permission to change drives was not given.".into())
+        Err(ToolErr::Failed(
+            "Permission to change drives was not given.".into(),
+        ))
     } else {
-        Err(format!(
+        Err(ToolErr::Failed(format!(
             "{} stopped ({status}){}",
             program.file_name().unwrap_or_default().to_string_lossy(),
             if tail.is_empty() {
@@ -707,7 +785,7 @@ async fn run_tool(
             } else {
                 format!(": {tail}")
             }
-        ))
+        )))
     }
 }
 

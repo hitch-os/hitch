@@ -15,7 +15,7 @@ on:
         description: Flavour (empty for the default; see ci/boot-test.sh)
         default: ""
       builder:
-        description: native (root on the runner) or vm (QEMU + Alpine, as on Windows)
+        description: native (root on the runner), rootless (user namespace, no root), or vm (QEMU + Alpine, as on Windows)
         default: native
       lang:
         description: Language as a locale, e.g. de_DE (empty for English)
@@ -51,7 +51,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs openssl jq curl
+            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs squashfs-tools uidmap openssl jq curl
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -60,6 +60,16 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build hitch-build and hitch-helper
         run: cargo build --release -p hitch-builder -p hitch-helper
+      - name: Prepare runner for rootless build
+        if: inputs.builder == 'rootless'
+        run: |
+          unshare --version
+          unsquashfs -version | head -n1
+          sysctl -n kernel.apparmor_restrict_unprivileged_userns || true
+          if ! grep -q "^$(whoami):" /etc/subuid 2>/dev/null; then
+            sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(whoami)"
+          fi
+          cat /etc/subuid /etc/subgid
       - name: Build the static hitch-build for the builder VM
         if: inputs.builder == 'vm'
         run: |

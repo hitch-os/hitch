@@ -90,6 +90,18 @@ pub trait Host {
             b
         }))
     }
+    /// Copy an ISO's files out to `to` (leaving squashfs layers as empty placeholders) and
+    /// return each layer's path and byte offset in the ISO.
+    fn extract_iso(&mut self, iso: &Path, to: &Path) -> Result<Vec<crate::iso::Layer>>;
+    /// Format `len` bytes of `image` from `offset` as FAT32 and copy `from` into it.
+    fn write_fat(
+        &mut self,
+        image: &Path,
+        offset: u64,
+        len: u64,
+        label: &str,
+        from: &Path,
+    ) -> Result<()>;
 }
 
 /// The real machine.
@@ -220,6 +232,23 @@ impl Host for System {
             .ok()
             .map(|p| p.to_string_lossy().into_owned()))
     }
+
+    fn extract_iso(&mut self, iso: &Path, to: &Path) -> Result<Vec<crate::iso::Layer>> {
+        let mut img = crate::iso::Iso::open(iso)?;
+        let root = img.root().clone();
+        img.extract_except_squashfs(&root, "", to)
+    }
+
+    fn write_fat(
+        &mut self,
+        image: &Path,
+        offset: u64,
+        len: u64,
+        label: &str,
+        from: &Path,
+    ) -> Result<()> {
+        crate::rootless::write_fat(image, offset, len, label, from)
+    }
 }
 
 #[cfg(test)]
@@ -242,6 +271,8 @@ pub mod fake {
         pub dirs: BTreeMap<String, Vec<String>>,
         /// Every file written, in order, with what was written (files may be removed later).
         pub written: Vec<(String, String)>,
+        /// Layers returned by `extract_iso`.
+        pub iso_layers: Vec<crate::iso::Layer>,
     }
 
     fn key(p: &Path) -> String {
@@ -314,6 +345,37 @@ pub mod fake {
         }
         fn read_link(&mut self, path: &Path) -> Result<Option<String>> {
             Ok(self.links.get(&key(path)).cloned())
+        }
+        fn extract_iso(&mut self, iso: &Path, to: &Path) -> Result<Vec<crate::iso::Layer>> {
+            let line = format!("extract_iso {} {}", key(iso), key(to));
+            self.ran.push(line.clone());
+            if let Some(f) = &self.fail_on
+                && line.starts_with(f.as_str())
+            {
+                bail!("fake failure: {line}");
+            }
+            Ok(self.iso_layers.clone())
+        }
+        fn write_fat(
+            &mut self,
+            image: &Path,
+            offset: u64,
+            len: u64,
+            label: &str,
+            from: &Path,
+        ) -> Result<()> {
+            let line = format!(
+                "write_fat {} {offset} {len} {label} {}",
+                key(image),
+                key(from)
+            );
+            self.ran.push(line.clone());
+            if let Some(f) = &self.fail_on
+                && line.starts_with(f.as_str())
+            {
+                bail!("fake failure: {line}");
+            }
+            Ok(())
         }
     }
 }

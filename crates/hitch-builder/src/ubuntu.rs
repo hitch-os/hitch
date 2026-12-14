@@ -9,6 +9,7 @@
 
 use crate::casper::{self, IsoInfo};
 use crate::host::{Cmd, Host};
+use crate::rootless;
 use crate::togo;
 use anyhow::{Context, Result, anyhow, bail};
 use hitch_core::protocol::BuildEvent;
@@ -98,6 +99,8 @@ pub struct UbuntuBuild {
     /// `out` is a block device at least as big as the image (the builder VM's output disk):
     /// the image is written into its first `size_bytes`, through a size-limited loop device.
     pub out_device: bool,
+    /// Build inside a user namespace without root: no loop devices, no squashfs/ext4 mounts.
+    pub rootless: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -203,6 +206,7 @@ struct Ctx<'a> {
     emit: &'a mut dyn FnMut(BuildEvent),
     undo: Undo,
     step: u32,
+    steps: &'static [&'static str],
 }
 
 impl Ctx<'_> {
@@ -210,8 +214,8 @@ impl Ctx<'_> {
         self.step += 1;
         (self.emit)(BuildEvent::Step {
             index: self.step,
-            total: STEPS.len() as u32,
-            label: STEPS[self.step as usize - 1].to_string(),
+            total: self.steps.len() as u32,
+            label: self.steps[self.step as usize - 1].to_string(),
         });
     }
 
@@ -239,6 +243,18 @@ impl Ctx<'_> {
         self.undo.push_with_fallback(
             Cmd::new("umount").arg(s(target)),
             Cmd::new("umount").arg("--lazy").arg(s(target)),
+        );
+        Ok(())
+    }
+
+    /// Recursively bind-mount an API filesystem (for user namespaces, where `/dev` and `/sys`
+    /// carry locked submounts).
+    fn mount_api_recursive(&mut self, args: &[&str], target: &Path) -> Result<()> {
+        self.host.create_dir_all(target)?;
+        self.run(Cmd::new("mount").args(args).arg(s(target)))?;
+        self.undo.push_with_fallback(
+            Cmd::new("umount").args(["-R", &s(target)]),
+            Cmd::new("umount").args(["--lazy", "-R", &s(target)]),
         );
         Ok(())
     }
@@ -390,6 +406,7 @@ pub fn build(
         emit,
         undo: Undo::default(),
         step: 0,
+        steps: if req.rootless { rootless::STEPS } else { STEPS },
     };
     match build_inner(req, &mut cx) {
         Ok(b) => Ok(b),
@@ -399,6 +416,7 @@ pub fn build(
                 emit,
                 undo,
                 step,
+                ..
             } = &mut cx;
             stop_chroot_processes(*host, *emit, &join(&req.work, "root"));
             if *step >= 3 {
@@ -411,7 +429,49 @@ pub fn build(
     }
 }
 
+fn measure_system(cx: &mut Ctx, dir: &Path) -> Result<(u64, String)> {
+    // No `-x`: nothing is mounted below the merged view, and on kernels without overlayfs
+    // `xino` (Alpine's, in the builder VM) its files report their layer's device, so `-x`
+    // would skip nearly all of them.
+    let du = cx.run(Cmd::new("du").args(["-s", "--block-size=1"]).arg(s(dir)))?;
+    let used: u64 = du
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| anyhow!("could not read the system size from du: {du:?}"))?;
+    let files = cx.run(Cmd::new("du").args(["-s", "--inodes"]).arg(s(dir)))?;
+    let files: u64 = files
+        .split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| anyhow!("could not read the file count from du: {files:?}"))?;
+    let size = togo::image_size_bytes(used);
+    let root_bytes = size - (togo::ESP_SIZE_MIB + 2) * (1 << 20);
+    let inodes = togo::root_inodes(files, root_bytes).to_string();
+    cx.log(format!(
+        "system uses {} MiB in {files} files; image will be {} MiB with {inodes} inodes",
+        used >> 20,
+        size >> 20
+    ));
+    Ok((size, inodes))
+}
+
+fn sgdisk_cmd(target: &str) -> Cmd {
+    Cmd::new("sgdisk")
+        .arg("--clear")
+        .arg(format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB))
+        .arg("--typecode=1:ef00")
+        .arg(format!("--change-name=1:{}", togo::ESP_LABEL))
+        .arg("--new=2:0:0")
+        .arg("--typecode=2:8304")
+        .arg(format!("--change-name=2:{}", togo::ROOT_LABEL))
+        .arg(target)
+}
+
 fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
+    if req.rootless && req.out_device {
+        bail!("rootless builds write to an image file, not a block device");
+    }
     for a in &req.kernel_args {
         if !togo::valid_kernel_arg(a) {
             bail!("kernel argument {a:?} has characters Hitch does not pass to GRUB");
@@ -432,10 +492,26 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
     let work = &req.work;
     let iso = join(work, "iso");
     let root = join(work, "root");
+    let esp = join(work, "esp");
 
     // 1. Read the ISO.
     cx.step();
-    cx.mount(&["-o", "loop,ro", &s(&req.iso)], &iso)?;
+    let (cleanup_mark, iso_layers) = if req.rootless {
+        // Runs last on unwind (still inside the user namespace, where subuid files can be removed).
+        cx.undo.push(Cmd::new("rm").args([
+            "-rf",
+            "--one-file-system",
+            &s(&root),
+            &s(&esp),
+            &s(&iso),
+        ]));
+        let mark = cx.undo.mark();
+        let layers = cx.host.extract_iso(&req.iso, &iso)?;
+        (mark, layers)
+    } else {
+        cx.mount(&["-o", "loop,ro", &s(&req.iso)], &iso)?;
+        (0, Vec::new())
+    };
     let info = cx
         .host
         .read_to_string(&join(&iso, ".disk/info"))?
@@ -458,149 +534,239 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         .map_err(|e| anyhow!("{e}"))?;
     cx.log(format!("{system}: layers {}", layout.layers.join(" + ")));
 
-    // 2. Mount the layers, stacked.
-    cx.step();
-    let mut layer_dirs = Vec::new();
-    for (i, layer) in layout.layers.iter().enumerate() {
-        let dir = join(work, &format!("layers/{i}"));
-        cx.mount(
-            &[
-                "-t",
-                "squashfs",
-                "-o",
-                "loop,ro",
-                &s(&join(&casper_dir, layer)),
-            ],
-            &dir,
-        )?;
-        layer_dirs.push(dir);
+    enum Target {
+        Loop {
+            size: u64,
+            loop_mark: usize,
+            root_dev: String,
+        },
+        Rootless {
+            cleanup_mark: usize,
+            esp: PathBuf,
+            fs_uuid: String,
+        },
     }
-    let system_dir = if layer_dirs.len() == 1 {
-        layer_dirs[0].clone()
-    } else {
-        // overlayfs lists the top layer first.
-        let lower: Vec<String> = layer_dirs.iter().rev().map(|d| s(d)).collect();
-        let merged = join(work, "merged");
-        let opt = format!("ro,lowerdir={}", lower.join(":"));
-        cx.mount(&["-t", "overlay", "overlay", "-o", &opt], &merged)?;
-        merged
-    };
-    // No `-x`: nothing is mounted below the merged view, and on kernels without overlayfs
-    // `xino` (Alpine's, in the builder VM) its files report their layer's device, so `-x`
-    // would skip nearly all of them.
-    let du = cx.run(
-        Cmd::new("du")
-            .args(["-s", "--block-size=1"])
-            .arg(s(&system_dir)),
-    )?;
-    let used: u64 = du
-        .split_whitespace()
-        .next()
-        .and_then(|n| n.parse().ok())
-        .ok_or_else(|| anyhow!("could not read the system size from du: {du:?}"))?;
-    let files = cx.run(Cmd::new("du").args(["-s", "--inodes"]).arg(s(&system_dir)))?;
-    let files: u64 = files
-        .split_whitespace()
-        .next()
-        .and_then(|n| n.parse().ok())
-        .ok_or_else(|| anyhow!("could not read the file count from du: {files:?}"))?;
-    let size = togo::image_size_bytes(used);
-    let root_bytes = size - (togo::ESP_SIZE_MIB + 2) * (1 << 20);
-    let inodes = togo::root_inodes(files, root_bytes).to_string();
-    cx.log(format!(
-        "system uses {} MiB in {files} files; image will be {} MiB with {inodes} inodes",
-        used >> 20,
-        size >> 20
-    ));
 
-    // 3. Create the image: GPT with an EFI partition and a root partition.
-    cx.step();
-    let out = s(&req.out);
-    let size_s = size.to_string();
-    // A device is used through a loop device cut to the image's size, so the GPT's backup
-    // header lands at the image's end, not the device's.
-    let limit: &[&str] = if req.out_device {
-        &["--sizelimit", &size_s]
+    let target = if req.rootless {
+        // 2. Unpack the layers bottom-up into the build folder.
+        cx.step();
+        cx.host.create_dir_all(&root)?;
+        let iso_prefix = format!("{}/", s(&iso).trim_end_matches('/'));
+        let casper_rel = s(&casper_dir)
+            .strip_prefix(&iso_prefix)
+            .unwrap_or("casper")
+            .to_string();
+        for (i, layer) in layout.layers.iter().enumerate() {
+            let want = format!("{casper_rel}/{layer}");
+            let iso_layer = iso_layers
+                .iter()
+                .find(|l| l.path == want)
+                .ok_or_else(|| anyhow!("layer {want} was not found in the ISO"))?;
+            let offset = iso_layer.offset.ok_or_else(|| {
+                anyhow!("layer {layer} is stored in several extents; rootless build needs one")
+            })?;
+            let off_s = offset.to_string();
+            let listing = cx.run(
+                Cmd::new("unsquashfs")
+                    .args(["-lln", "-o", &off_s])
+                    .arg(s(&req.iso)),
+            )?;
+            let special = rootless::special_files(&listing);
+            let whiteouts: Vec<String> = special
+                .iter()
+                .filter(|sp| sp.whiteout && rootless::safe_relative(&sp.path))
+                .map(|sp| s(&join(&root, &sp.path)))
+                .collect();
+            for chunk in whiteouts.chunks(200) {
+                cx.run(
+                    Cmd::new("rm")
+                        .args(["-rf", "--one-file-system"])
+                        .args(chunk),
+                )?;
+            }
+            let excl_file = join(work, &format!("excludes-{i}"));
+            let mut cmd = Cmd::new("unsquashfs").args([
+                "-no-progress",
+                "-f",
+                "-d",
+                &s(&root),
+                "-o",
+                &off_s,
+                "-xattrs-exclude",
+                r"^trusted\.",
+            ]);
+            if !special.is_empty() {
+                let mut text = String::new();
+                for sp in &special {
+                    text.push_str(&rootless::exclude_pattern(&sp.path));
+                    text.push('\n');
+                }
+                cx.host.write_file(&excl_file, &text, 0o644)?;
+                cmd = cmd.args(["-excludes", "-ef", &s(&excl_file)]);
+            }
+            let r = cx.run(cmd.arg(s(&req.iso)));
+            if !special.is_empty() {
+                let _ = cx.host.remove_file(&excl_file);
+            }
+            r?;
+        }
+
+        // 3. Prepare the build folder and pick a UUID for the root filesystem.
+        cx.step();
+        cx.host.create_dir_all(&esp)?;
+        let raw_uuid = cx
+            .host
+            .read_to_string(Path::new("/proc/sys/kernel/random/uuid"))?
+            .ok_or_else(|| anyhow!("could not read /proc/sys/kernel/random/uuid"))?;
+        let fs_uuid = rootless::check_uuid(&raw_uuid)?;
+
+        // 4. Prepare the chroot and divert tools that probe block devices.
+        cx.step();
+        cx.mount_api(&["--bind", &s(&esp)], &join(&root, "boot/efi"))?;
+        cx.mount_api_recursive(&["--rbind", "/dev"], &join(&root, "dev"))?;
+        cx.mount_api(&["-t", "proc", "proc"], &join(&root, "proc"))?;
+        cx.mount_api_recursive(&["--rbind", "/sys"], &join(&root, "sys"))?;
+        cx.mount_api(&["-t", "tmpfs", "tmpfs"], &join(&root, "run"))?;
+        cx.host.write_file(
+            &join(&root, "usr/sbin/policy-rc.d"),
+            togo::policy_rc_d(),
+            0o755,
+        )?;
+        for tool in rootless::DIVERTED {
+            cx.run(chroot(
+                &root,
+                &["dpkg-divert", "--local", "--rename", "--add", tool],
+            ))?;
+        }
+        cx.host.write_file(
+            &join(&root, "usr/sbin/grub-install"),
+            rootless::grub_install_stand_in(),
+            0o755,
+        )?;
+        cx.host.write_file(
+            &join(&root, "usr/sbin/grub-probe"),
+            &rootless::grub_probe_stand_in(&fs_uuid),
+            0o755,
+        )?;
+        Target::Rootless {
+            cleanup_mark,
+            esp,
+            fs_uuid,
+        }
     } else {
-        &[]
-    };
-    let table_target = if req.out_device {
-        let l = cx
+        // 2. Mount the layers, stacked.
+        cx.step();
+        let mut layer_dirs = Vec::new();
+        for (i, layer) in layout.layers.iter().enumerate() {
+            let dir = join(work, &format!("layers/{i}"));
+            cx.mount(
+                &[
+                    "-t",
+                    "squashfs",
+                    "-o",
+                    "loop,ro",
+                    &s(&join(&casper_dir, layer)),
+                ],
+                &dir,
+            )?;
+            layer_dirs.push(dir);
+        }
+        let system_dir = if layer_dirs.len() == 1 {
+            layer_dirs[0].clone()
+        } else {
+            // overlayfs lists the top layer first.
+            let lower: Vec<String> = layer_dirs.iter().rev().map(|d| s(d)).collect();
+            let merged = join(work, "merged");
+            let opt = format!("ro,lowerdir={}", lower.join(":"));
+            cx.mount(&["-t", "overlay", "overlay", "-o", &opt], &merged)?;
+            merged
+        };
+        let (size, inodes) = measure_system(cx, &system_dir)?;
+
+        // 3. Create the image: GPT with an EFI partition and a root partition.
+        cx.step();
+        let out = s(&req.out);
+        let size_s = size.to_string();
+        // A device is used through a loop device cut to the image's size, so the GPT's backup
+        // header lands at the image's end, not the device's.
+        let limit: &[&str] = if req.out_device {
+            &["--sizelimit", &size_s]
+        } else {
+            &[]
+        };
+        let table_target = if req.out_device {
+            let l = cx
+                .run(
+                    Cmd::new("losetup")
+                        .args(["--find", "--show"])
+                        .args(limit)
+                        .arg(&out),
+                )?
+                .trim()
+                .to_string();
+            if !l.starts_with("/dev/loop") {
+                bail!("losetup returned {l:?}, not a loop device");
+            }
+            l
+        } else {
+            cx.host.remove_file(&req.out)?;
+            cx.run(Cmd::new("truncate").args(["-s", &size_s, &out]))?;
+            out.clone()
+        };
+        let table = cx.run(sgdisk_cmd(&table_target));
+        if req.out_device {
+            cx.run(Cmd::new("losetup").args(["-d", &table_target]))?;
+        }
+        table?;
+        let loopdev = cx
             .run(
                 Cmd::new("losetup")
-                    .args(["--find", "--show"])
+                    .args(["--find", "--show", "--partscan"])
                     .args(limit)
                     .arg(&out),
             )?
             .trim()
             .to_string();
-        if !l.starts_with("/dev/loop") {
-            bail!("losetup returned {l:?}, not a loop device");
+        if !loopdev.starts_with("/dev/loop") {
+            bail!("losetup returned {loopdev:?}, not a loop device");
         }
-        l
-    } else {
-        cx.host.remove_file(&req.out)?;
-        cx.run(Cmd::new("truncate").args(["-s", &size_s, &out]))?;
-        out.clone()
-    };
-    let table = cx.run(
-        Cmd::new("sgdisk")
-            .arg("--clear")
-            .arg(format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB))
-            .arg("--typecode=1:ef00")
-            .arg(format!("--change-name=1:{}", togo::ESP_LABEL))
-            .arg("--new=2:0:0")
-            .arg("--typecode=2:8304")
-            .arg(format!("--change-name=2:{}", togo::ROOT_LABEL))
-            .arg(&table_target),
-    );
-    if req.out_device {
-        cx.run(Cmd::new("losetup").args(["-d", &table_target]))?;
-    }
-    table?;
-    let loopdev = cx
-        .run(
-            Cmd::new("losetup")
-                .args(["--find", "--show", "--partscan"])
-                .args(limit)
-                .arg(&out),
-        )?
-        .trim()
-        .to_string();
-    if !loopdev.starts_with("/dev/loop") {
-        bail!("losetup returned {loopdev:?}, not a loop device");
-    }
-    cx.undo.push(Cmd::new("losetup").args(["-d", &loopdev]));
-    let loop_mark = cx.undo.mark();
-    let esp_dev = format!("{loopdev}p1");
-    let root_dev = format!("{loopdev}p2");
-    let _ = cx.run(Cmd::new("udevadm").arg("settle")); // best effort; partscan is usually enough
-    cx.run(Cmd::new("mkfs.vfat").args(["-F", "32", "-n", togo::ESP_FAT_LABEL, &esp_dev]))?;
-    cx.run(Cmd::new("mkfs.ext4").args([
-        "-q",
-        "-F",
-        "-L",
-        togo::ROOT_LABEL,
-        "-N",
-        &inodes,
-        &root_dev,
-    ]))?;
+        cx.undo.push(Cmd::new("losetup").args(["-d", &loopdev]));
+        let loop_mark = cx.undo.mark();
+        let esp_dev = format!("{loopdev}p1");
+        let root_dev = format!("{loopdev}p2");
+        let _ = cx.run(Cmd::new("udevadm").arg("settle")); // best effort; partscan is usually enough
+        cx.run(Cmd::new("mkfs.vfat").args(["-F", "32", "-n", togo::ESP_FAT_LABEL, &esp_dev]))?;
+        cx.run(Cmd::new("mkfs.ext4").args([
+            "-q",
+            "-F",
+            "-L",
+            togo::ROOT_LABEL,
+            "-N",
+            &inodes,
+            &root_dev,
+        ]))?;
 
-    // 4. Copy the system in and prepare the chroot.
-    cx.step();
-    cx.mount(&[&root_dev], &root)?;
-    cx.run(Cmd::new("cp").args(["-a", &format!("{}/.", s(&system_dir)), &s(&root)]))?;
-    cx.mount(&[&esp_dev], &join(&root, "boot/efi"))?;
-    cx.mount_api(&["--bind", "/dev"], &join(&root, "dev"))?;
-    cx.mount_api(&["--bind", "/dev/pts"], &join(&root, "dev/pts"))?;
-    cx.mount_api(&["-t", "proc", "proc"], &join(&root, "proc"))?;
-    cx.mount_api(&["-t", "sysfs", "sysfs"], &join(&root, "sys"))?;
-    cx.mount_api(&["-t", "tmpfs", "tmpfs"], &join(&root, "run"))?;
-    cx.host.write_file(
-        &join(&root, "usr/sbin/policy-rc.d"),
-        togo::policy_rc_d(),
-        0o755,
-    )?;
+        // 4. Copy the system in and prepare the chroot.
+        cx.step();
+        cx.mount(&[&root_dev], &root)?;
+        cx.run(Cmd::new("cp").args(["-a", &format!("{}/.", s(&system_dir)), &s(&root)]))?;
+        cx.mount(&[&esp_dev], &join(&root, "boot/efi"))?;
+        cx.mount_api(&["--bind", "/dev"], &join(&root, "dev"))?;
+        cx.mount_api(&["--bind", "/dev/pts"], &join(&root, "dev/pts"))?;
+        cx.mount_api(&["-t", "proc", "proc"], &join(&root, "proc"))?;
+        cx.mount_api(&["-t", "sysfs", "sysfs"], &join(&root, "sys"))?;
+        cx.mount_api(&["-t", "tmpfs", "tmpfs"], &join(&root, "run"))?;
+        cx.host.write_file(
+            &join(&root, "usr/sbin/policy-rc.d"),
+            togo::policy_rc_d(),
+            0o755,
+        )?;
+        Target::Loop {
+            size,
+            loop_mark,
+            root_dev,
+        }
+    };
 
     // 5. Remove the live session.
     cx.step();
@@ -774,23 +940,31 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
 
     // 9. Bootloader: (signed shim +) GRUB on the removable path, never in NVRAM.
     cx.step();
-    let secure_boot = match bootloader {
-        Bootloader::Signed => "--uefi-secure-boot",
-        Bootloader::Unsigned => {
-            cx.log("this system has no signed bootloader: PCs need Secure Boot off to start it");
-            "--no-uefi-secure-boot"
+    if bootloader == Bootloader::Unsigned {
+        cx.log("this system has no signed bootloader: PCs need Secure Boot off to start it");
+    }
+    match &target {
+        Target::Rootless { fs_uuid, .. } => {
+            let script = rootless::esp_install_script(bootloader == Bootloader::Signed, fs_uuid);
+            cx.run(chroot(&root, &["sh", "-c", &script]))?;
         }
-    };
-    for extra in [&["--bootloader-id=ubuntu"][..], &["--removable"][..]] {
-        let mut args = vec![
-            "grub-install",
-            "--target=x86_64-efi",
-            "--efi-directory=/boot/efi",
-            secure_boot,
-            "--no-nvram",
-        ];
-        args.extend_from_slice(extra);
-        cx.run(chroot(&root, &args))?;
+        Target::Loop { .. } => {
+            let secure_boot = match bootloader {
+                Bootloader::Signed => "--uefi-secure-boot",
+                Bootloader::Unsigned => "--no-uefi-secure-boot",
+            };
+            for extra in [&["--bootloader-id=ubuntu"][..], &["--removable"][..]] {
+                let mut args = vec![
+                    "grub-install",
+                    "--target=x86_64-efi",
+                    "--efi-directory=/boot/efi",
+                    secure_boot,
+                    "--no-nvram",
+                ];
+                args.extend_from_slice(extra);
+                cx.run(chroot(&root, &args))?;
+            }
+        }
     }
     if !cx
         .host
@@ -851,7 +1025,7 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         )?;
     }
 
-    // 11. Clean up, unmount, check the filesystem.
+    // 11. Clean up, unmount, finish or pack the image.
     cx.step();
     cx.host.remove_file(&join(&root, "usr/sbin/policy-rc.d"))?;
     cx.run(chroot(&root, &["apt-get", "clean"]))?;
@@ -859,36 +1033,121 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         cx.log("removing the install medium's apt source");
         cx.host.remove_file(&join(&root, CDROM_SOURCES))?;
     }
-    let Ctx {
-        host, emit, undo, ..
-    } = cx;
-    stop_chroot_processes(*host, *emit, &root);
-    undo.unwind_to(loop_mark, *host, *emit, true)
-        .context("unmounting the image")?;
-    if own_fs_uuid {
-        // Metadata checksums no longer depend on the UUID: the writer can give each drive
-        // its own (GRUB finds the root by it; drives sharing one could start each other).
-        let c = Cmd::new("tune2fs").args(["-O", "metadata_csum_seed", &root_dev]);
-        emit(BuildEvent::Log {
-            line: format!("$ {}", c.line()),
-        });
-        host.run(&c)
-            .context("letting each drive get its own filesystem UUID")?;
-    } else {
-        emit(BuildEvent::Log {
-            line: format!(
-                "GRUB {} cannot read a filesystem whose UUID can change: drives written \
-                 from this image share one filesystem UUID",
-                grub_version.trim()
-            ),
-        });
-    }
-    let c = Cmd::new("e2fsck").args(["-fn", &root_dev]);
-    emit(BuildEvent::Log {
-        line: format!("$ {}", c.line()),
-    });
-    host.run(&c).context("checking the new filesystem")?;
-    undo.unwind_to(0, *host, *emit, true)?;
+    let size = match target {
+        Target::Loop {
+            size,
+            loop_mark,
+            root_dev,
+        } => {
+            let Ctx {
+                host, emit, undo, ..
+            } = cx;
+            stop_chroot_processes(*host, *emit, &root);
+            undo.unwind_to(loop_mark, *host, *emit, true)
+                .context("unmounting the image")?;
+            if own_fs_uuid {
+                // Metadata checksums no longer depend on the UUID: the writer can give each drive
+                // its own (GRUB finds the root by it; drives sharing one could start each other).
+                let c = Cmd::new("tune2fs").args(["-O", "metadata_csum_seed", &root_dev]);
+                emit(BuildEvent::Log {
+                    line: format!("$ {}", c.line()),
+                });
+                host.run(&c)
+                    .context("letting each drive get its own filesystem UUID")?;
+            } else {
+                emit(BuildEvent::Log {
+                    line: format!(
+                        "GRUB {} cannot read a filesystem whose UUID can change: drives written \
+                         from this image share one filesystem UUID",
+                        grub_version.trim()
+                    ),
+                });
+            }
+            let c = Cmd::new("e2fsck").args(["-fn", &root_dev]);
+            emit(BuildEvent::Log {
+                line: format!("$ {}", c.line()),
+            });
+            host.run(&c).context("checking the new filesystem")?;
+            undo.unwind_to(0, *host, *emit, true)?;
+            size
+        }
+        Target::Rootless {
+            cleanup_mark,
+            esp,
+            fs_uuid,
+        } => {
+            for tool in rootless::DIVERTED {
+                cx.host.remove_file(&join(&root, tool))?;
+                cx.run(chroot(
+                    &root,
+                    &["dpkg-divert", "--local", "--rename", "--remove", tool],
+                ))?;
+            }
+            {
+                let Ctx {
+                    host, emit, undo, ..
+                } = cx;
+                stop_chroot_processes(*host, *emit, &root);
+                undo.unwind_to(cleanup_mark, *host, *emit, true)
+                    .context("unmounting the build folder")?;
+            }
+            let (size, inodes) = measure_system(cx, &root)?;
+            let out = s(&req.out);
+            let size_s = size.to_string();
+            cx.host.remove_file(&req.out)?;
+            cx.run(Cmd::new("truncate").args(["-s", &size_s, &out]))?;
+            cx.run(sgdisk_cmd(&out))?;
+            let esp_info = cx.run(Cmd::new("sgdisk").args(["-i", "1", &out]))?;
+            let (esp_first, esp_last) =
+                rootless::partition_sectors(&esp_info).ok_or_else(|| {
+                    anyhow!("could not read the EFI partition from sgdisk: {esp_info:?}")
+                })?;
+            let root_info = cx.run(Cmd::new("sgdisk").args(["-i", "2", &out]))?;
+            let (root_first, root_last) =
+                rootless::partition_sectors(&root_info).ok_or_else(|| {
+                    anyhow!("could not read the root partition from sgdisk: {root_info:?}")
+                })?;
+            cx.host.write_fat(
+                &req.out,
+                esp_first * 512,
+                (esp_last - esp_first + 1) * 512,
+                togo::ESP_FAT_LABEL,
+                &esp,
+            )?;
+            let root_off = root_first * 512;
+            let root_kib = rootless::ext4_size_kib(root_first, root_last);
+            let mut mkfs = Cmd::new("mkfs.ext4").args([
+                "-q",
+                "-F",
+                "-L",
+                togo::ROOT_LABEL,
+                "-N",
+                &inodes,
+                "-U",
+                &fs_uuid,
+            ]);
+            if own_fs_uuid {
+                mkfs = mkfs.args(["-O", "metadata_csum_seed"]);
+            } else {
+                cx.log(format!(
+                    "GRUB {} cannot read a filesystem whose UUID can change: drives written \
+                     from this image share one filesystem UUID",
+                    grub_version.trim()
+                ));
+            }
+            mkfs = mkfs
+                .args(["-E", &format!("offset={root_off}")])
+                .args(["-d", &s(&root)])
+                .arg(&out)
+                .arg(format!("{root_kib}K"));
+            cx.run(mkfs).context("creating the root filesystem")?;
+            let Ctx {
+                host, emit, undo, ..
+            } = cx;
+            undo.unwind_to(0, *host, *emit, true)?;
+            size
+        }
+    };
 
     Ok(Built {
         image: req.out.clone(),
@@ -1247,6 +1506,7 @@ mod tests {
             keyboard: None,
             kernel_args: vec![],
             out_device: false,
+            rootless: false,
         }
     }
 
@@ -2097,5 +2357,118 @@ mod tests {
                 .contains("no casper folder")
         );
         mounts_balanced(&h);
+    }
+
+    fn rootless_host() -> FakeHost {
+        let mut h = host();
+        h.iso_layers = vec![
+            crate::iso::Layer {
+                path: "casper/minimal.squashfs".into(),
+                offset: Some(4096),
+                size: 1000,
+            },
+            crate::iso::Layer {
+                path: "casper/minimal.en.squashfs".into(),
+                offset: Some(8192),
+                size: 500,
+            },
+        ];
+        h.file(
+            "/proc/sys/kernel/random/uuid",
+            "0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f\n",
+        );
+        h.answer(
+            "unsquashfs -lln -o 8192",
+            "crw-r--r-- 0/0 0, 0 2024-04-24 12:00 squashfs-root/etc/old\n\
+             crw-rw-rw- 0/0 1, 3 2024-04-24 12:00 squashfs-root/dev/null\n",
+        );
+        h.answer(
+            "sgdisk -i 1",
+            "First sector: 2048 (at 1024.0 KiB)\nLast sector: 1050623 (at 513.0 MiB)\n",
+        );
+        h.answer(
+            "sgdisk -i 2",
+            "First sector: 1050624 (at 513.0 MiB)\nLast sector: 20971486 (at 10.0 GiB)\n",
+        );
+        h
+    }
+
+    #[test]
+    fn builds_rootless_without_loop_devices_or_image_mounts() {
+        let mut h = rootless_host();
+        let mut r = req();
+        r.rootless = true;
+        let mut events = Vec::new();
+        let built = build(&r, &mut h, &mut |e| events.push(e)).unwrap();
+        assert_eq!(built.system, "Ubuntu 24.04.1 LTS");
+        assert_eq!(built.size_bytes, togo::image_size_bytes(9663676416));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, BuildEvent::Step { .. }))
+                .count(),
+            rootless::STEPS.len()
+        );
+        // Never uses loop devices, squashfs/overlay/ext4 mounts, or grub-install directly.
+        assert!(!h.ran.iter().any(|l| l.starts_with("losetup ")));
+        assert!(!h.ran.iter().any(|l| l.contains("-t squashfs")));
+        assert!(!h.ran.iter().any(|l| l.contains("-t overlay")));
+        assert!(
+            !h.ran
+                .iter()
+                .any(|l| l.starts_with("chroot /w/root grub-install"))
+        );
+        assert!(
+            h.ran
+                .contains(&"extract_iso /isos/ubuntu.iso /w/iso".into())
+        );
+        // Whiteouts removed before unpacking the upper layer, and special files excluded.
+        let rm_whiteout = h
+            .position("rm -rf --one-file-system /w/root/etc/old")
+            .unwrap();
+        let unpack_upper = h
+            .position("unsquashfs -no-progress -f -d /w/root -o 8192")
+            .unwrap();
+        assert!(rm_whiteout < unpack_upper);
+        assert!(h.ran[unpack_upper].contains("-excludes -ef /w/excludes-1"));
+        assert!(!h.files.contains_key("/w/excludes-1"));
+        // Diverted tools put in place before apt/update-grub and restored before packing.
+        let add_divert = h
+            .position("chroot /w/root dpkg-divert --local --rename --add /usr/sbin/grub-probe")
+            .unwrap();
+        let update_grub = h.position("chroot /w/root update-grub").unwrap();
+        let rm_divert = h
+            .position("chroot /w/root dpkg-divert --local --rename --remove /usr/sbin/grub-probe")
+            .unwrap();
+        let mkfs = h.position("mkfs.ext4 -q -F -L hitch-root").unwrap();
+        assert!(add_divert < update_grub);
+        assert!(update_grub < rm_divert);
+        assert!(rm_divert < mkfs);
+        assert!(h.ran[mkfs].contains("-U 0b1c3a52-1f63-4a0f-9d3e-7f1b2c3d4e5f"));
+        assert!(h.ran[mkfs].contains("-O metadata_csum_seed"));
+        assert!(h.ran[mkfs].contains("-E offset=537919488 -d /w/root /out/os.img 9960428K"));
+        assert!(
+            h.ran
+                .contains(&"write_fat /out/os.img 1048576 536870912 HITCH-ESP /w/esp".into())
+        );
+        assert_eq!(
+            h.ran.last().unwrap(),
+            "rm -rf --one-file-system /w/root /w/esp /w/iso"
+        );
+        mounts_balanced(&h);
+    }
+
+    #[test]
+    fn rootless_failure_cleans_up_inside_the_namespace() {
+        let mut h = rootless_host();
+        h.fail_on = Some("chroot /w/root update-grub".into());
+        let mut r = req();
+        r.rootless = true;
+        assert!(build(&r, &mut h, &mut |_| {}).is_err());
+        mounts_balanced(&h);
+        assert_eq!(
+            h.ran.last().unwrap(),
+            "rm -rf --one-file-system /w/root /w/esp /w/iso"
+        );
     }
 }

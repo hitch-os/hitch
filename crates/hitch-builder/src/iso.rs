@@ -31,6 +31,16 @@ impl Entry {
     }
 }
 
+/// A squashfs file inside the image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Layer {
+    /// Its path in the image, e.g. `casper/minimal.squashfs`.
+    pub path: String,
+    /// Where it starts in the image; `None` when it is stored in pieces.
+    pub offset: Option<u64>,
+    pub size: u64,
+}
+
 pub struct Iso<R = File> {
     r: R,
     root: Entry,
@@ -197,6 +207,46 @@ impl<R: Read + Seek> Iso<R> {
             }
         }
         Ok(())
+    }
+
+    /// Copy the whole image out to `to`, except squashfs files: each is left as an empty
+    /// file of the same name and returned with where it lies in the image. `path` is the
+    /// folder's path inside the image ("" for the root).
+    pub fn extract_except_squashfs(
+        &mut self,
+        dir: &Entry,
+        path: &str,
+        to: &Path,
+    ) -> Result<Vec<Layer>> {
+        std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
+        let mut layers = Vec::new();
+        for e in self.list(dir)? {
+            if e.name.contains('/') || e.name.is_empty() || e.name == "." || e.name == ".." {
+                bail!("unsafe name {:?} in the image", e.name);
+            }
+            let dest = to.join(&e.name);
+            let inner = if path.is_empty() {
+                e.name.clone()
+            } else {
+                format!("{path}/{}", e.name)
+            };
+            if e.is_dir {
+                layers.extend(self.extract_except_squashfs(&e, &inner, &dest)?);
+                continue;
+            }
+            let mut f =
+                File::create(&dest).with_context(|| format!("creating {}", dest.display()))?;
+            if e.name.ends_with(".squashfs") {
+                layers.push(Layer {
+                    path: inner,
+                    offset: e.offset(),
+                    size: e.size(),
+                });
+            } else {
+                self.copy(&e, &mut f)?;
+            }
+        }
+        Ok(layers)
     }
 
     fn raw_records(&mut self, dir: &Entry) -> Result<Vec<Vec<u8>>> {
@@ -554,6 +604,60 @@ pub(crate) mod tests {
         iso.extract(&pool, &dir).unwrap();
         assert_eq!(std::fs::read(dir.join("pkg-07.deb")).unwrap(), [7]);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 60);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn extracts_all_but_the_layers() {
+        let mut iso = Iso::new(Cursor::new(sample())).unwrap();
+        let dir = std::env::temp_dir().join(format!("hitch-iso-all-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = iso.root().clone();
+        let layers = iso.extract_except_squashfs(&root, "", &dir).unwrap();
+        assert_eq!(
+            std::fs::read(dir.join("casper/install-sources.yaml")).unwrap(),
+            b"- id: minimal\n"
+        );
+        assert_eq!(std::fs::read(dir.join("pool/pkg-07.deb")).unwrap(), [7]);
+        // The layer is listed but not copied (two extents here: no single offset).
+        let name = "minimal.standard.live.squashfs-with-a-long-name";
+        assert!(
+            layers.is_empty(),
+            "{layers:?}: the name does not end in .squashfs"
+        );
+        assert_eq!(
+            std::fs::metadata(dir.join("casper").join(name))
+                .unwrap()
+                .len(),
+            2 * SECTOR
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let img = Builder::build(&[Node::Dir(
+            "casper",
+            vec![
+                Node::File("filesystem.squashfs", b"hsqs-data".to_vec()),
+                Node::Split(
+                    "split.squashfs",
+                    (0..2 * SECTOR as usize).map(|i| i as u8).collect(),
+                ),
+            ],
+        )]);
+        let mut iso = Iso::new(Cursor::new(img)).unwrap();
+        let root = iso.root().clone();
+        let layers = iso.extract_except_squashfs(&root, "", &dir).unwrap();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].path, "casper/filesystem.squashfs");
+        assert_eq!(layers[0].size, 9);
+        let at = layers[0].offset.unwrap() as usize;
+        assert_eq!(&iso.r.get_ref()[at..at + 4], b"hsqs");
+        assert_eq!(layers[1].offset, None);
+        assert_eq!(
+            std::fs::metadata(dir.join("casper/filesystem.squashfs"))
+                .unwrap()
+                .len(),
+            0
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
