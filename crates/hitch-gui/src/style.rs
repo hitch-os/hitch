@@ -1,8 +1,25 @@
 //! Colours and widget styles, from the brand (`assets/brand/README.md`) and the mockups.
 
 use iced::overlay::menu;
+use iced::theme::Palette;
 use iced::widget::{button, checkbox, container, pick_list, scrollable, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font};
+
+/// Light Hitch theme so unstyled Iced overlays (such as the `pick_list` menu scrollbar)
+/// match our Paper/White/Teal palette instead of defaulting to dark charcoal.
+pub fn theme() -> Theme {
+    Theme::custom(
+        "Hitch",
+        Palette {
+            background: WHITE,
+            text: INK,
+            primary: TEAL,
+            success: TEAL,
+            warning: rgb(0xB45309),
+            danger: DANGER,
+        },
+    )
+}
 
 pub const INK: Color = rgb(0x18181B);
 pub const PAPER: Color = rgb(0xF7F7F5);

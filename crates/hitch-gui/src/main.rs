@@ -637,6 +637,7 @@ fn main() -> iced::Result {
     )
     .ok();
     iced::application(App::new, App::update, view::view)
+        .theme(|_: &App| style::theme())
         .title(|app: &App| match app.wizard.screen {
             Screen::System => "Hitch – choose a system".to_string(),
             Screen::Drives => "Hitch – choose drives".into(),
