@@ -120,7 +120,111 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         }
     };
     let image = job.work.join("os.img");
+    let record = job.work.join("os.img.json");
+    let builder = tool("hitch-build");
+    let key = image_key(iso, &builder, job.language.locale, job.keyboard);
+    let earlier = std::fs::read_to_string(&record)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let image_len = std::fs::metadata(&image).map(|m| m.len()).ok();
+    if let (Some(key), Some(earlier), Some(len)) = (&key, &earlier, image_len)
+        && let Some(age) = reusable(earlier, key, len, unix_now())
+    {
+        let _ = tx
+            .send(Event::Note(format!(
+                "using the system built {} from the same ISO and options",
+                age_words(age)
+            )))
+            .await;
+        let _ = tx
+            .send(Event::Build(BuildEvent::Done {
+                image: image.display().to_string(),
+                size_bytes: len,
+            }))
+            .await;
+    } else {
+        // A build that stops half way must not look reusable.
+        let _ = std::fs::remove_file(&record);
+        build_image(job, iso, &image, tx).await?;
+        if let (Some(key), Ok(meta)) = (key, std::fs::metadata(&image)) {
+            let rec = serde_json::json!({ "key": key, "built": unix_now(), "size": meta.len() });
+            let _ = std::fs::write(&record, rec.to_string());
+        }
+    }
+    write_drives(job, &image, tx).await
+}
 
+/// What an image was built from: the ISO, the options, and the builder itself (a changed
+/// `hitch-build` builds differently). `None` if any of it can't be read.
+fn image_key(iso: &Path, builder: &Path, lang: &str, keyboard: &str) -> Option<serde_json::Value> {
+    let stamp = |p: &Path| -> Option<(u64, u64)> {
+        let m = std::fs::metadata(p).ok()?;
+        let t = m
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some((m.len(), t.as_secs()))
+    };
+    let (iso_len, iso_time) = stamp(iso)?;
+    let (b_len, b_time) = stamp(builder)?;
+    let iso = std::fs::canonicalize(iso).ok()?;
+    Some(serde_json::json!({
+        "iso": iso.display().to_string(),
+        "iso_len": iso_len,
+        "iso_time": iso_time,
+        "lang": lang,
+        "keyboard": keyboard,
+        "builder_len": b_len,
+        "builder_time": b_time,
+    }))
+}
+
+/// Images older than this are built again, so new drives start with recent updates.
+const IMAGE_MAX_AGE_S: u64 = 14 * 24 * 3600;
+
+/// How old the earlier image is (seconds), if it was built from the same things, is whole
+/// and is recent enough to use again.
+fn reusable(
+    earlier: &serde_json::Value,
+    key: &serde_json::Value,
+    len: u64,
+    now: u64,
+) -> Option<u64> {
+    if earlier.get("key")? != key || earlier.get("size")?.as_u64()? != len {
+        return None;
+    }
+    let age = now.checked_sub(earlier.get("built")?.as_u64()?)?;
+    (age <= IMAGE_MAX_AGE_S).then_some(age)
+}
+
+fn age_words(secs: u64) -> String {
+    match secs {
+        0..3600 => "less than an hour ago".into(),
+        3600..86400 => match secs / 3600 {
+            1 => "an hour ago".into(),
+            h => format!("{h} hours ago"),
+        },
+        _ => match secs / 86400 {
+            1 => "yesterday".into(),
+            d => format!("{d} days ago"),
+        },
+    }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+async fn build_image(
+    job: &Job,
+    iso: &Path,
+    image: &Path,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<(), String> {
     // On Linux the builder runs natively (as root); elsewhere in the builder VM.
     let mut build = if cfg!(target_os = "linux") {
         vec!["ubuntu".to_string()]
@@ -154,8 +258,10 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
     run_tool(&tool("hitch-build"), &build, tx, |line| {
         BuildEvent::from_line(line).ok().map(Event::Build)
     })
-    .await?;
+    .await
+}
 
+async fn write_drives(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> Result<(), String> {
     let mut write = vec![
         "write".to_string(),
         "--image".into(),
@@ -776,6 +882,41 @@ async fn demo_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_is_used_again_only_when_everything_matches() {
+        let dir = std::env::temp_dir().join(format!("hitch-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (iso, builder) = (dir.join("a.iso"), dir.join("hitch-build"));
+        std::fs::write(&iso, b"iso").unwrap();
+        std::fs::write(&builder, b"builder").unwrap();
+        let key = image_key(&iso, &builder, "de_DE", "de").unwrap();
+        let now = 1_000_000_000;
+        let rec = serde_json::json!({ "key": key, "built": now - 7200, "size": 42 });
+        assert_eq!(reusable(&rec, &key, 42, now), Some(7200));
+        // Another size (an interrupted copy), other options, another builder, too old.
+        assert_eq!(reusable(&rec, &key, 41, now), None);
+        let other = image_key(&iso, &builder, "de_DE", "ch").unwrap();
+        assert_eq!(reusable(&rec, &other, 42, now), None);
+        std::fs::write(&builder, b"a newer builder").unwrap();
+        let rebuilt = image_key(&iso, &builder, "de_DE", "de").unwrap();
+        assert_eq!(reusable(&rec, &rebuilt, 42, now), None);
+        assert_eq!(reusable(&rec, &key, 42, now + IMAGE_MAX_AGE_S), None);
+        // A record from the future (clock changed) is not trusted either.
+        assert_eq!(reusable(&rec, &key, 42, now - 8000), None);
+        assert_eq!(reusable(&serde_json::json!({}), &key, 42, now), None);
+        assert!(image_key(&dir.join("missing.iso"), &builder, "en_US", "us").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ages_read_naturally() {
+        assert_eq!(age_words(60), "less than an hour ago");
+        assert_eq!(age_words(3700), "an hour ago");
+        assert_eq!(age_words(5 * 3600), "5 hours ago");
+        assert_eq!(age_words(90_000), "yesterday");
+        assert_eq!(age_words(3 * 86400), "3 days ago");
+    }
 
     /// `cargo test -p hitch-gui -- --ignored`: every catalog download resolves against the
     /// distros' real servers (fetches only the small checksum lists and APIs).
