@@ -232,7 +232,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "lubuntu-desktop"
@@ -259,7 +259,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "ubuntu-mate-desktop"
@@ -313,7 +313,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "ubuntustudio-desktop"
@@ -342,7 +342,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "ubuntu-unity-desktop"
@@ -369,7 +369,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "ubuntucinnamon-desktop"
@@ -396,7 +396,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "edubuntu-desktop"
@@ -421,7 +421,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "ubuntukylin-desktop"
@@ -448,7 +448,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "cachyos"

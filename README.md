@@ -37,7 +37,7 @@ and a portable drive boots on any UEFI PC.
 | System | Editions | Boot-tested (2026-12-14) |
 |---|---|---|
 | Ubuntu | Desktop, Server | 26.10, 26.04, 24.04, 22.04 (desktop) |
-| Ubuntu flavours | Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Budgie, Studio, Unity, Cinnamon, Edubuntu, Kylin | 26.04 (MATE: 26.10 and 24.04); all also 24.04; Kubuntu also 26.10 |
+| Ubuntu flavours | Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Budgie, Studio, Unity, Cinnamon, Edubuntu, Kylin | 26.10, 26.04 (not MATE), 24.04 |
 | Linux Mint | Cinnamon, MATE, Xfce | 22.3, 21.3 |
 | Zorin OS | Core | 18, 17 |
 | Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (Secure Boot must be off) |
