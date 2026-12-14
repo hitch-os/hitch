@@ -235,7 +235,8 @@ with open("prompt.log", "ab", buffering=0) as log:
             seen = seen[seen.index(answers[0][0]) + len(answers[0][0]):]
             time.sleep(0.5)
             s.sendall(answers.pop(0)[1] + b"\r")
-        if b"Created the account" in seen:
+        # The prompt's last line (stopping at "Created the account" cut off the name).
+        if b"Starting the desktop" in seen:
             break
 PY
 

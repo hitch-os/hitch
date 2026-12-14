@@ -101,5 +101,11 @@ check_not grep -q secret "$ask_dir/screen"
 check [ "$(bash -c "source '$here/hitch-account.sh'; suggest_username 'Élodie 3'")" = "lodie" ]
 rm -rf "$ask_dir"
 
+# The system's language must not change what a valid name is (Turkish: i, ı, İ).
+if locale -a 2>/dev/null | grep -qi '^tr_TR\.utf'; then
+    check bash -c "export LC_ALL=tr_TR.UTF-8; source '$here/hitch-firstboot.sh'; valid_hostname hitch-ci && valid_username ci"
+    check bash -c "export LC_ALL=tr_TR.UTF-8; source '$here/hitch-account.sh'; valid_username ci"
+fi
+
 if [ $fail -eq 0 ]; then echo "firstboot tests: ok"; fi
 exit $fail

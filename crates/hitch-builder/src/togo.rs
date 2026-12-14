@@ -125,19 +125,27 @@ pub fn policy_rc_d() -> &'static str {
 
 /// An apt source for the ISO's own package pool, mounted at `mount` inside the chroot.
 /// `signed_by` is a keyring file for ISOs whose pool is signed with their own key.
-pub fn iso_apt_source(
-    mount: &str,
-    suite: &str,
-    components: &[String],
-    signed_by: Option<&str>,
-) -> String {
-    let key = signed_by
-        .map(|k| format!(" signed-by={k}"))
-        .unwrap_or_default();
+pub fn iso_apt_source(mount: &str, suite: &str, components: &[String], trust: PoolTrust) -> String {
+    let key = match trust {
+        PoolTrust::Keyring => String::new(),
+        PoolTrust::Key(k) => format!(" signed-by={k}"),
+        PoolTrust::Unsigned => " trusted=yes".to_string(),
+    };
     format!(
         "deb [check-date=no{key}] file:{mount} {suite} {}\n",
         components.join(" ")
     )
+}
+
+/// How apt is to trust the ISO's package pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolTrust<'a> {
+    /// Signed by a key the system already trusts (Ubuntu's CD image key).
+    Keyring,
+    /// Signed by this key file (26.04+: a one-time key from the ISO's `cdrom.sources`).
+    Key(&'a str),
+    /// Not signed at all (Linux Mint): it is part of the same ISO the whole system comes from.
+    Unsigned,
 }
 
 /// The armored key in a deb822 `Signed-By:` field, if the field holds one inline.
@@ -270,13 +278,22 @@ mod tests {
                 "/media/hitch-iso",
                 "noble",
                 &["main".into(), "restricted".into()],
-                None
+                PoolTrust::Keyring
             ),
             "deb [check-date=no] file:/media/hitch-iso noble main restricted\n"
         );
         assert_eq!(
-            iso_apt_source("/m", "resolute", &["main".into()], Some("/etc/apt/k.asc")),
+            iso_apt_source(
+                "/m",
+                "resolute",
+                &["main".into()],
+                PoolTrust::Key("/etc/apt/k.asc")
+            ),
             "deb [check-date=no signed-by=/etc/apt/k.asc] file:/m resolute main\n"
+        );
+        assert_eq!(
+            iso_apt_source("/m", "wilma", &["main".into()], PoolTrust::Unsigned),
+            "deb [check-date=no trusted=yes] file:/m wilma main\n"
         );
     }
 

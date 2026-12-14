@@ -643,6 +643,11 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
             &hitch_core::lang::keyboard_file(k),
             0o644,
         )?;
+        cx.host.write_file(
+            &join(&root, "etc/X11/xorg.conf.d/00-keyboard.conf"),
+            &hitch_core::lang::x11_keyboard_file(k),
+            0o644,
+        )?;
     }
 
     // 7. Kernel and boot packages the squashfs lacks, offline from the ISO's own pool
@@ -928,9 +933,20 @@ fn install_from_iso(
         }
         None => None,
     };
+    let release = join(&dists, &suite);
+    let trust = match &signed_by {
+        Some(k) => togo::PoolTrust::Key(k),
+        None if !cx.host.exists(&join(&release, "Release.gpg"))
+            && !cx.host.exists(&join(&release, "InRelease")) =>
+        {
+            cx.log("the ISO's package pool is not signed; it is part of the same ISO as the system, so it is used as is");
+            togo::PoolTrust::Unsigned
+        }
+        None => togo::PoolTrust::Keyring,
+    };
     cx.host.write_file(
         &join(root, ISO_APT_LIST),
-        &togo::iso_apt_source(ISO_IN_CHROOT, &suite, &components, signed_by.as_deref()),
+        &togo::iso_apt_source(ISO_IN_CHROOT, &suite, &components, trust),
         0o644,
     )?;
     let list = format!("Dir::Etc::SourceList=/{ISO_APT_LIST}");
@@ -1168,6 +1184,7 @@ mod tests {
             &["Release", "Release.gpg", "main", "restricted"],
         );
         h.dir("/w/iso/pool", &["main"]);
+        h.file("/w/iso/dists/noble/Release.gpg", "");
         h.dir(
             "/w/root/boot",
             &[
@@ -1557,6 +1574,12 @@ mod tests {
             .find(|(p, _)| p == "/w/root/etc/default/keyboard")
             .expect("keyboard written");
         assert!(kb.1.contains("XKBLAYOUT=\"de\""));
+        let x11 = h
+            .written
+            .iter()
+            .find(|(p, _)| p == "/w/root/etc/X11/xorg.conf.d/00-keyboard.conf")
+            .expect("X11 keyboard written");
+        assert!(x11.1.contains("\"XkbLayout\" \"de\""));
         mounts_balanced(&h);
     }
 
@@ -1780,6 +1803,25 @@ mod tests {
                 .iter()
                 .any(|l| l.contains("grub-install") && l.contains(" --uefi-secure-boot"))
         );
+    }
+
+    #[test]
+    fn an_unsigned_iso_pool_is_used_as_is() {
+        // Linux Mint: dists/<suite>/ has neither Release.gpg nor InRelease.
+        let mut h = host();
+        h.files.remove("/w/iso/dists/noble/Release.gpg");
+        h.outputs.retain(|(p, _)| !p.contains("dpkg-query"));
+        h.answer("chroot /w/root dpkg-query", "ii  bash\nii  casper\n");
+        let (r, events) = run(&mut h);
+        r.unwrap();
+        let list = h
+            .written
+            .iter()
+            .find(|(p, _)| p == "/w/root/etc/apt/hitch-iso.list")
+            .expect("ISO source written");
+        assert!(list.1.starts_with("deb [check-date=no trusted=yes] file:"));
+        assert!(events.iter().any(|e| matches!(e, BuildEvent::Log { line }
+            if line.contains("package pool is not signed"))));
     }
 
     #[test]

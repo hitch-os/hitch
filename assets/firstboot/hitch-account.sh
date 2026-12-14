@@ -8,6 +8,8 @@
 # written anywhere in plain text.
 
 set -uo pipefail
+# ASCII ranges in the checks below (see hitch-firstboot: Turkish i/ı broke them otherwise).
+export LC_ALL=C
 
 MARK=/var/lib/hitch/ask-account
 LOG=/var/log/hitch-firstboot.log

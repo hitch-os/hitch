@@ -19,6 +19,9 @@
 #                                screen, via hitch-account.service)
 
 set -uo pipefail
+# The checks below use ranges like [a-z]; in some locales (Turkish: i, ı, İ) those do not
+# mean ASCII letters, and 'hitch-ci' was refused as a hostname. Run in the C locale.
+export LC_ALL=C
 
 LOG=/var/log/hitch-firstboot.log
 DONE_MARK=/var/lib/hitch/firstboot-done

@@ -112,9 +112,34 @@ pub fn keyboard_file(layouts: &str) -> String {
     )
 }
 
+/// The same layouts for X11 and Wayland login screens and sessions that read the
+/// system keymap (`/etc/X11/xorg.conf.d/00-keyboard.conf`, as `localectl set-x11-keymap`
+/// writes it): SDDM and LightDM greeters ignore `/etc/default/keyboard`.
+pub fn x11_keyboard_file(layouts: &str) -> String {
+    let options = if layouts.contains(',') {
+        "\n        Option \"XkbOptions\" \"grp:alt_shift_toggle\""
+    } else {
+        ""
+    };
+    format!(
+        "# Written by Hitch.\nSection \"InputClass\"\n        Identifier \"system-keyboard\"\n        \
+         MatchIsKeyboard \"on\"\n        Option \"XkbLayout\" \"{layouts}\"\n        \
+         Option \"XkbModel\" \"pc105\"{options}\nEndSection\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn x11_keyboard_names_the_layouts() {
+        let f = x11_keyboard_file("us,bd");
+        assert!(f.contains("Option \"XkbLayout\" \"us,bd\"\n"));
+        assert!(f.contains("grp:alt_shift_toggle"));
+        assert!(f.ends_with("EndSection\n"));
+        assert!(!x11_keyboard_file("de").contains("XkbOptions"));
+    }
 
     #[test]
     fn every_language_is_well_formed() {

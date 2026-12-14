@@ -310,7 +310,9 @@ pub fn language_packs_wanted(locale: &str, installed: &BTreeSet<String>) -> Vec<
         v.push(format!("language-pack-gnome-{code}"));
         v.push(format!("language-pack-gnome-{code}-base"));
     }
-    if has("language-pack-kde-") {
+    // Plasma's own translations (Ubuntu Studio has Plasma but no KDE pack installed, and
+    // check-language-support does not name one).
+    if has("language-pack-kde-") || has("plasma-workspace") {
         v.push(format!("language-pack-kde-{code}"));
     }
     if has("firefox") {
@@ -568,6 +570,9 @@ mod tests {
             language_packs_wanted("zh_CN", &BTreeSet::new()),
             ["language-pack-zh-hans", "language-pack-zh-hans-base"]
         );
+        // Plasma without a KDE pack (Ubuntu Studio) still gets Plasma's translations.
+        let plasma: BTreeSet<String> = ["plasma-workspace".to_string()].into();
+        assert!(language_packs_wanted("ja_JP", &plasma).contains(&"language-pack-kde-ja".into()));
     }
 
     #[test]

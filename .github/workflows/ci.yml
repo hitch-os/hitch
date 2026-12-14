@@ -31,5 +31,8 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --all-targets -- -D warnings
+      - name: Turkish locale (the first-boot scripts' tests check it does not change valid names)
+        if: runner.os == 'Linux'
+        run: sudo locale-gen tr_TR.UTF-8
       - name: Test
         run: cargo test --all
