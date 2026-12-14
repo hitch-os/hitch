@@ -85,7 +85,7 @@ list = "endoflife"
 url = "https://endoflife.date/api/v1/products/linuxmint/"
 one_per_major = true
 known = ["22.3 LTS", "21.3 LTS"]
-tested = []
+tested = ["22.3"]
 
 [[entry]]
 id = "linuxmint-xfce"
@@ -110,7 +110,7 @@ list = "endoflife"
 url = "https://endoflife.date/api/v1/products/linuxmint/"
 one_per_major = true
 known = ["22.3 LTS", "21.3 LTS"]
-tested = []
+tested = ["22.3"]
 
 [[entry]]
 id = "zorin-core"
@@ -153,7 +153,7 @@ pop_api = "https://api.pop-os.org/builds/{version}/generic"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/pop-os/"
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["24.04"]
+tested = ["26.04", "24.04"]
 # Before 24.04 Pop!_OS was GNOME-based, with other ISOs.
 from = "24.04"
 
@@ -176,7 +176,7 @@ pop_api = "https://api.pop-os.org/builds/{version}/nvidia"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/pop-os/"
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["24.04"]
+tested = ["26.04", "24.04"]
 # Before 24.04 Pop!_OS was GNOME-based, with other ISOs.
 from = "24.04"
 
@@ -232,7 +232,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "lubuntu-desktop"
@@ -313,7 +313,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "ubuntustudio-desktop"
