@@ -111,7 +111,7 @@ where
         .width(self.width)
         .into();
 
-        let mut list = Column::new().spacing(2).padding(4);
+        let mut list = Column::new().spacing(2).padding([0, 4]);
         for opt in &self.options {
             let is_selected = self.selected.as_ref() == Some(opt);
             let msg = (self.on_select)(opt.clone());
@@ -133,12 +133,13 @@ where
                 scrollable::Scrollbar::new()
                     .width(6)
                     .scroller_width(6)
-                    .margin(4),
+                    .margin(3),
             ))
             .style(style::scroll)
             .height(Length::Shrink);
 
         self.menu_content = container(scroller)
+            .padding([6, 2])
             .width(Length::Fill)
             .max_height(self.max_height)
             .style(menu_box_style)
