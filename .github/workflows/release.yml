@@ -158,10 +158,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           & dist/hitch-windows-x64/hitch-helper.exe --version
           if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: Zip Windows package
+      - name: Zip Windows package and build installer
         shell: pwsh
         run: |
+          $ver = if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $env:GITHUB_REF_NAME.Substring(1)
+          } else {
+            $base = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+            $sha = (git rev-parse --short HEAD).Trim()
+            "$base-dev.$sha"
+          }
           Compress-Archive -Path dist/hitch-windows-x64 -DestinationPath dist/hitch-windows-x64.zip
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          } else {
+            $iscc = $iscc.Source
+          }
+          & $iscc "/DAppVersion=$ver" "/DSourceDir=..\..\dist\hitch-windows-x64" packaging\windows\hitch.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist\*.zip, dist\*-Setup.exe | Select-Object Name, Length
       - uses: actions/upload-artifact@v7
         with:
           name: hitch-windows-x64
@@ -170,16 +186,22 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: release-windows
-          path: dist/hitch-windows-x64.zip
+          path: |
+            dist/hitch-windows-x64.zip
+            dist/Hitch-*-Setup.exe
           retention-days: 14
 
   linux:
-    name: Linux packages (tar.gz + deb)
+    name: Linux packages (tar.gz, deb, rpm, AppImage)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm file
       - name: Build
         run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - name: Smoke-test binaries
@@ -188,7 +210,7 @@ jobs:
           ./target/release/hitch-helper --version
           ./target/release/hitch-helper list | head -c 200
           echo
-      - name: Assemble tarball and .deb
+      - name: Assemble tarball, .deb, .rpm, and AppImage
         run: |
           set -euxo pipefail
           if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
@@ -197,8 +219,9 @@ jobs:
             base=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
             ver="${base}+g$(git rev-parse --short HEAD)"
           fi
-          # Debian sorts ~ before the base version (0.1.0~rc.1 < 0.1.0).
-          deb_ver="${ver/-/~}"
+          # Debian and RPM sort ~ before the base version (0.1.0~rc.1 < 0.1.0).
+          pkg_ver="${ver/-/~}"
+          rpm_ver="${pkg_ver%%+*}"
 
           # 1. Portable tarball
           tar_dir="dist/hitch-linux-x86_64"
@@ -223,7 +246,7 @@ jobs:
           size_kb=$(du -sk "$deb_root/usr" | awk '{print $1}')
           cat > "$deb_root/DEBIAN/control" <<EOF
           Package: hitch
-          Version: ${deb_ver}
+          Version: ${pkg_ver}
           Section: utils
           Priority: optional
           Architecture: amd64
@@ -236,15 +259,51 @@ jobs:
            Hitch builds portable Linux installations from official distro ISOs on your
            own PC and writes them to one or more USB or secondary drives at once.
           EOF
-          dpkg-deb --root-owner-group --build "$deb_root" "dist/hitch_${deb_ver}_amd64.deb"
-          dpkg-deb --info "dist/hitch_${deb_ver}_amd64.deb"
-          ls -lh dist/*.tar.gz dist/*.deb
+          dpkg-deb --root-owner-group --build "$deb_root" "dist/hitch_${pkg_ver}_amd64.deb"
+          dpkg-deb --info "dist/hitch_${pkg_ver}_amd64.deb"
+
+          # 3. Fedora / openSUSE .rpm
+          rpm_top="$PWD/dist/rpmbuild"
+          mkdir -p "$rpm_top"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          rpmbuild -bb \
+            --define "_topdir $rpm_top" \
+            --define "_version ${rpm_ver}" \
+            --define "_release 1" \
+            --define "_src $PWD/$tar_dir" \
+            packaging/linux/hitch.spec
+          cp "$rpm_top"/RPMS/x86_64/*.rpm dist/
+
+          # 4. AppImage (self-updating Linux portable format)
+          appdir="dist/Hitch.AppDir"
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" "$appdir/usr/share/icons"
+          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper "$appdir/usr/bin/"
+          install -m 644 LICENSE NOTICE "$appdir/"
+          install -m 644 assets/linux/hitch-os.desktop "$appdir/hitch-os.desktop"
+          install -m 644 assets/linux/hitch-os.desktop "$appdir/usr/share/applications/hitch-os.desktop"
+          install -m 644 assets/brand/linux/hicolor/256x256/apps/hitch-os.png "$appdir/hitch-os.png"
+          cp -r assets/brand/linux/hicolor "$appdir/usr/share/icons/"
+          cat > "$appdir/AppRun" <<'APPRUN'
+          #!/bin/sh
+          HERE=$(dirname "$(readlink -f "$0")")
+          export PATH="$HERE/usr/bin:$PATH"
+          exec "$HERE/usr/bin/hitch-os" "$@"
+          APPRUN
+          chmod 755 "$appdir/AppRun"
+          curl -fLsS -o dist/appimagetool \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x dist/appimagetool
+          ARCH=x86_64 dist/appimagetool --appimage-extract-and-run "$appdir" "dist/Hitch-${ver}-x86_64.AppImage"
+          rm -f dist/appimagetool
+
+          ls -lh dist/*.tar.gz dist/*.deb dist/*.rpm dist/*.AppImage
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: |
             dist/hitch-linux-x86_64.tar.gz
             dist/hitch_*_amd64.deb
+            dist/hitch-*.rpm
+            dist/Hitch-*-x86_64.AppImage
           retention-days: 14
 
   publish:

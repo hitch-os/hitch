@@ -17,6 +17,7 @@ mod progress;
 mod reveal;
 mod shots;
 mod style;
+mod update;
 mod view;
 
 use hitch_core::Catalog;
@@ -46,6 +47,9 @@ pub struct App {
     pub maximized: bool,
     /// The window is narrower than the mockups (half a screen): screens stack their parts.
     pub narrow: bool,
+    pub update_kind: update::InstallKind,
+    pub update_prefs: update::Prefs,
+    pub update_state: update::State,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +106,13 @@ pub enum Message {
     /// The releases each catalog template offers now (read from the distros' lists).
     Releases(Releases),
     Resized(Size),
+    UpdateFound(Option<update::Available>),
+    ApplyUpdate,
+    UpdateApplied(Result<update::Applied, String>),
+    ToggleUpdateChannel,
+    DisableUpdates,
+    DismissUpdate,
+    RestartApp(PathBuf),
 }
 
 const CATALOG: &str = include_str!("../../../catalog/catalog.toml");
@@ -117,6 +128,10 @@ impl App {
             .map(PathBuf::from)
             .or_else(saved_work_folder)
             .unwrap_or_else(|| std::env::temp_dir().join("hitch"));
+        let update_kind = update::InstallKind::detect();
+        let update_prefs = updates_file()
+            .map(|p| update::load_prefs(&p))
+            .unwrap_or_default();
         let mut app = App {
             wizard: Wizard::new(base_catalog.clone()),
             demo,
@@ -132,6 +147,9 @@ impl App {
             maximized: false,
             base_catalog,
             narrow: is_narrow(start_size()),
+            update_kind: update_kind.clone(),
+            update_prefs: update_prefs.clone(),
+            update_state: update::State::Idle,
         };
         let first = if app.shots.is_some() {
             Task::done(Message::Shot(0))
@@ -156,6 +174,12 @@ impl App {
                 jobs::discover_releases(app.base_catalog.clone()),
                 Message::Releases,
             ));
+            if update_kind.can_self_update() && update_prefs.enabled {
+                tasks.push(Task::perform(
+                    update::check(update_prefs.channel, update_kind),
+                    Message::UpdateFound,
+                ));
+            }
         }
         (app, Task::batch(tasks))
     }
@@ -359,6 +383,60 @@ impl App {
                 self.narrow = is_narrow(size);
                 return chrome::act(chrome::Chrome::Resized);
             }
+            Message::UpdateFound(found) => {
+                if let Some(u) = found
+                    && matches!(self.update_state, update::State::Idle)
+                {
+                    self.update_state = update::State::Available(u);
+                }
+            }
+            Message::ApplyUpdate => {
+                if let update::State::Available(u) = self.update_state.clone() {
+                    self.update_state = update::State::Updating(u.tag.clone());
+                    return Task::perform(
+                        update::apply(u, self.update_kind.clone(), self.work.clone()),
+                        Message::UpdateApplied,
+                    );
+                }
+            }
+            Message::UpdateApplied(res) => match res {
+                Ok(update::Applied::RestartReady(tag, path)) => {
+                    self.update_state = update::State::RestartReady(tag, path);
+                }
+                Ok(update::Applied::ExitNow) => {
+                    return iced::exit();
+                }
+                Err(e) => {
+                    self.update_state = update::State::Error(e);
+                }
+            },
+            Message::ToggleUpdateChannel => {
+                self.update_prefs.channel = self.update_prefs.channel.toggle();
+                if let Some(p) = updates_file() {
+                    update::save_prefs(&p, &self.update_prefs);
+                }
+                self.update_state = update::State::Idle;
+                if self.update_kind.can_self_update() && self.update_prefs.enabled {
+                    return Task::perform(
+                        update::check(self.update_prefs.channel, self.update_kind.clone()),
+                        Message::UpdateFound,
+                    );
+                }
+            }
+            Message::DisableUpdates => {
+                self.update_prefs.enabled = false;
+                if let Some(p) = updates_file() {
+                    update::save_prefs(&p, &self.update_prefs);
+                }
+                self.update_state = update::State::Idle;
+            }
+            Message::DismissUpdate => {
+                self.update_state = update::State::Idle;
+            }
+            Message::RestartApp(path) => {
+                let _ = std::process::Command::new(path).spawn();
+                return iced::exit();
+            }
             Message::MakeMore => {
                 if !self.keep_image {
                     let _ = std::fs::remove_file(self.work.join("os.img"));
@@ -475,6 +553,10 @@ type Releases = std::collections::HashMap<String, Vec<hitch_core::releases::Rele
 /// Last time's releases, next to the settings (used until the lists are read again).
 fn releases_file() -> Option<PathBuf> {
     Some(settings_file()?.parent()?.join("releases.json"))
+}
+
+fn updates_file() -> Option<PathBuf> {
+    Some(settings_file()?.parent()?.join("updates.json"))
 }
 
 fn load_releases() -> Option<Releases> {

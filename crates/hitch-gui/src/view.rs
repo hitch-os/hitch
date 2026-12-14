@@ -28,17 +28,104 @@ pub fn view(app: &App) -> E<'_> {
         Screen::Progress => progress(app),
         Screen::Done => done(app),
     };
-    let page = container(
-        column![
-            chrome::title_bar(header(app), app.maximized),
-            enter(app, body)
-        ]
-        .height(Length::Fill),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .style(style::page);
+    let mut stack = Column::new()
+        .push(chrome::title_bar(header(app), app.maximized))
+        .height(Length::Fill);
+    if !matches!(w.screen, Screen::Progress | Screen::Done)
+        && let Some(banner) = update_banner(app)
+    {
+        stack = stack.push(banner);
+    }
+    stack = stack.push(enter(app, body));
+    let page = container(stack)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(style::page);
     chrome::frame(page.into(), app.maximized)
+}
+
+fn update_banner(app: &App) -> Option<E<'_>> {
+    use crate::update::State;
+    let bar: E<'_> = match &app.update_state {
+        State::Idle => return None,
+        State::Available(u) => row![
+            text(format!("Hitch {} is available", u.tag))
+                .size(13)
+                .font(SEMIBOLD)
+                .color(INK),
+            space::horizontal(),
+            button(text("Update now").size(12).font(SEMIBOLD))
+                .padding([4, 12])
+                .style(style::primary)
+                .on_press(Message::ApplyUpdate),
+            button(
+                text(format!("Channel: {}", app.update_prefs.channel.label()))
+                    .size(12)
+                    .font(MEDIUM)
+            )
+            .padding([4, 10])
+            .style(style::link)
+            .on_press(Message::ToggleUpdateChannel),
+            button(text("Turn off").size(12).font(MEDIUM))
+                .padding([4, 10])
+                .style(style::link)
+                .on_press(Message::DisableUpdates),
+            button(text("×").size(14).font(MEDIUM))
+                .padding([2, 8])
+                .style(style::link)
+                .on_press(Message::DismissUpdate),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
+        State::Updating(tag) => row![
+            text(format!("Downloading and verifying Hitch {tag}…"))
+                .size(13)
+                .font(MEDIUM)
+                .color(INK),
+        ]
+        .align_y(Alignment::Center)
+        .into(),
+        State::RestartReady(tag, path) => row![
+            text(format!("Hitch {tag} is ready — restart to use it"))
+                .size(13)
+                .font(SEMIBOLD)
+                .color(INK),
+            space::horizontal(),
+            button(text("Restart").size(12).font(SEMIBOLD))
+                .padding([4, 12])
+                .style(style::primary)
+                .on_press(Message::RestartApp(path.clone())),
+            button(text("Later").size(12).font(MEDIUM))
+                .padding([4, 10])
+                .style(style::link)
+                .on_press(Message::DismissUpdate),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
+        State::Error(err) => row![
+            text(format!("Update failed: {err}"))
+                .size(13)
+                .font(MEDIUM)
+                .color(INK),
+            space::horizontal(),
+            button(text("×").size(14).font(MEDIUM))
+                .padding([2, 8])
+                .style(style::link)
+                .on_press(Message::DismissUpdate),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into(),
+    };
+    Some(
+        container(bar)
+            .width(Length::Fill)
+            .padding([8, 28])
+            .style(style::panel)
+            .into(),
+    )
 }
 
 /// A screen coming in: it slides a little from the side it comes from (right when moving on,
