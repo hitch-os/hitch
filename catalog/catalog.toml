@@ -25,7 +25,7 @@ signed_by = "ubuntu-cdimage"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/ubuntu/"
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04", "24.04"]
+tested = ["26.10", "26.04", "24.04", "22.04"]
 
 [[entry]]
 id = "fedora-workstation"
@@ -60,7 +60,7 @@ list = "endoflife"
 url = "https://endoflife.date/api/v1/products/linuxmint/"
 one_per_major = true
 known = ["22.3 LTS", "21.3 LTS"]
-tested = ["22.3"]
+tested = ["22.3", "21.3"]
 
 [[entry]]
 id = "linuxmint-mate"
@@ -110,7 +110,7 @@ list = "endoflife"
 url = "https://endoflife.date/api/v1/products/linuxmint/"
 one_per_major = true
 known = ["22.3 LTS", "21.3 LTS"]
-tested = ["22.3"]
+tested = ["22.3", "21.3"]
 
 [[entry]]
 id = "zorin-core"
@@ -132,7 +132,7 @@ suffix = "-Core-64-bit.iso"
 # Zorin publishes no list of supported releases: update `known` when one starts or ends.
 [entry.releases]
 known = ["18", "17"]
-tested = ["18"]
+tested = ["18", "17"]
 
 [[entry]]
 id = "popos"
@@ -205,7 +205,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04"]
+tested = ["26.10", "26.04", "24.04"]
 
 [[entry]]
 id = "xubuntu-desktop"
@@ -259,7 +259,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "ubuntu-mate-desktop"
@@ -286,7 +286,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["24.04 LTS"]
-tested = ["24.04"]
+tested = ["26.10", "24.04"]
 
 [[entry]]
 id = "ubuntu-budgie-desktop"
@@ -369,7 +369,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "ubuntucinnamon-desktop"
@@ -396,7 +396,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "edubuntu-desktop"
@@ -421,7 +421,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "ubuntukylin-desktop"
@@ -448,7 +448,7 @@ url = "https://endoflife.date/api/v1/products/ubuntu/"
 # Flavours support an LTS for 3 years (Ubuntu itself: 5).
 lts_years = 3
 known = ["26.04 LTS", "24.04 LTS"]
-tested = ["26.04"]
+tested = ["26.04", "24.04"]
 
 [[entry]]
 id = "cachyos"

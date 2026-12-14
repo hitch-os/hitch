@@ -802,12 +802,12 @@ pub(crate) mod tests {
         };
         found.insert(
             "ubuntu-desktop".to_string(),
-            vec![rel("26.10", false), rel("26.04", true)],
+            vec![rel("27.10", false), rel("26.04", true)],
         );
         w.set_catalog(catalog().expand(&found));
         assert!(
             w.catalog
-                .get("ubuntu-desktop@26.10")
+                .get("ubuntu-desktop@27.10")
                 .is_some_and(|e| !e.tested)
         );
         // 24.04 is gone from the list: the pick moves to the edition's newest LTS.
