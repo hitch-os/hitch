@@ -275,6 +275,20 @@ fn is_language_code(s: &str) -> bool {
 
 /// Package names from a `filesystem.manifest-remove` file (one per line; `name` or
 /// `name version`).
+/// The packages an `apt-get --simulate` run would remove ("Purg pkg [1.0]", "Remv pkg"),
+/// without an architecture suffix.
+pub fn removed_by_plan(plan: &str) -> Vec<String> {
+    plan.lines()
+        .filter_map(|l| {
+            let rest = l
+                .strip_prefix("Purg ")
+                .or_else(|| l.strip_prefix("Remv "))?;
+            let name = rest.split_whitespace().next()?;
+            Some(name.split(':').next().unwrap_or(name).to_string())
+        })
+        .collect()
+}
+
 pub fn parse_manifest_remove(text: &str) -> Vec<String> {
     text.lines()
         .filter_map(|l| l.split_whitespace().next())
@@ -378,6 +392,13 @@ pub const LIVE_ONLY_PACKAGES: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simulated_removals_are_read() {
+        let plan = "NOTE: This is only a simulation!\nRemv libfoo:amd64 [1.0] [x]\n\
+                    Purg casper [1.2]\nInst something [2]\n";
+        assert_eq!(removed_by_plan(plan), ["libfoo", "casper"]);
+    }
 
     fn names(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()

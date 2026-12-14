@@ -244,31 +244,60 @@ impl Ctx<'_> {
     }
 }
 
-/// Purge packages in one go; if apt refuses (some list entry would take an essential package
-/// with it), split the list until it agrees and keep what it refuses on its own.
+/// Purge the live-session packages without taking anything else along. apt removes every
+/// installed package that depends on a purged one, so each group is first simulated; a group
+/// that would remove a package not on the list, or that apt refuses (an essential package
+/// would go), is split until each part is clean. An entry that is not clean on its own is
+/// kept. Every part is checked against the system as it is just before its purge.
 fn purge(cx: &mut Ctx, root: &Path, pkgs: &[String]) -> Result<()> {
-    let purge = |pkgs: &[String]| {
-        let mut args = vec!["apt-get", "purge", "-y"];
+    let purge = |simulate: bool, pkgs: &[String]| {
+        let mut args = vec!["apt-get"];
+        args.push(if simulate { "--simulate" } else { "-y" });
+        args.push("purge");
         args.extend(pkgs.iter().map(String::as_str));
         chroot(root, &args)
     };
-    let Err(e) = cx.run(purge(pkgs)) else {
-        return Ok(());
-    };
-    cx.log(format!(
-        "removing them together failed ({e:#}); trying in smaller groups"
-    ));
-    // Split the list in halves until apt accepts each part; a package it refuses on its
-    // own is kept. Packages an earlier part already took along are skipped.
-    let mut kept = Vec::new();
+    let listed: BTreeSet<&str> = pkgs.iter().map(String::as_str).collect();
+    let mut kept: Vec<String> = Vec::new();
+    let mut first_error = None;
     let mut queue: Vec<Vec<String>> = vec![pkgs.to_vec()];
-    while let Some(part) = queue.pop() {
-        let installed = installed_packages(cx, root)?;
-        let part: Vec<String> = part.into_iter().filter(|p| installed.contains(p)).collect();
-        if part.is_empty() || cx.run(purge(&part)).is_ok() {
-            continue;
+    let mut first = true;
+    while let Some(mut part) = queue.pop() {
+        if !first {
+            // Packages an earlier part already took along are skipped.
+            let installed = installed_packages(cx, root)?;
+            part.retain(|p| installed.contains(p));
+            if part.is_empty() {
+                continue;
+            }
+        }
+        first = false;
+        let problem = match cx.run(purge(true, &part)) {
+            Ok(plan) => {
+                let extra = casper::removed_by_plan(&plan)
+                    .into_iter()
+                    .filter(|p| !listed.contains(p.as_str()))
+                    .collect::<Vec<_>>();
+                if extra.is_empty() {
+                    match cx.run(purge(false, &part)) {
+                        Ok(_) => None,
+                        Err(e) => Some(format!("{e:#}")),
+                    }
+                } else {
+                    Some(format!("it would also remove {}", extra.join(" ")))
+                }
+            }
+            Err(e) => Some(format!("{e:#}")),
+        };
+        let Some(problem) = problem else { continue };
+        if first_error.is_none() {
+            cx.log(format!(
+                "removing them together is not clean ({problem}); trying in smaller groups"
+            ));
+            first_error = Some(problem.clone());
         }
         if part.len() == 1 {
+            cx.log(format!("keeping {}: {problem}", part[0]));
             kept.push(part[0].clone());
         } else {
             let (a, b) = part.split_at(part.len() / 2);
@@ -278,12 +307,15 @@ fn purge(cx: &mut Ctx, root: &Path, pkgs: &[String]) -> Result<()> {
     }
     if !kept.is_empty() {
         cx.log(format!(
-            "kept (apt would not remove them): {}",
+            "kept (removing them would take more than the live session): {}",
             kept.join(" ")
         ));
     }
     if kept.len() == pkgs.len() {
-        bail!("none of the live-session packages could be removed: {e:#}");
+        bail!(
+            "none of the live-session packages could be removed: {}",
+            first_error.unwrap_or_default()
+        );
     }
     Ok(())
 }
@@ -1325,7 +1357,7 @@ mod tests {
         // Only installed live packages are purged.
         assert!(
             h.ran
-                .contains(&"chroot /w/root apt-get purge -y casper".into())
+                .contains(&"chroot /w/root apt-get -y purge casper".into())
         );
 
         // Ordering that matters.
@@ -1334,7 +1366,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing `{p}`:\n{}", h.ran.join("\n")))
         };
         assert!(pos("sgdisk --clear") < pos("losetup --find"));
-        assert!(pos("cp -a /w/merged/. /w/root") < pos("chroot /w/root apt-get purge"));
+        assert!(pos("cp -a /w/merged/. /w/root") < pos("chroot /w/root apt-get -y purge"));
         assert!(pos("chroot /w/root debconf-set-selections") < pos("chroot /w/root apt-get -o"));
         assert!(
             pos("chroot /w/root update-initramfs -c -k 6.8.0-41-generic")
@@ -1731,16 +1763,16 @@ mod tests {
             "/w/iso/casper/filesystem.manifest-remove",
             "ubiquity\nshim-signed\n",
         );
-        h.fail_on = Some("chroot /w/root apt-get purge -y casper ubiquity".into());
+        h.fail_on = Some("chroot /w/root apt-get -y purge casper ubiquity".into());
         let (r, events) = run(&mut h);
         r.unwrap();
         assert!(
             h.ran
-                .contains(&"chroot /w/root apt-get purge -y casper".into())
+                .contains(&"chroot /w/root apt-get -y purge casper".into())
         );
         assert!(
             h.ran
-                .contains(&"chroot /w/root apt-get purge -y ubiquity".into())
+                .contains(&"chroot /w/root apt-get -y purge ubiquity".into())
         );
         assert!(
             !h.ran
@@ -1752,6 +1784,61 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, BuildEvent::Log { line } if line.contains("smaller groups")))
         );
+    }
+
+    #[test]
+    fn a_remove_entry_that_takes_more_along_is_kept() {
+        let mut h = host();
+        h.outputs.retain(|(p, _)| !p.contains("dpkg-query"));
+        h.answer(
+            "chroot /w/root dpkg-query",
+            "ii  casper\nii  live-boot\nii  ubiquity\nii  zorin-appearance\n",
+        );
+        // apt would take part of the desktop along with one of the entries.
+        let plan = "Purg casper [1]\nPurg live-boot [1]\nPurg zorin-appearance:amd64 [1]\n";
+        h.answer(
+            "chroot /w/root apt-get --simulate purge casper live-boot ubiquity",
+            plan,
+        );
+        h.answer(
+            "chroot /w/root apt-get --simulate purge live-boot",
+            "Purg live-boot [1]\nRemv zorin-appearance [1]\n",
+        );
+        h.answer(
+            "chroot /w/root apt-get --simulate purge casper live-boot",
+            plan,
+        );
+        let (r, events) = run(&mut h);
+        r.unwrap();
+        let purges: Vec<&String> = h.ran.iter().filter(|l| l.contains(" purge ")).collect();
+        assert!(
+            h.ran
+                .contains(&"chroot /w/root apt-get -y purge casper".into()),
+            "{purges:#?}"
+        );
+        assert!(
+            h.ran
+                .contains(&"chroot /w/root apt-get -y purge ubiquity".into())
+        );
+        assert!(
+            !h.ran
+                .iter()
+                .any(|l| l.contains("-y purge") && l.contains("live-boot"))
+        );
+        assert!(events.iter().any(|e| matches!(e,
+            BuildEvent::Log { line }
+                if line == "keeping live-boot: it would also remove zorin-appearance"
+        )));
+    }
+
+    #[test]
+    fn a_clean_purge_is_one_simulation_and_one_run() {
+        let mut h = host();
+        run(&mut h).0.unwrap();
+        let purges: Vec<&String> = h.ran.iter().filter(|l| l.contains(" purge ")).collect();
+        assert_eq!(purges.len(), 2, "{purges:?}");
+        assert!(purges[0].starts_with("chroot /w/root apt-get --simulate purge "));
+        assert!(purges[1].starts_with("chroot /w/root apt-get -y purge "));
     }
 
     #[test]
@@ -1769,7 +1856,7 @@ mod tests {
         run(&mut h).0.unwrap();
         assert!(
             h.ran
-                .contains(&"chroot /w/root apt-get purge -y casper".into())
+                .contains(&"chroot /w/root apt-get -y purge casper".into())
         );
     }
 
