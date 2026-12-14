@@ -13,6 +13,7 @@ mod elevate;
 mod jobs;
 mod model;
 mod motion;
+mod picker;
 mod progress;
 mod reveal;
 mod shots;

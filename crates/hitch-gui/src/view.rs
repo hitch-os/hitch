@@ -9,8 +9,8 @@ use crate::style::{self, BORDER, FAINT, INK, MEDIUM, MUTED, SEMIBOLD, TEAL, WHIT
 use crate::{App, Message};
 use hitch_core::{Drive, InstallMode, SecureBoot};
 use iced::widget::{
-    Column, Row, button, checkbox, column, container, pick_list, progress_bar, row, scrollable,
-    space, svg, text, text_input,
+    Column, Row, button, checkbox, column, container, progress_bar, row, scrollable, space, svg,
+    text, text_input,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -408,17 +408,15 @@ fn system(app: &App) -> E<'_> {
             .iter()
             .find(|f| w.picked.as_deref() == Some(f.id.as_str()))
             .cloned();
-        pick_list(items, current, |f: Flavour| Message::Pick(f.id))
-            .text_size(14)
+        crate::picker::picker(items, current, |f: Flavour| Message::Pick(f.id))
+            .text_size(14.0)
             .padding([6, 10])
             .width(if app.narrow {
                 Length::Fill
             } else {
                 width.into()
             })
-            .menu_height(Length::Fixed(320.0))
-            .style(style::pick)
-            .menu_style(style::pick_menu)
+            .menu_height(320.0)
             .into()
     };
     let (editions, releases) = match w.picked_entry() {
@@ -1038,13 +1036,15 @@ fn options(app: &App) -> E<'_> {
         ),
     };
     let time_zone = row![
-        pick_list(hitch_core::tz::all(), Some(w.timezone), Message::Timezone)
-            .text_size(13)
-            .padding([8, 12])
-            .width(220)
-            .menu_height(Length::Fixed(320.0))
-            .style(style::pick)
-            .menu_style(style::pick_menu),
+        crate::picker::picker(
+            hitch_core::tz::all().iter().copied(),
+            Some(w.timezone),
+            Message::Timezone
+        )
+        .text_size(13.0)
+        .padding([8, 12])
+        .width(220)
+        .menu_height(320.0),
         text("Time zone. The clock is set to it on first start.")
             .size(12)
             .color(MUTED)
@@ -1052,28 +1052,24 @@ fn options(app: &App) -> E<'_> {
     .spacing(12)
     .align_y(Alignment::Center);
     let language = row![
-        pick_list(
-            hitch_core::lang::LANGUAGES,
+        crate::picker::picker(
+            hitch_core::lang::LANGUAGES.iter().copied(),
             Some(w.language),
             Message::Language
         )
-        .text_size(13)
+        .text_size(13.0)
         .padding([8, 12])
         .width(220)
-        .menu_height(Length::Fixed(320.0))
-        .style(style::pick)
-        .menu_style(style::pick_menu),
-        pick_list(
-            hitch_core::lang::KEYBOARDS,
+        .menu_height(320.0),
+        crate::picker::picker(
+            hitch_core::lang::KEYBOARDS.iter().copied(),
             Some(w.keyboard()),
             Message::Keyboard
         )
-        .text_size(13)
+        .text_size(13.0)
         .padding([8, 12])
         .width(220)
-        .menu_height(Length::Fixed(320.0))
-        .style(style::pick)
-        .menu_style(style::pick_menu),
+        .menu_height(320.0),
         text(if w.keyboard().layouts.contains(',') {
             "Alt+Shift switches between the layouts."
         } else {

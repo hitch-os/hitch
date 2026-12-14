@@ -1,8 +1,7 @@
 //! Colours and widget styles, from the brand (`assets/brand/README.md`) and the mockups.
 
-use iced::overlay::menu;
 use iced::theme::Palette;
-use iced::widget::{button, checkbox, container, pick_list, scrollable, text_input};
+use iced::widget::{button, checkbox, container, scrollable, text_input};
 use iced::{Background, Border, Color, Font, Shadow, Theme, Vector, font};
 
 /// Light Hitch theme so unstyled Iced overlays (such as the `pick_list` menu scrollbar)
@@ -310,40 +309,6 @@ pub fn input(_: &Theme, status: text_input::Status) -> text_input::Style {
         placeholder: rgb(0x9A9AA3),
         value: INK,
         selection: Color { a: 0.25, ..TEAL },
-    }
-}
-
-/// A pick list that looks like the text fields.
-pub fn pick(_: &Theme, status: pick_list::Status) -> pick_list::Style {
-    pick_list::Style {
-        text_color: INK,
-        placeholder_color: rgb(0x9A9AA3),
-        handle_color: MUTED,
-        background: Background::Color(WHITE),
-        border: Border {
-            color: match status {
-                pick_list::Status::Active => BORDER,
-                _ => TEAL,
-            },
-            width: 1.0,
-            radius: 9.0.into(),
-        },
-    }
-}
-
-/// Its open list.
-pub fn pick_menu(_: &Theme) -> menu::Style {
-    menu::Style {
-        background: Background::Color(WHITE),
-        border: Border {
-            color: BORDER,
-            width: 1.0,
-            radius: 9.0.into(),
-        },
-        text_color: INK,
-        selected_text_color: INK,
-        selected_background: Background::Color(TEAL_TINT),
-        shadow: Shadow::default(),
     }
 }
 
