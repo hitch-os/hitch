@@ -1,7 +1,7 @@
 # Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
 pkgname=hitch-bin
-pkgver=0.1.0rc1
-_tag=v0.1.0-rc.1
+pkgver=0.1.0rc2
+_tag=v0.1.0-rc.2
 pkgrel=1
 pkgdesc="Install full, persistent Linux systems onto USB drives"
 arch=('x86_64')

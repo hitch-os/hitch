@@ -559,11 +559,12 @@ tested = ["45"]
 id = "fedora-robotics"
 group = "fedora"
 name = "Fedora {version} Robotics"
+# Boot test (account=ask, 2026-12-14, run 49392268409): Fedora 44, Secure Boot on, SELinux enforcing.
 setup_creates_account = false
 family = "fedora-live"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 13
 homepage = "https://fedoraproject.org/labs/robotics/download"
 
@@ -576,7 +577,7 @@ suffix = ".x86_64.iso"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "linuxmint-cinnamon"

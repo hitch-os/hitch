@@ -467,36 +467,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     bail!("--in-userns requires UID 0 inside the user namespace");
                 }
             } else if euid != "0" {
-                let reason = check_rootless_host(&work, &euid)
-                    .err()
-                    .map(|e| e.to_string())
-                    .or_else(|| {
-                        Command::new("fsck.erofs")
-                            .arg("--version")
-                            .output()
-                            .err()
-                            .map(|e| format!("fsck.erofs (erofs-utils) is not available: {e}"))
-                    });
-                if let Some(reason) = reason {
-                    remove_empty_dirs(&work);
-                    emit(BuildEvent::Error {
-                        message: format!("rootless build unavailable: {reason}"),
-                    });
-                    return Ok(ExitCode::from(rootless::UNAVAILABLE_EXIT));
-                }
-                let code = reexec_in_userns(
-                    "fedora",
-                    &iso,
-                    &out,
-                    force,
-                    None,
-                    &lang,
-                    keyboard.as_deref(),
-                    &work,
-                    &kernel_args,
-                )?;
+                // Fedora 44/45 Live images use EROFS with features where user-space
+                // `fsck.erofs --extract` hangs inside a user namespace, and SELinux
+                // labeling (`setfiles -F`) needs real xattr support. Signal the GUI
+                // to fall back to `pkexec` (kernel EROFS mount + build-time labeling).
                 remove_empty_dirs(&work);
-                return Ok(code);
+                emit(BuildEvent::Error {
+                    message: "rootless build unavailable: Fedora EROFS images require root (pkexec) for kernel mount and SELinux labeling".to_string(),
+                });
+                return Ok(ExitCode::from(rootless::UNAVAILABLE_EXIT));
             }
 
             let req = FedoraBuild {
