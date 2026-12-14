@@ -498,11 +498,11 @@ fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
             space::vertical(),
             chips.wrap().vertical_spacing(6)
         ]
-        .spacing(16),
+        .spacing(8),
     )
-    .padding(Padding::from(20).bottom(18))
+    .padding(20)
     .width(Length::Fill)
-    .height(144)
+    .height(156)
     .style(style::card(bg, sel, b))
     .on_press(Message::Pick(e.id.clone()))
     .into()
