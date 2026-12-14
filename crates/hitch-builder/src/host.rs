@@ -82,6 +82,14 @@ pub trait Host {
     fn exists(&mut self, path: &Path) -> bool;
     /// Where a symlink points, or `None` when `path` is not a readable symlink.
     fn read_link(&mut self, path: &Path) -> Result<Option<String>>;
+    /// The first `max` bytes of a file, or `None` when it does not exist.
+    fn read_head(&mut self, path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
+        Ok(self.read_to_string(path)?.map(|s| {
+            let mut b = s.into_bytes();
+            b.truncate(max);
+            b
+        }))
+    }
 }
 
 /// The real machine.
@@ -131,6 +139,21 @@ impl Host for System {
         }
         v.sort();
         Ok(v)
+    }
+
+    fn read_head(&mut self, path: &Path, max: usize) -> Result<Option<Vec<u8>>> {
+        use std::io::Read;
+        match std::fs::File::open(path) {
+            Ok(f) => {
+                let mut b = Vec::new();
+                f.take(max as u64)
+                    .read_to_end(&mut b)
+                    .with_context(|| format!("reading {}", path.display()))?;
+                Ok(Some(b))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+        }
     }
 
     fn read_to_string(&mut self, path: &Path) -> Result<Option<String>> {

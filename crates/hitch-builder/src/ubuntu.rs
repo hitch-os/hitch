@@ -31,6 +31,32 @@ const BOOT_PACKAGES: &[&str] = &["grub-efi-amd64-signed", "shim-signed"];
 /// Used when the ISO has no signed shim (Pop!_OS): plain GRUB, Secure Boot must be off.
 const UNSIGNED_GRUB: &str = "grub-efi-amd64-bin";
 
+/// Whether a PE file (an EFI kernel) carries an Authenticode signature table; `None` when the
+/// bytes are not a PE file.
+fn pe_signed(b: &[u8]) -> Option<bool> {
+    let u16_at = |o: usize| Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?));
+    let u32_at = |o: usize| Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?));
+    if b.get(..2)? != b"MZ" {
+        return None;
+    }
+    let pe = u32_at(0x3c)? as usize;
+    if b.get(pe..pe + 4)? != b"PE\0\0" {
+        return None;
+    }
+    let opt = pe + 24;
+    // Where NumberOfRvaAndSizes and the data directories sit: PE32+ or PE32.
+    let (count, dirs) = match u16_at(opt)? {
+        0x20b => (opt + 108, opt + 112),
+        0x10b => (opt + 92, opt + 96),
+        _ => return None,
+    };
+    // Directory 4 is the certificate table.
+    if u32_at(count)? < 5 {
+        return Some(false);
+    }
+    Some(u32_at(dirs + 4 * 8 + 4)? != 0)
+}
+
 /// Which bootloader the image gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Bootloader {
@@ -673,6 +699,22 @@ fn build_inner(req: &UbuntuBuild, cx: &mut Ctx) -> Result<Built> {
         cx.host
             .remove_file(&join(&boot, &format!("initrd.img-{k}")))?;
         cx.run(chroot(&root, &["update-initramfs", "-c", "-k", k]))?;
+    }
+
+    // A signed GRUB refuses an unsigned kernel when Secure Boot is on (Pop!_OS 26.04 ships
+    // Ubuntu's signed shim and GRUB, but its own kernels are not signed): then the PC needs
+    // Secure Boot off, and plain GRUB is used.
+    let mut bootloader = bootloader;
+    if bootloader == Bootloader::Signed {
+        for k in &kernels {
+            let head = cx
+                .host
+                .read_head(&join(&boot, &format!("vmlinuz-{k}")), 4096)?;
+            if head.as_deref().and_then(pe_signed) == Some(false) {
+                cx.log(format!("the kernel {k} is not signed for Secure Boot"));
+                bootloader = Bootloader::Unsigned;
+            }
+        }
     }
 
     // 9. Bootloader: (signed shim +) GRUB on the removable path, never in NVRAM.
@@ -1683,6 +1725,60 @@ mod tests {
             events
                 .iter()
                 .any(|e| matches!(e, BuildEvent::Log { line } if line.contains("Secure Boot off")))
+        );
+    }
+
+    /// The first bytes of a PE32+ EFI kernel, with or without a certificate table.
+    fn pe_kernel(signed: bool) -> String {
+        let mut b = vec![0u8; 512];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3c] = 0x40;
+        b[0x40..0x44].copy_from_slice(b"PE\0\0");
+        let opt = 0x40 + 24;
+        b[opt..opt + 2].copy_from_slice(&0x20bu16.to_le_bytes());
+        b[opt + 108] = 16; // data directories
+        if signed {
+            b[opt + 112 + 4 * 8 + 4] = 0x10; // certificate table size
+        }
+        String::from_utf8(b).unwrap()
+    }
+
+    #[test]
+    fn pe_signatures_are_read_from_the_header() {
+        assert_eq!(pe_signed(pe_kernel(true).as_bytes()), Some(true));
+        assert_eq!(pe_signed(pe_kernel(false).as_bytes()), Some(false));
+        assert_eq!(pe_signed(b"\x7fELF"), None);
+        assert_eq!(pe_signed(b"MZ"), None);
+    }
+
+    #[test]
+    fn an_unsigned_kernel_means_plain_grub_and_secure_boot_off() {
+        // Pop!_OS 26.04: Ubuntu's signed shim and GRUB, but System76's unsigned kernels.
+        let mut h = host();
+        h.files.insert(
+            "/w/root/boot/vmlinuz-6.8.0-41-generic".into(),
+            pe_kernel(false),
+        );
+        let (r, events) = run(&mut h);
+        r.unwrap();
+        assert!(
+            h.ran
+                .iter()
+                .any(|l| l.contains("grub-install") && l.contains("--no-uefi-secure-boot"))
+        );
+        assert!(events.iter().any(|e| matches!(e, BuildEvent::Log { line }
+            if line.contains("kernel 6.8.0-41-generic is not signed"))));
+        // A signed kernel keeps Secure Boot.
+        let mut h = host();
+        h.files.insert(
+            "/w/root/boot/vmlinuz-6.8.0-41-generic".into(),
+            pe_kernel(true),
+        );
+        run(&mut h).0.unwrap();
+        assert!(
+            h.ran
+                .iter()
+                .any(|l| l.contains("grub-install") && l.contains(" --uefi-secure-boot"))
         );
     }
 
