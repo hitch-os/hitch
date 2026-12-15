@@ -611,6 +611,46 @@ fn build_inner(req: &ArchBuild, profile: ArchProfile, cx: &mut Ctx) -> Result<Bu
         &target_mnt,
         &["sh", "-c", "rm -rf /var/cache/pacman/pkg/*"],
     ));
+    // `pacstrap -K` and `pacman-key` leave background `gpg-agent`/`dirmngr`
+    // daemons holding open sockets inside `target_mnt` and `bs_root`. Stop
+    // them before unmounting so `umount` and `e2fsck` see a clean filesystem.
+    let _ = cx.run(chroot(
+        &target_mnt,
+        &[
+            "gpgconf",
+            "--homedir",
+            "/etc/pacman.d/gnupg",
+            "--kill",
+            "all",
+        ],
+    ));
+    let _ = cx.run(chroot(
+        &bs_root,
+        &[
+            "gpgconf",
+            "--homedir",
+            "/etc/pacman.d/gnupg",
+            "--kill",
+            "all",
+        ],
+    ));
+    let _ = cx.run(Cmd::new("sh").args([
+        "-c",
+        "for sig in TERM KILL; do \
+           found=0; \
+           for p in /proc/[0-9]*; do \
+             pid=${p#/proc/}; \
+             [ \"$pid\" -le 1 ] && continue; \
+             [ \"$pid\" = \"$$\" ] && continue; \
+             r=$(readlink \"$p/root\" 2>/dev/null || true); \
+             case \"$r\" in \"$1\"*) kill -$sig \"$pid\" 2>/dev/null && found=1 || true ;; esac; \
+           done; \
+           [ \"$found\" = 0 ] && break; \
+           sleep 0.5; \
+         done; sync",
+        "sh",
+        &s(&bs_parent),
+    ]));
     let keep_loop = cx
         .undo
         .actions
