@@ -1667,7 +1667,7 @@ homepage = "https://nixos.org/download/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/nixos/"
 known = ["26.11", "26.05"]
-tested = ["26.05"]
+tested = ["26.11", "26.05"]
 
 [[entry]]
 id = "nixos-kde"
@@ -1685,7 +1685,7 @@ homepage = "https://nixos.org/download/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/nixos/"
 known = ["26.11", "26.05"]
-tested = ["26.05"]
+tested = ["26.11", "26.05"]
 
 [[entry]]
 id = "nixos-xfce"
@@ -1703,7 +1703,7 @@ homepage = "https://nixos.org/download/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/nixos/"
 known = ["26.11", "26.05"]
-tested = ["26.05"]
+tested = ["26.11", "26.05"]
 
 [[entry]]
 id = "nixos-minimal"
@@ -1721,7 +1721,7 @@ homepage = "https://nixos.org/download/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/nixos/"
 known = ["26.11", "26.05"]
-tested = ["26.05"]
+tested = ["26.11", "26.05"]
 
 [[entry]]
 id = "fedora-silverblue"

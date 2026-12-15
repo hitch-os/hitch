@@ -112,7 +112,7 @@ manager and never self-update.
 | openSUSE | Tumbleweed (KDE, GNOME, Xfce), Leap 16.0 (KDE, GNOME) | Tumbleweed (native, rootless, VM, twin-drive) & Leap 16.0 (Secure Boot & SELinux enforcing) |
 | Arch Linux | KDE Plasma, GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, i3, Minimal | Rolling (native, VM, Hyprland; Secure Boot must be off) |
 | CachyOS | KDE Plasma, GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, i3 | Rolling (native, twin-drive; Secure Boot must be off) |
-| NixOS | GNOME, KDE Plasma, Xfce, Minimal | 26.05 (declarative `nixos-install`; Secure Boot must be off) |
+| NixOS | GNOME, KDE Plasma, Xfce, Minimal | 26.11 & 26.05 (declarative `nixos-install`; Secure Boot must be off) |
 | Windows To Go | Windows 11 / 10 (from your own ISO) | Real-hardware tested (UEFI + Secure Boot, OOBE or preset account, direct-to-drive on Windows & Linux) |
 
 Each boot test builds from the official ISO, writes it as a USB stick, boots it in a fresh UEFI PC
