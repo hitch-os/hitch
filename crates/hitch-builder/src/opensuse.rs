@@ -46,6 +46,8 @@ const LIVE_ONLY_PACKAGES: &[&str] = &[
     "dracut-kiwi-live",
     "dracut-kiwi-lib",
     "kiwi-tools",
+    "jeos-firstboot",
+    "jeos-firstboot-snapshot",
 ];
 
 #[derive(Debug, Clone)]
@@ -604,6 +606,9 @@ fn remove_live_session(cx: &mut Ctx, root: &Path) -> Result<()> {
         "etc/lightdm/lightdm.conf.d/50-autologin.conf",
         "etc/sudoers.d/50-livecd",
         "etc/sudoers.d/live",
+        "var/lib/YaST2/reconfig_system",
+        "etc/systemd/system/sysinit.target.wants/jeos-firstboot.service",
+        "etc/systemd/system/multi-user.target.wants/jeos-firstboot.service",
     ] {
         let _ = cx.host.remove_file(&root.join(path));
     }
