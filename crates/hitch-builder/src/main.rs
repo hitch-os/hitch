@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use hitch_builder::debian::{self, DebianBuild};
 use hitch_builder::fedora::{self, FedoraBuild};
+use hitch_builder::opensuse::{self, OpenSuseBuild};
 use hitch_builder::rootless;
 use hitch_builder::ubuntu::{self, UbuntuBuild};
 use hitch_core::protocol::BuildEvent;
@@ -144,6 +145,25 @@ enum Cmd {
         #[arg(long, default_value_t = 4096)]
         memory: u32,
     },
+    /// Build a portable openSUSE Tumbleweed disk image from an official Live ISO.
+    Opensuse {
+        #[arg(long)]
+        iso: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        force: bool,
+        #[arg(long, default_value = "en")]
+        lang: String,
+        #[arg(long)]
+        keyboard: Option<String>,
+        #[arg(long)]
+        work: Option<PathBuf>,
+        #[arg(long = "kernel-arg")]
+        kernel_args: Vec<String>,
+        #[arg(long, hide = true)]
+        in_userns: bool,
+    },
 }
 
 fn emit(e: BuildEvent) {
@@ -191,9 +211,12 @@ fn run(cli: Cli) -> Result<ExitCode> {
             memory,
         } => {
             use hitch_builder::vm;
-            if !matches!(builder.as_str(), "ubuntu" | "debian" | "fedora") {
+            if !matches!(
+                builder.as_str(),
+                "ubuntu" | "debian" | "fedora" | "opensuse"
+            ) {
                 bail!(
-                    "unknown VM builder {builder:?}; expected \"ubuntu\", \"debian\", or \"fedora\""
+                    "unknown VM builder {builder:?}; expected \"ubuntu\", \"debian\", \"fedora\", or \"opensuse\""
                 );
             }
             if !iso.is_file() {
@@ -490,6 +513,85 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             let mut host = hitch_builder::host::System;
             let result = fedora::build(&req, &mut host, &mut emit);
+            remove_empty_dirs(&work);
+            let built = result?;
+            emit(BuildEvent::Done {
+                image: built.image.display().to_string(),
+                size_bytes: built.size_bytes,
+            });
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Opensuse {
+            iso,
+            out,
+            force,
+            lang,
+            keyboard,
+            work,
+            kernel_args,
+            in_userns,
+        } => {
+            if !cfg!(target_os = "linux") {
+                bail!(
+                    "the native builder needs a Linux host; Windows builds will use the builder VM"
+                );
+            }
+            if !iso.is_file() && !is_block_device(&iso) {
+                bail!("{} is not a file", iso.display());
+            }
+            let out_device = is_block_device(&out);
+            if out.exists() && !force {
+                bail!("{} exists; pass --force to replace it", out.display());
+            }
+            let iso = std::fs::canonicalize(&iso)?;
+            let out = absolute(&out)?;
+            let work = match work {
+                Some(w) => absolute(&w)?,
+                None => std::env::temp_dir().join(format!("hitch-build-{}", std::process::id())),
+            };
+            std::fs::create_dir_all(&work)?;
+            let work = std::fs::canonicalize(&work)?;
+
+            let euid = effective_uid();
+            if in_userns {
+                if euid != "0" {
+                    bail!("--in-userns requires UID 0 inside the user namespace");
+                }
+            } else if euid != "0" {
+                if let Err(reason) = check_rootless_host(&work, &euid) {
+                    remove_empty_dirs(&work);
+                    emit(BuildEvent::Error {
+                        message: format!("rootless build unavailable: {reason}"),
+                    });
+                    return Ok(ExitCode::from(rootless::UNAVAILABLE_EXIT));
+                }
+                let code = reexec_in_userns(
+                    "opensuse",
+                    &iso,
+                    &out,
+                    force,
+                    None,
+                    &lang,
+                    keyboard.as_deref(),
+                    &work,
+                    &kernel_args,
+                )?;
+                remove_empty_dirs(&work);
+                return Ok(code);
+            }
+
+            let req = OpenSuseBuild {
+                iso,
+                out,
+                work: work.clone(),
+                lang,
+                keyboard,
+                kernel_args,
+                out_device,
+                rootless: in_userns,
+            };
+            let mut host = hitch_builder::host::System;
+            let result = opensuse::build(&req, &mut host, &mut emit);
             remove_empty_dirs(&work);
             let built = result?;
             emit(BuildEvent::Done {

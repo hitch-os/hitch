@@ -143,6 +143,12 @@ case $distro in
         # Convert BSD-style `SHA256 (file) = hash` to GNU `hash  file` for sha256sum -c.
         awk -F'[()= ]+' '/^SHA256 \(/ { print $3 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
         ;;
+    opensuse)
+        flavour=${flavour:-KDE}
+        base="https://download.opensuse.org/tumbleweed/iso"
+        curl -fsSL "$base/openSUSE-Tumbleweed-${flavour}-Live-x86_64-Current.iso.sha256" -o SUMS
+        iso=$(awk '{ print $2; exit }' SUMS)
+        ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
 say "Fetching $distro $release $flavour"
@@ -168,6 +174,7 @@ grep -E " \*?$iso\$" SUMS | sha256sum -c -
 build_subcmd=ubuntu
 [[ $distro == debian || $distro == kali || $distro == lmde ]] && build_subcmd=debian
 [[ $distro == fedora ]] && build_subcmd=fedora
+[[ $distro == opensuse ]] && build_subcmd=opensuse
 if [[ ${BUILDER:-native} == vm ]]; then
     say "Fetching Alpine's virt ISO for the builder VM"
     alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64

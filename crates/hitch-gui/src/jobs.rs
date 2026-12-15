@@ -108,6 +108,7 @@ fn builder_subcommand(family: Family) -> Option<&'static str> {
         Family::Casper => Some("ubuntu"),
         Family::DebianLive => Some("debian"),
         Family::FedoraLive => Some("fedora"),
+        Family::OpenSuse => Some("opensuse"),
         _ => None,
     }
 }
@@ -1051,6 +1052,7 @@ mod tests {
         assert_eq!(builder_subcommand(Family::Casper), Some("ubuntu"));
         assert_eq!(builder_subcommand(Family::DebianLive), Some("debian"));
         assert_eq!(builder_subcommand(Family::FedoraLive), Some("fedora"));
+        assert_eq!(builder_subcommand(Family::OpenSuse), Some("opensuse"));
         assert_eq!(builder_subcommand(Family::Arch), None);
     }
 

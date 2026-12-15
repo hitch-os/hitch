@@ -199,7 +199,7 @@ fn header(app: &App) -> E<'_> {
                 space().width(Length::FillPortion(side))
             ]
             .width(Length::Fill);
-            steps = steps.push(column![item, underline].spacing(6).width(Length::Shrink));
+            steps = steps.push(column![item, underline].spacing(5).width(Length::Shrink));
         }
     }
     let mut right = Row::new().spacing(10).align_y(Alignment::Center);
@@ -225,16 +225,13 @@ fn header(app: &App) -> E<'_> {
             .color(FAINT),
     );
     row![
-        row![
-            container(wordmark()).padding(Padding::new(0.0).bottom(8)),
-            steps
-        ]
-        .spacing(if app.narrow { 28 } else { 40 })
-        .align_y(Alignment::End),
+        row![wordmark(), steps]
+            .spacing(if app.narrow { 28 } else { 40 })
+            .align_y(Alignment::Center),
         space::horizontal(),
-        container(right).padding(Padding::new(0.0).bottom(8))
+        right
     ]
-    .align_y(Alignment::End)
+    .align_y(Alignment::Center)
     .padding(Padding::new(0.0).top(20).left(28).right(12))
     .into()
 }
@@ -1690,7 +1687,7 @@ mod tests {
         );
         assert_eq!(
             ids(&cols[1]),
-            vec!["fedora-workstation", "bazzite", "opensuse-tumbleweed"]
+            vec!["fedora-workstation", "bazzite", "opensuse-tumbleweed-kde"]
         );
         assert_eq!(
             ids(&cols[2]),

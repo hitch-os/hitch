@@ -76,7 +76,7 @@ if [ -r /mnt/hitch/builder ]; then
     IFS= read -r builder </mnt/hitch/builder
 fi
 case "$builder" in
-    ubuntu|debian|fedora) ;;
+    ubuntu|debian|fedora|opensuse) ;;
     *) fail "unknown builder: $builder" ;;
 esac
 

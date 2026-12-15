@@ -13,6 +13,7 @@ pub mod debian;
 pub mod fedora;
 pub mod host;
 pub mod iso;
+pub mod opensuse;
 pub mod rootless;
 pub mod togo;
 pub mod ubuntu;

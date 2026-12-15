@@ -1174,14 +1174,55 @@ estimated_install_gb = 8
 homepage = "https://archlinux.org/download/"
 
 [[entry]]
-id = "opensuse-tumbleweed"
-name = "openSUSE Tumbleweed"
+id = "opensuse-tumbleweed-kde"
+group = "opensuse"
+name = "openSUSE Tumbleweed (KDE Plasma)"
+setup_creates_account = false
 family = "open-suse"
 source = "iso"
 secure_boot = "works"
 support = "experimental"
-estimated_install_gb = 12
+estimated_install_gb = 10
 homepage = "https://get.opensuse.org/tumbleweed/"
+
+[entry.download]
+sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-KDE-Live-x86_64-Current.iso.sha256"
+prefix = "openSUSE-Tumbleweed-KDE-Live-x86_64-Snapshot"
+suffix = "-Media.iso"
+
+[[entry]]
+id = "opensuse-tumbleweed-gnome"
+group = "opensuse"
+name = "openSUSE Tumbleweed (GNOME)"
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/tumbleweed/"
+
+[entry.download]
+sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-GNOME-Live-x86_64-Current.iso.sha256"
+prefix = "openSUSE-Tumbleweed-GNOME-Live-x86_64-Snapshot"
+suffix = "-Media.iso"
+
+[[entry]]
+id = "opensuse-tumbleweed-xfce"
+group = "opensuse"
+name = "openSUSE Tumbleweed (Xfce)"
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/tumbleweed/"
+
+[entry.download]
+sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-XFCE-Live-x86_64-Current.iso.sha256"
+prefix = "openSUSE-Tumbleweed-XFCE-Live-x86_64-Snapshot"
+suffix = "-Media.iso"
 
 [[entry]]
 id = "cachyos"
