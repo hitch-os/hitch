@@ -368,7 +368,7 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
                 .lines()
                 .map(|l| {
                     if l.trim_start().starts_with("search ") {
-                        format!("# hitch: {l}")
+                        "true".to_string()
                     } else {
                         l.to_string()
                     }

@@ -138,6 +138,7 @@ pin_fstab() {
     local fstab=/etc/fstab src dev disk esp rec root_uuid esp_uuid="" rec_uuid=""
     grep -q '^PARTLABEL=hitch-' "$fstab" 2>/dev/null || return 0
     src=$(findmnt -no SOURCE /) || return 0
+    src=${src%%\[*\]}
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
     root_uuid=$(lsblk -no PARTUUID "$dev")
@@ -155,6 +156,7 @@ pin_fstab() {
 grow_root() {
     local src dev disk partnum fstype
     src=$(findmnt -no SOURCE /) || return 0
+    src=${src%%\[*\]}
     dev=$(readlink -f "$src")
     fstype=$(findmnt -no FSTYPE /)
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
@@ -275,6 +277,7 @@ log_language() {
 mount_own_esp() {
     local src dev disk esp cur
     src=$(findmnt -no SOURCE /) || return 0
+    src=${src%%\[*\]}
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
     esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
