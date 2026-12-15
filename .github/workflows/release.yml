@@ -422,13 +422,14 @@ jobs:
             -- *
 
   publish-repos:
-    name: Publish APT & DNF repositories (GitHub Pages)
+    name: Publish APT, DNF & Arch repositories + install.sh (GitHub Pages)
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: release-linux
@@ -436,7 +437,7 @@ jobs:
       - name: Install repo tooling
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils createrepo-c rpm gnupg
+          sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils createrepo-c rpm gnupg zstd
       - name: Update APT & DNF repos on gh-pages
         env:
           GPG_PRIVATE_KEY: ${{ secrets.REPO_GPG_PRIVATE_KEY }}
@@ -507,11 +508,131 @@ jobs:
           gpgkey=https://hitch-os.github.io/hitch/rpm/hitch.asc
           REPO
 
+          # 3. Arch Linux / CachyOS pacman repository
+          mkdir -p arch/x86_64
+          gpg --armor --export "$KEY_ID" > arch/hitch.asc
+          arch_ver="${GITHUB_REF_NAME#v}"
+          arch_ver="${arch_ver//-/.}"
+          pkg_stage="$(mktemp -d)"
+          tar -xzf "$GITHUB_WORKSPACE/release-linux/hitch-linux-x86_64.tar.gz" -C "$pkg_stage"
+          pkg_root="$(mktemp -d)"
+          install -Dm755 "$pkg_stage/hitch-os" "$pkg_root/usr/bin/hitch-os"
+          install -Dm755 "$pkg_stage/hitch-build" "$pkg_root/usr/bin/hitch-build"
+          install -Dm755 "$pkg_stage/hitch-helper" "$pkg_root/usr/bin/hitch-helper"
+          [[ -f "$pkg_stage/hitch-setup" ]] && install -Dm755 "$pkg_stage/hitch-setup" "$pkg_root/usr/bin/hitch-setup"
+          install -Dm644 "$GITHUB_WORKSPACE/assets/linux/hitch-os.desktop" "$pkg_root/usr/share/applications/hitch-os.desktop"
+          install -Dm644 "$GITHUB_WORKSPACE/assets/brand/icon/hitch-icon.svg" "$pkg_root/usr/share/icons/hicolor/scalable/apps/hitch-os.svg"
+          isize=$(du -sb "$pkg_root" | awk '{print $1}')
+          bdate=$(date +%s)
+          cat > "$pkg_root/.PKGINFO" <<PKGINFO
+          pkgname = hitch
+          pkgbase = hitch
+          pkgver = ${arch_ver}-1
+          pkgdesc = Install full, persistent Linux systems and Windows To Go onto USB or secondary drives
+          url = https://hitch-os.github.io
+          builddate = ${bdate}
+          packager = Hitch OS <https://github.com/hitch-os/hitch>
+          size = ${isize}
+          arch = x86_64
+          license = GPL-3.0-or-later
+          depend = udisks2
+          depend = polkit
+          depend = gptfdisk
+          depend = dosfstools
+          depend = e2fsprogs
+          depend = squashfs-tools
+          depend = erofs-utils
+          depend = zstd
+          optdepend = podman: build Fedora Atomic, Bazzite, and NixOS drives
+          optdepend = wimlib: build Windows To Go drives on Linux
+          optdepend = ntfs-3g: mount NTFS partitions for Windows To Go
+          optdepend = hivex: set Windows To Go registry keys on Linux
+          optdepend = efibootmgr: register UEFI boot menu entries in This PC only mode
+          PKGINFO
+          pkg_file="hitch-${arch_ver}-1-x86_64.pkg.tar.zst"
+          (cd "$pkg_root" && tar --zstd -cf "$repo_dir/arch/x86_64/$pkg_file" .PKGINFO usr)
+          gpg --batch --yes --detach-sign --default-key "$KEY_ID" \
+            -o "arch/x86_64/${pkg_file}.sig" "arch/x86_64/${pkg_file}"
+          csize=$(stat -c%s "arch/x86_64/${pkg_file}")
+          sha256=$(sha256sum "arch/x86_64/${pkg_file}" | awk '{print $1}')
+          pgpsig=$(base64 -w0 "arch/x86_64/${pkg_file}.sig")
+          db_stage="$(mktemp -d)"
+          mkdir -p "$db_stage/hitch-${arch_ver}-1"
+          cat > "$db_stage/hitch-${arch_ver}-1/desc" <<DESC
+          %FILENAME%
+          ${pkg_file}
+
+          %NAME%
+          hitch
+
+          %BASE%
+          hitch
+
+          %VERSION%
+          ${arch_ver}-1
+
+          %DESC%
+          Install full, persistent Linux systems and Windows To Go onto USB or secondary drives
+
+          %CSIZE%
+          ${csize}
+
+          %ISIZE%
+          ${isize}
+
+          %SHA256SUM%
+          ${sha256}
+
+          %PGPSIG%
+          ${pgpsig}
+
+          %URL%
+          https://hitch-os.github.io
+
+          %LICENSE%
+          GPL-3.0-or-later
+
+          %ARCH%
+          x86_64
+
+          %BUILDDATE%
+          ${bdate}
+
+          %PACKAGER%
+          Hitch OS <https://github.com/hitch-os/hitch>
+
+          %DEPENDS%
+          udisks2
+          polkit
+          gptfdisk
+          dosfstools
+          e2fsprogs
+          squashfs-tools
+          erofs-utils
+          zstd
+
+          %OPTDEPENDS%
+          podman: build Fedora Atomic, Bazzite, and NixOS drives
+          wimlib: build Windows To Go drives on Linux
+          ntfs-3g: mount NTFS partitions for Windows To Go
+          hivex: set Windows To Go registry keys on Linux
+          efibootmgr: register UEFI boot menu entries in This PC only mode
+          DESC
+          (cd "$db_stage" && tar -czf "$repo_dir/arch/x86_64/hitch.db.tar.gz" "hitch-${arch_ver}-1")
+          cp "arch/x86_64/hitch.db.tar.gz" "arch/x86_64/hitch.db"
+          gpg --batch --yes --detach-sign --default-key "$KEY_ID" \
+            -o "arch/x86_64/hitch.db.tar.gz.sig" "arch/x86_64/hitch.db.tar.gz"
+          cp "arch/x86_64/hitch.db.tar.gz.sig" "arch/x86_64/hitch.db.sig"
+
+          # 4. Self-updating AppImage installer script
+          cp "$GITHUB_WORKSPACE/packaging/install.sh" install.sh
+          chmod 755 install.sh
+
           touch .nojekyll
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Publish APT and DNF repositories for ${GITHUB_REF_NAME}"
+            git commit -m "Publish APT, DNF & Arch repositories and install.sh for ${GITHUB_REF_NAME}"
             git push origin gh-pages
           fi

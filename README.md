@@ -54,8 +54,19 @@ from [hitch-os.github.io](https://hitch-os.github.io):
   sudo zypper install hitch
   ```
 
-  **Arch Linux / CachyOS (AUR):**
-  `packaging/aur/PKGBUILD` (`hitch-bin`, ready to publish to AUR).
+  **Arch Linux / CachyOS (`pacman` repository):**
+  ```bash
+  curl -fsSL https://hitch-os.github.io/hitch/arch/hitch.asc | sudo pacman-key --add -
+  sudo pacman-key --lsign-key "$(curl -fsSL https://hitch-os.github.io/hitch/arch/hitch.asc | gpg --show-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+  printf '\n[hitch]\nServer = https://hitch-os.github.io/hitch/arch/$arch\n' | sudo tee -a /etc/pacman.conf >/dev/null
+  sudo pacman -Sy hitch
+  ```
+  *(AUR `PKGBUILD` also available in [`packaging/aur/`](packaging/aur/).)*
+
+  **Any Linux distro (self-updating AppImage, no root needed):**
+  ```bash
+  curl -fsSL https://hitch-os.github.io/hitch/install.sh | sh
+  ```
 
 Every release includes `SHA256SUMS`.
 
