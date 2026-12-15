@@ -737,7 +737,7 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             cx.host.create_dir_all(&rec_dir)?;
             cx.run(Cmd::new("sh").args([
                 "-c",
-                "cd \"$1\" && find . -mindepth 1 -type d -exec mkdir -p \"$2/{}\" + && find . -mindepth 1 -type f -exec cp \"{}\" \"$2/{}\" \\;",
+                "cd \"$1\" && find . -mindepth 1 -type d -exec mkdir -p \"$2/{}\" \\; && find . -mindepth 1 -type f -exec cp \"{}\" \"$2/{}\" \\;",
                 "sh",
                 &s(&iso),
                 &s(&rec_dir),
@@ -879,7 +879,7 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             cx.log("copying Pop!_OS recovery partition from ISO");
             cx.run(Cmd::new("sh").args([
                 "-c",
-                "cd \"$1\" && find . -mindepth 1 -type d -exec mkdir -p \"$2/{}\" + && find . -mindepth 1 -type f -exec cp \"{}\" \"$2/{}\" \\;",
+                "cd \"$1\" && find . -mindepth 1 -type d -exec mkdir -p \"$2/{}\" \\; && find . -mindepth 1 -type f -exec cp \"{}\" \"$2/{}\" \\;",
                 "sh",
                 &s(&iso),
                 &s(&rec_mnt),

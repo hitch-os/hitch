@@ -88,6 +88,12 @@ project's servers (checksums verified, and signatures where the project signs th
 you. Hitch does not host or redistribute operating system images. If you distribute drives made
 with Hitch to the public, check the distribution's trademark policy.
 
+## Planned features
+
+- **Virtual disk support:** install directly to virtual disk images (`.vhd` / `.vhdx`, `.qcow2`, `.vmdk`, raw `.img`) or clone an existing virtual disk onto physical USB/secondary drives.
+- **Dual / multi-boot installation support:** install alongside an existing OS or place multiple full systems on one drive with a shared boot menu.
+- **Legacy BIOS installation support:** MBR + BIOS boot path alongside UEFI for older hardware.
+
 ## Testing
 
 Every push runs `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test` on Linux and
@@ -105,6 +111,7 @@ hitch/
 │  ├─ hitch-core     # catalog, drives, install plans, safety checks, first-boot config
 │  ├─ hitch-helper   # privileged: list, write and verify drives (Linux and Windows)
 │  ├─ hitch-builder  # builds a portable os.img from an ISO (rootless on Linux, VM on Windows)
+│  ├─ hitch-setup    # fullscreen first-boot account setup (framebuffer/TTY)
 │  └─ hitch-gui      # the app (hitch-os): choose a system, drives, options; watch it work
 ├─ assets/brand/     # logo, icons and colours (see its README)
 ├─ assets/firstboot/ # first-boot services installed into every built system
