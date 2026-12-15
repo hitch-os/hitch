@@ -14,6 +14,15 @@ use iced::futures::{SinkExt, Stream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Optional preset local account for Windows To Go (skips Windows OOBE when set).
+#[derive(Debug, Clone)]
+pub struct WindowsAccount {
+    pub username: String,
+    pub password: String,
+    pub admin: bool,
+    pub force_password_change: bool,
+}
+
 /// Everything a job needs, decided on the Review screen.
 #[derive(Debug, Clone)]
 pub struct Job {
@@ -31,6 +40,10 @@ pub struct Job {
     pub keyboard: &'static str,
     /// Write straight to the target drive instead of building a temporary image first.
     pub direct_to_drive: bool,
+    /// Optional computer name for Windows To Go.
+    pub windows_hostname: Option<String>,
+    /// Optional preset account for Windows To Go (when None, Windows OOBE runs on first boot).
+    pub windows_account: Option<WindowsAccount>,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -344,6 +357,22 @@ async fn build_image(
             "--lang".into(),
             job.language.locale.into(),
         ]);
+        if let Some(h) = &job.windows_hostname {
+            build.extend(["--hostname".into(), h.clone()]);
+        }
+        if let Some(acc) = &job.windows_account {
+            build.extend([
+                "--username".into(),
+                acc.username.clone(),
+                "--password".into(),
+                acc.password.clone(),
+                "--admin".into(),
+                if acc.admin { "true" } else { "false" }.into(),
+            ]);
+            if acc.force_password_change {
+                build.push("--force-password-change".into());
+            }
+        }
     } else {
         build.extend([
             "--iso".into(),

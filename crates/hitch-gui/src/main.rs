@@ -492,6 +492,27 @@ impl App {
                 }
             }
         }
+        let windows_account = if entry.family == hitch_core::catalog::Family::Windows {
+            match self.wizard.accounts {
+                model::Accounts::AskOnFirstBoot => None,
+                model::Accounts::SameForAll => Some(jobs::WindowsAccount {
+                    username: self.wizard.username.clone(),
+                    password: self.wizard.password.clone(),
+                    admin: self.wizard.admin,
+                    force_password_change: self.wizard.force_change,
+                }),
+                model::Accounts::PerDrive => {
+                    self.wizard.rows.first().map(|r| jobs::WindowsAccount {
+                        username: r.username.clone(),
+                        password: r.password.clone(),
+                        admin: self.wizard.admin,
+                        force_password_change: self.wizard.force_change,
+                    })
+                }
+            }
+        } else {
+            None
+        };
         let job = jobs::Job {
             demo: self.demo,
             family: entry.family,
@@ -503,6 +524,8 @@ impl App {
             language: self.wizard.language,
             keyboard: self.wizard.keyboard().layouts,
             direct_to_drive: self.wizard.direct_to_drive(),
+            windows_hostname: self.wizard.hostname_for(1),
+            windows_account,
         };
         let hostnames = (1..=plan.targets.len())
             .map(|n| self.wizard.hostname_for(n))

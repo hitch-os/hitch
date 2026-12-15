@@ -48,6 +48,7 @@ pub struct PresetAccount {
     pub full_name: Option<String>,
     pub password: String,
     pub admin: bool,
+    pub force_password_change: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -672,6 +673,21 @@ pub fn unattend_xml(req: &WindowsBuild) -> String {
         <SkipMachineOOBE>true</SkipMachineOOBE>\n\
         <SkipUserOOBE>true</SkipUserOOBE>\n\
       </OOBE>\n";
+            let first_logon = if acc.force_password_change {
+                format!(
+                    "\
+      <FirstLogonCommands>\n\
+        <SynchronousCommand wcm:action=\"add\">\n\
+          <Order>1</Order>\n\
+          <CommandLine>cmd /c net user \"{}\" /logonpasswordchg:yes</CommandLine>\n\
+          <Description>Require password change on next login</Description>\n\
+        </SynchronousCommand>\n\
+      </FirstLogonCommands>\n",
+                    xml_escape(&acc.username)
+                )
+            } else {
+                String::new()
+            };
             let acct = format!(
                 "\
       <UserAccounts>\n\
@@ -686,7 +702,8 @@ pub fn unattend_xml(req: &WindowsBuild) -> String {
             </Password>\n\
           </LocalAccount>\n\
         </LocalAccounts>\n\
-      </UserAccounts>\n",
+      </UserAccounts>\n\
+{first_logon}",
                 xml_escape(&acc.username),
                 xml_escape(display),
                 xml_escape(&acc.password),
@@ -848,11 +865,13 @@ Description : Windows 11 Pro
             full_name: Some("Ada Lovelace".into()),
             password: "s3cr3t<&>".into(),
             admin: true,
+            force_password_change: true,
         });
         let preset_xml = unattend_xml(&preset);
         assert!(preset_xml.contains("<SkipUserOOBE>true</SkipUserOOBE>"));
         assert!(preset_xml.contains("<Name>ada</Name>"));
         assert!(preset_xml.contains("<Value>s3cr3t&lt;&amp;&gt;</Value>"));
         assert!(preset_xml.contains("<Group>Administrators</Group>"));
+        assert!(preset_xml.contains("/logonpasswordchg:yes"));
     }
 }

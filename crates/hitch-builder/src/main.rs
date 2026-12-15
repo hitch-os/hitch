@@ -243,8 +243,11 @@ enum Cmd {
         #[arg(long)]
         password: Option<String>,
         /// Add preset local account to Administrators (default: true).
-        #[arg(long, default_value_t = true)]
+        #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         admin: bool,
+        /// Require a new password at first login.
+        #[arg(long)]
+        force_password_change: bool,
         /// Image size in MiB (default: 24576 = 24 GiB).
         #[arg(long, default_value_t = windows::DEFAULT_IMAGE_SIZE_MIB)]
         size_mib: u64,
@@ -841,6 +844,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             full_name,
             password,
             admin,
+            force_password_change,
             size_mib,
             work,
             in_userns,
@@ -883,6 +887,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 full_name,
                 password: password.unwrap_or_default(),
                 admin,
+                force_password_change,
             });
             let req = WindowsBuild {
                 iso,
