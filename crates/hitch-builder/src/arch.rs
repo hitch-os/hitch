@@ -147,6 +147,7 @@ impl ArchProfile {
             "sudo",
             "openssh",
             "dosfstools",
+            "efibootmgr",
             "e2fsprogs",
             "parted",
             "nano",

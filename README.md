@@ -18,7 +18,7 @@
 Unlike live-USB tools, Hitch makes a real install: updates, apps and files stay,
 and a portable drive boots on any UEFI PC.
 
-> **Status:** [`v0.1.0-rc.6`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.6) is live
+> **Status:** [`v0.1.0-rc.7`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.7) is live
 > as a pre-release for Windows and Linux. Every supported system below passes automated UEFI
 > boot tests (with Secure Boot where the system supports it) on both native Linux and the Windows
 > builder VM.
@@ -26,7 +26,7 @@ and a portable drive boots on any UEFI PC.
 ## Download
 
 Prebuilt packages are published on [GitHub Releases](https://github.com/hitch-os/hitch/releases)
-(latest: [`v0.1.0-rc.6`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.6)) and linked
+(latest: [`v0.1.0-rc.7`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.7)) and linked
 from [hitch-os.github.io](https://hitch-os.github.io):
 
 - **Windows (x64):** `Setup.exe` installer or portable `.zip` — both bundle QEMU and the Linux
