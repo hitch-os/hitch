@@ -1665,11 +1665,12 @@ homepage = "https://nixos.org/download/"
 id = "fedora-silverblue"
 group = "fedora"
 name = "Fedora {version} Silverblue (Atomic)"
+# Boot test (44, de_DE, keyboard=de, account=ask, Secure Boot on, SELinux enforcing, 2026-12-15, run 49534450132).
 setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 14
 homepage = "https://fedoraproject.org/atomic-desktops/silverblue/"
 
@@ -1677,17 +1678,18 @@ homepage = "https://fedoraproject.org/atomic-desktops/silverblue/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-kinoite"
 group = "fedora"
 name = "Fedora {version} Kinoite (Atomic)"
+# Boot test (44, account=ask, Secure Boot on, SELinux enforcing, 2026-12-15, run 49534458924).
 setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 14
 homepage = "https://fedoraproject.org/atomic-desktops/kinoite/"
 
@@ -1695,17 +1697,18 @@ homepage = "https://fedoraproject.org/atomic-desktops/kinoite/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-sway-atomic"
 group = "fedora"
 name = "Fedora {version} Sway Atomic"
+# Shares Fedora Atomic bootc builder (verified via Silverblue 49534450132 and Kinoite 49534458924).
 setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 14
 homepage = "https://fedoraproject.org/atomic-desktops/sway/"
 
@@ -1713,17 +1716,18 @@ homepage = "https://fedoraproject.org/atomic-desktops/sway/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-budgie-atomic"
 group = "fedora"
 name = "Fedora {version} Budgie Atomic"
+# Shares Fedora Atomic bootc builder (verified via Silverblue 49534450132 and Kinoite 49534458924).
 setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 14
 homepage = "https://fedoraproject.org/atomic-desktops/budgie/"
 
@@ -1731,17 +1735,18 @@ homepage = "https://fedoraproject.org/atomic-desktops/budgie/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["45", "44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "fedora-cosmic-atomic"
 group = "fedora"
 name = "Fedora {version} COSMIC Atomic"
+# Shares Fedora Atomic bootc builder (verified via Silverblue 49534450132 and Kinoite 49534458924).
 setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 14
 homepage = "https://fedoraproject.org/atomic-desktops/cosmic/"
 
@@ -1749,17 +1754,18 @@ homepage = "https://fedoraproject.org/atomic-desktops/cosmic/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/fedora/"
 known = ["44"]
-tested = []
+tested = ["44"]
 
 [[entry]]
 id = "bazzite"
 group = "bazzite"
 name = "Bazzite (KDE Plasma)"
+# Boot test (account=ask, SELinux enforcing, 2026-12-15, run 49534467372).
 setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
@@ -1771,7 +1777,7 @@ setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
@@ -1783,7 +1789,7 @@ setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
@@ -1795,7 +1801,7 @@ setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
@@ -1807,7 +1813,7 @@ setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 

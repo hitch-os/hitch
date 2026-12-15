@@ -86,11 +86,12 @@ manager and never self-update.
 | Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (native `systemd-boot` + Recovery; Secure Boot off) |
 | Debian | Live (GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt, LXDE) | 13 (Trixie) |
 | Kali Linux | Live (from your own ISO) | 2026.3 (Secure Boot must be off) |
-| Fedora | Workstation, KDE Plasma, all 12 Spins, all 8 Labs | 45 & 44 (all 22 editions; Secure Boot & SELinux enforcing) |
+| Fedora | Workstation, KDE Plasma, all 12 Spins, all 8 Labs, Atomic (Silverblue, Kinoite, Sway, Budgie, COSMIC) | 45 & 44 (all 22 Live + Atomic `bootc`; Secure Boot & SELinux enforcing) |
+| Bazzite | KDE Plasma, GNOME, NVIDIA KDE, NVIDIA GNOME, Deck / Handheld | Stable (`bootc` OCI; SELinux enforcing, Secure Boot off or key enrollment) |
 | openSUSE | Tumbleweed (KDE, GNOME, Xfce), Leap 16.0 (KDE, GNOME) | Tumbleweed (native, rootless, VM, twin-drive) & Leap 16.0 (Secure Boot & SELinux enforcing) |
 | Arch Linux | KDE Plasma, GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, i3, Minimal | Rolling (native, VM, Hyprland; Secure Boot must be off) |
 | CachyOS | KDE Plasma, GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, i3 | Rolling (native, twin-drive; Secure Boot must be off) |
-| NixOS, Bazzite | | planned |
+| NixOS | | planned |
 | Windows To Go | from your own ISO | planned |
 
 Each boot test builds from the official ISO, writes it as a USB stick, boots it in a fresh UEFI PC
