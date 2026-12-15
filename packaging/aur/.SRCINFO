@@ -1,0 +1,26 @@
+pkgbase = hitch-bin
+	pkgdesc = Install full, persistent Linux systems and Windows To Go onto USB or secondary drives
+	pkgver = 0.1.0rc6
+	pkgrel = 1
+	url = https://hitch-os.github.io
+	arch = x86_64
+	license = GPL-3.0-or-later
+	depends = udisks2
+	depends = polkit
+	depends = gptfdisk
+	depends = dosfstools
+	depends = e2fsprogs
+	depends = squashfs-tools
+	depends = erofs-utils
+	depends = zstd
+	optdepends = podman: build Fedora Atomic, Bazzite, and NixOS drives
+	optdepends = wimlib: build Windows To Go drives on Linux
+	optdepends = ntfs-3g: mount NTFS partitions for Windows To Go
+	optdepends = hivex: set Windows To Go registry keys on Linux
+	optdepends = efibootmgr: register UEFI boot menu entries in This PC only mode
+	provides = hitch
+	conflicts = hitch
+	source = hitch-linux-x86_64-0.1.0rc6.tar.gz::https://github.com/hitch-os/hitch/releases/download/v0.1.0-rc.6/hitch-linux-x86_64.tar.gz
+	sha256sums = 639edb71b3e3c72cb659c26dc753916f1775725ffc8cd8676eda87f0b9439281
+
+pkgname = hitch-bin

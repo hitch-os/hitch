@@ -1,32 +1,39 @@
-# Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
+# Maintainer: Hitch OS <https://github.com/hitch-os/hitch>
 pkgname=hitch-bin
-pkgver=0.1.0rc5
-_tag=v0.1.0-rc.5
+pkgver=0.1.0rc6
+_tag=v0.1.0-rc.6
 pkgrel=1
-pkgdesc="Install full, persistent Linux systems onto USB drives"
+pkgdesc="Install full, persistent Linux systems and Windows To Go onto USB or secondary drives"
 arch=('x86_64')
-url="https://github.com/hitch-os/hitch"
-license=('Apache-2.0')
-depends=('gptfdisk' 'dosfstools' 'e2fsprogs' 'squashfs-tools' 'zstd' 'xz' 'shadow' 'util-linux' 'libxkbcommon' 'libxkbcommon-x11' 'fontconfig')
+url="https://hitch-os.github.io"
+license=('GPL-3.0-or-later')
+depends=('udisks2' 'polkit' 'gptfdisk' 'dosfstools' 'e2fsprogs' 'squashfs-tools' 'erofs-utils' 'zstd')
 optdepends=(
-  'udisks2: write drives without root via polkit'
-  'polkit: graphical permission prompt when writing drives'
-  'podman: build Fedora Atomic and Bazzite bootc images'
+    'podman: build Fedora Atomic, Bazzite, and NixOS drives'
+    'wimlib: build Windows To Go drives on Linux'
+    'ntfs-3g: mount NTFS partitions for Windows To Go'
+    'hivex: set Windows To Go registry keys on Linux'
+    'efibootmgr: register UEFI boot menu entries in This PC only mode'
 )
 provides=('hitch')
 conflicts=('hitch')
-source=("${pkgname}-${pkgver}.tar.gz::https://github.com/hitch-os/hitch/releases/download/${_tag}/hitch-linux-x86_64.tar.gz")
-sha256sums=('SKIP')
+source=(
+    "hitch-linux-x86_64-${pkgver}.tar.gz::https://github.com/hitch-os/hitch/releases/download/${_tag}/hitch-linux-x86_64.tar.gz"
+)
+sha256sums=('639edb71b3e3c72cb659c26dc753916f1775725ffc8cd8676eda87f0b9439281')
 
 package() {
-  cd "${srcdir}/hitch-linux-x86_64"
-  install -Dm755 hitch-os     "${pkgdir}/usr/bin/hitch-os"
-  install -Dm755 hitch-build  "${pkgdir}/usr/bin/hitch-build"
-  install -Dm755 hitch-helper "${pkgdir}/usr/bin/hitch-helper"
-  install -Dm755 hitch-setup  "${pkgdir}/usr/bin/hitch-setup"
-  install -Dm644 share/applications/hitch-os.desktop "${pkgdir}/usr/share/applications/hitch-os.desktop"
-  install -d "${pkgdir}/usr/share/icons"
-  cp -r share/icons/hicolor "${pkgdir}/usr/share/icons/"
-  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
-  install -Dm644 NOTICE  "${pkgdir}/usr/share/licenses/${pkgname}/NOTICE"
+    cd "$srcdir"
+    install -Dm755 hitch-os "$pkgdir/usr/bin/hitch-os"
+    install -Dm755 hitch-build "$pkgdir/usr/bin/hitch-build"
+    install -Dm755 hitch-helper "$pkgdir/usr/bin/hitch-helper"
+    if [ -f hitch-setup ]; then
+        install -Dm755 hitch-setup "$pkgdir/usr/bin/hitch-setup"
+    fi
+    if [ -f hitch-os.desktop ]; then
+        install -Dm644 hitch-os.desktop "$pkgdir/usr/share/applications/hitch-os.desktop"
+    fi
+    if [ -f hitch-icon.svg ]; then
+        install -Dm644 hitch-icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/hitch-os.svg"
+    fi
 }

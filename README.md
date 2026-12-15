@@ -26,13 +26,13 @@ and a portable drive boots on any UEFI PC.
 ## Download
 
 Prebuilt packages are published on [GitHub Releases](https://github.com/hitch-os/hitch/releases)
-(latest: [`v0.1.0-rc.5`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.5)) and linked
+(latest: [`v0.1.0-rc.6`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.6)) and linked
 from [hitch-os.github.io](https://hitch-os.github.io):
 
 - **Windows (x64):** `Setup.exe` installer or portable `.zip` — both bundle QEMU and the Linux
   builder VM (uses WHPX hardware acceleration when available, with software fallback; no WSL2
-  needed).
-- **Linux (x86_64):** `AppImage`, `.deb`, `.rpm`, or `.tar.gz`, or install via the official APT / DNF repositories for automatic updates:
+  needed). Ready-to-submit `winget` manifests live in [`packaging/winget/`](packaging/winget/).
+- **Linux (x86_64):** `AppImage`, `.deb`, `.rpm`, or `.tar.gz`, or install via the official APT / DNF / Zypper repositories (or AUR `PKGBUILD` in [`packaging/aur/`](packaging/aur/)) for automatic updates:
 
   **Debian / Ubuntu / Mint / Zorin / Pop!\_OS / LMDE / Kali (`apt`):**
   ```bash
@@ -41,11 +41,21 @@ from [hitch-os.github.io](https://hitch-os.github.io):
   sudo apt update && sudo apt install hitch
   ```
 
-  **Fedora / openSUSE (`dnf`):**
+  **Fedora (`dnf`):**
   ```bash
   sudo curl -fsSL https://hitch-os.github.io/hitch/rpm/hitch.repo -o /etc/yum.repos.d/hitch.repo
   sudo dnf install hitch
   ```
+
+  **openSUSE (`zypper`):**
+  ```bash
+  sudo zypper addrepo --refresh https://hitch-os.github.io/hitch/rpm/hitch.repo
+  sudo zypper --gpg-auto-import-keys refresh
+  sudo zypper install hitch
+  ```
+
+  **Arch Linux / CachyOS (AUR):**
+  `packaging/aur/PKGBUILD` (`hitch-bin`, ready to publish to AUR).
 
 Every release includes `SHA256SUMS`.
 
