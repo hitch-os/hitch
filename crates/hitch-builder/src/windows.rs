@@ -66,6 +66,9 @@ pub struct WindowsBuild {
     pub timezone: Option<String>,
     /// `Some(...)` skips OOBE and pre-creates the account; `None` keeps OOBE with `BypassNRO=1`.
     pub preset_account: Option<PresetAccount>,
+    /// When true ("This PC only"), skips `PortableOperatingSystem=1` so Windows Update allows
+    /// major in-place feature upgrades (e.g. 23H2 -> 24H2).
+    pub this_pc: bool,
     /// Image size in MiB (defaults to `DEFAULT_IMAGE_SIZE_MIB`).
     pub size_mib: u64,
 }
@@ -332,23 +335,25 @@ fn build_on_windows(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
         &format!("/ApplyDir:{win_letter}:\\"),
     ]))?;
 
-    // 4. Configuring Windows To Go (PortableOperatingSystem + unattend.xml)
+    // 4. Configuring Windows To Go (PortableOperatingSystem unless This-PC mode + unattend.xml)
     cx.next_step();
-    let sys_hive = format!("{win_letter}:\\Windows\\System32\\config\\SYSTEM");
-    cx.run(Cmd::new("reg").args(["load", "HKLM\\HITCH_WTG_SYS", &sys_hive]))?;
-    let reg_res = cx.run(Cmd::new("reg").args([
-        "add",
-        "HKLM\\HITCH_WTG_SYS\\ControlSet001\\Control",
-        "/v",
-        "PortableOperatingSystem",
-        "/t",
-        "REG_DWORD",
-        "/d",
-        "1",
-        "/f",
-    ]));
-    let _ = cx.run(Cmd::new("reg").args(["unload", "HKLM\\HITCH_WTG_SYS"]));
-    reg_res?;
+    if !req.this_pc {
+        let sys_hive = format!("{win_letter}:\\Windows\\System32\\config\\SYSTEM");
+        cx.run(Cmd::new("reg").args(["load", "HKLM\\HITCH_WTG_SYS", &sys_hive]))?;
+        let reg_res = cx.run(Cmd::new("reg").args([
+            "add",
+            "HKLM\\HITCH_WTG_SYS\\ControlSet001\\Control",
+            "/v",
+            "PortableOperatingSystem",
+            "/t",
+            "REG_DWORD",
+            "/d",
+            "1",
+            "/f",
+        ]));
+        let _ = cx.run(Cmd::new("reg").args(["unload", "HKLM\\HITCH_WTG_SYS"]));
+        reg_res?;
+    }
 
     let panther = PathBuf::from(format!("{win_letter}:\\Windows\\Panther"));
     cx.host.create_dir_all(&panther)?;
@@ -356,7 +361,7 @@ fn build_on_windows(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
     cx.host
         .write_file(&panther.join("unattend.xml"), &xml, 0o644)?;
 
-    // 5. Installing UEFI bootloader (Microsoft-signed, Secure Boot on)
+    // 5. Installing UEFI bootloader (Microsoft-signed, Secure Boot on; /d keeps current default OS)
     cx.next_step();
     cx.run(Cmd::new("bcdboot").args([
         &format!("{win_letter}:\\Windows"),
@@ -364,6 +369,7 @@ fn build_on_windows(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
         &format!("{esp_letter}:"),
         "/f",
         "UEFI",
+        "/d",
     ]))?;
 
     // 6. Finishing the disk image: detach VHD (or unassign letters on direct drive)
@@ -476,10 +482,10 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
     cx.host
         .write_file(&panther.join("unattend.xml"), &xml, 0o644)?;
 
-    // Set PortableOperatingSystem = 1 in offline SYSTEM hive if hivexregedit is available
+    // Set PortableOperatingSystem = 1 in offline SYSTEM hive unless "This PC only" mode is chosen
     // (unattend.xml also reinforces it during the specialize pass).
     let sys_hive = win_mnt.join("Windows/System32/config/SYSTEM");
-    if cx.host.exists(&sys_hive) {
+    if !req.this_pc && cx.host.exists(&sys_hive) {
         let reg_patch = req.work.join("wtg.reg");
         cx.host.write_file(
             &reg_patch,
@@ -722,6 +728,17 @@ pub fn unattend_xml(req: &WindowsBuild) -> String {
         }
     };
 
+    let portable_cmd = if req.this_pc {
+        String::new()
+    } else {
+        "\
+        <RunSynchronousCommand wcm:action=\"add\">\n\
+          <Order>1</Order>\n\
+          <Path>reg add HKLM\\SYSTEM\\CurrentControlSet\\Control /v PortableOperatingSystem /t REG_DWORD /d 1 /f</Path>\n\
+        </RunSynchronousCommand>\n"
+            .to_string()
+    };
+
     format!(
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
 <unattend xmlns=\"urn:schemas-microsoft-com:unattend\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\">\n\
@@ -737,10 +754,7 @@ pub fn unattend_xml(req: &WindowsBuild) -> String {
     </component>\n\
     <component name=\"Microsoft-Windows-Deployment\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\">\n\
       <RunSynchronous>\n\
-        <RunSynchronousCommand wcm:action=\"add\">\n\
-          <Order>1</Order>\n\
-          <Path>reg add HKLM\\SYSTEM\\CurrentControlSet\\Control /v PortableOperatingSystem /t REG_DWORD /d 1 /f</Path>\n\
-        </RunSynchronousCommand>\n\
+{portable_cmd}\
         <RunSynchronousCommand wcm:action=\"add\">\n\
           <Order>2</Order>\n\
           <Path>reg add HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path>\n\
@@ -850,6 +864,7 @@ Description : Windows 11 Pro
             hostname: Some("lab-win-1".into()),
             timezone: None,
             preset_account: None,
+            this_pc: false,
             size_mib: DEFAULT_IMAGE_SIZE_MIB,
         };
         let ask_xml = unattend_xml(&base);

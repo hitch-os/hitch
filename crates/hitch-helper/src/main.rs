@@ -64,6 +64,9 @@ enum Cmd {
         /// DRIVE=FILE: put FILE on that drive as hitch/firstboot.conf. Repeat per drive.
         #[arg(long = "firstboot")]
         firstboot: Vec<String>,
+        /// Optional UEFI firmware boot-menu label ("This PC only" mode).
+        #[arg(long)]
+        boot_label: Option<String>,
     },
     /// Do the after-write steps (new GUIDs, firstboot.conf) on an image file or a directly-written
     /// drive target.
@@ -74,6 +77,9 @@ enum Cmd {
         target: Option<String>,
         #[arg(long)]
         firstboot: Option<PathBuf>,
+        /// Optional UEFI firmware boot-menu label ("This PC only" mode).
+        #[arg(long)]
+        boot_label: Option<String>,
     },
 }
 
@@ -129,6 +135,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             targets,
             verify,
             firstboot,
+            boot_label,
         } => {
             #[cfg(target_os = "linux")]
             if !linux::is_root()
@@ -168,7 +175,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
                         loop {
                             let next = queue.lock().unwrap().next();
                             let Some(d) = next else { break };
-                            if let Err(err) = write_one(d, &image, verify, confs.get(&d.id.0)) {
+                            if let Err(err) = write_one(
+                                d,
+                                &image,
+                                verify,
+                                confs.get(&d.id.0),
+                                boot_label.as_deref(),
+                            ) {
                                 failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 emit(HelperEvent::Error {
                                     target: Some(d.id.0.clone()),
@@ -188,6 +201,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             image_file,
             target,
             firstboot,
+            boot_label,
         } => {
             let conf = firstboot.as_deref().map(read_conf).transpose()?;
             if let Some(image_file) = image_file {
@@ -220,6 +234,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     p
                 };
                 reread_partitions(d);
+                if let Some(label) = boot_label.as_deref() {
+                    register_uefi_boot_entry(d, label);
+                }
                 emit_personalized(&d.id.0, p);
                 Ok(ExitCode::SUCCESS)
             } else {
@@ -234,7 +251,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
 const MAX_PARALLEL: usize = 8;
 
 /// Lock, write, verify and personalize one drive, then report it.
-fn write_one(d: &Drive, image: &Path, verify: bool, conf: Option<&FirstbootConf>) -> Result<()> {
+fn write_one(
+    d: &Drive,
+    image: &Path,
+    verify: bool,
+    conf: Option<&FirstbootConf>,
+    boot_label: Option<&str>,
+) -> Result<()> {
     let p = {
         #[cfg(target_os = "linux")]
         let dev = if !linux::is_root() {
@@ -262,8 +285,80 @@ fn write_one(d: &Drive, image: &Path, verify: bool, conf: Option<&FirstbootConf>
         p
     }; // the device is closed and the volumes unlocked here
     reread_partitions(d);
+    if let Some(label) = boot_label {
+        register_uefi_boot_entry(d, label);
+    }
     emit_personalized(&d.id.0, p);
     Ok(())
+}
+
+/// Best-effort UEFI firmware NVRAM boot-menu entry ("This PC only" mode).
+/// Adds the drive's EFI fallback loader (`\EFI\BOOT\BOOTX64.EFI`) to the motherboard's boot
+/// menu without replacing the host PC's default OS or touching the host's EFI partition.
+fn register_uefi_boot_entry(d: &Drive, raw_label: &str) {
+    let label: String = raw_label
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '(' | ')'))
+        .take(48)
+        .collect();
+    let label = label.trim();
+    if label.is_empty() {
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if !Path::new("/sys/firmware/efi").exists() {
+            return;
+        }
+        let _ = std::process::Command::new("efibootmgr")
+            .args([
+                "--create-only",
+                "--disk",
+                &d.id.0,
+                "--part",
+                "1",
+                "--label",
+                label,
+                "--loader",
+                r"\EFI\BOOT\BOOTX64.EFI",
+            ])
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let lower = d.id.0.to_ascii_lowercase();
+        let Some(disk_num) = lower
+            .strip_prefix(r"\\.\physicaldrive")
+            .and_then(|s| s.parse::<u32>().ok())
+        else {
+            return;
+        };
+        let escaped_label = label.replace('\'', "''");
+        let ps = format!(
+            "$ErrorActionPreference = 'Stop'; \
+             $part = Get-Partition -DiskNumber {disk_num} -PartitionNumber 1; \
+             $used = (Get-PSDrive -PSProvider FileSystem).Name; \
+             $letter = ([char[]]([char]'Z'..[char]'K') | Where-Object {{ $used -notcontains $_ }} | Select-Object -First 1); \
+             if (-not $letter) {{ exit 0 }}; \
+             $part | Add-PartitionAccessPath -AccessPath \"${{letter}}:\\\"; \
+             try {{ \
+               $out = (bcdedit /copy '{{bootmgr}}' /d '{escaped_label}') -join ' '; \
+               if ($out -match '\\{{[0-9a-fA-F-]+\\}}') {{ \
+                 $id = $Matches[0]; \
+                 bcdedit /set $id device \"partition=${{letter}}:\" | Out-Null; \
+                 bcdedit /set $id path '\\EFI\\BOOT\\BOOTX64.EFI' | Out-Null; \
+                 bcdedit /set '{{fwbootmgr}}' displayorder $id /addlast | Out-Null; \
+               }} \
+             }} finally {{ \
+               $part | Remove-PartitionAccessPath -AccessPath \"${{letter}}:\\\" -ErrorAction SilentlyContinue \
+             }}"
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &ps])
+            .status();
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = (d, label);
 }
 
 fn emit_personalized(target: &str, p: personalize::Personalized) {

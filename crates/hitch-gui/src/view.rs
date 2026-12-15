@@ -463,8 +463,42 @@ fn system(app: &App) -> E<'_> {
         Some(e) => (w.editions_in_group(e), w.releases_of(e)),
         None => (Vec::new(), Vec::new()),
     };
-    let several = editions.len() > 1 || releases.len() > 1;
-    let (chosen, chosen_width): (E<'_>, Length) = if several {
+    let win_multi = w
+        .picked_entry()
+        .is_some_and(|e| e.family == hitch_core::catalog::Family::Windows)
+        && w.windows_editions.len() > 1;
+    let several = editions.len() > 1 || releases.len() > 1 || win_multi;
+    let (chosen, chosen_width): (E<'_>, Length) = if win_multi {
+        #[derive(Clone, PartialEq, Eq)]
+        struct WinEd {
+            index: u32,
+            name: String,
+        }
+        impl std::fmt::Display for WinEd {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.name)
+            }
+        }
+        let items: Vec<WinEd> = w
+            .windows_editions
+            .iter()
+            .map(|e| WinEd {
+                index: e.index,
+                name: e.name.clone(),
+            })
+            .collect();
+        let current = w
+            .windows_edition
+            .and_then(|idx| items.iter().find(|i| i.index == idx).cloned())
+            .or_else(|| items.first().cloned());
+        let p: E<'_> =
+            crate::picker::picker(items, current, |e| Message::PickWindowsEdition(e.index))
+                .width(240.0)
+                .padding([7, 12])
+                .text_size(14.0)
+                .into();
+        (p, Length::Shrink)
+    } else if several {
         let mut pickers = Row::new().spacing(8);
         if editions.len() > 1 {
             let items = editions
@@ -960,7 +994,13 @@ fn options(app: &App) -> E<'_> {
         ),
         option_box(
             "This PC only",
-            "Also adds it to this PC's boot menu.",
+            if w.picked_entry()
+                .is_some_and(|e| e.family == hitch_core::catalog::Family::Windows)
+            {
+                "Adds to this PC's boot menu and enables major Windows upgrades."
+            } else {
+                "Also adds it to this PC's boot menu."
+            },
             w.mode == InstallMode::ThisPc,
             Message::Mode(InstallMode::ThisPc)
         ),

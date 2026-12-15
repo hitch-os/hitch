@@ -109,6 +109,10 @@ pub struct Wizard {
     pub work_free: Option<u64>,
     /// Write straight to the target drive without a temporary image (when supported).
     pub direct_to_drive: bool,
+    /// Editions read from the selected Windows ISO's `install.wim` / `install.esd`.
+    pub windows_editions: Vec<hitch_core::wim::WimEdition>,
+    /// Selected 1-based Windows WIM/ESD edition index.
+    pub windows_edition: Option<u32>,
     /// Show per-drive passwords in the clear (after generating them, to hand them out).
     pub show_passwords: bool,
     /// The system's language and keyboard.
@@ -222,6 +226,8 @@ impl Wizard {
             backed_up: false,
             work_free: None,
             direct_to_drive: true,
+            windows_editions: Vec::new(),
+            windows_edition: None,
             show_passwords: false,
             language: hitch_core::lang::LANGUAGES[0],
             timezone: "UTC",

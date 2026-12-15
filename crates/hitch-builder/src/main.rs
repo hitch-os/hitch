@@ -248,6 +248,9 @@ enum Cmd {
         /// Require a new password at first login.
         #[arg(long)]
         force_password_change: bool,
+        /// "This PC only" mode: omit PortableOperatingSystem=1 so major Windows upgrades work.
+        #[arg(long)]
+        this_pc: bool,
         /// Image size in MiB (default: 24576 = 24 GiB).
         #[arg(long, default_value_t = windows::DEFAULT_IMAGE_SIZE_MIB)]
         size_mib: u64,
@@ -845,6 +848,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             password,
             admin,
             force_password_change,
+            this_pc,
             size_mib,
             work,
             in_userns,
@@ -898,6 +902,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 hostname,
                 timezone,
                 preset_account,
+                this_pc,
                 size_mib,
             };
             let mut host = hitch_builder::host::System;

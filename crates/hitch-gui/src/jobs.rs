@@ -40,6 +40,12 @@ pub struct Job {
     pub keyboard: &'static str,
     /// Write straight to the target drive instead of building a temporary image first.
     pub direct_to_drive: bool,
+    /// Optional UEFI firmware boot-menu label when "This PC only" mode is selected.
+    pub boot_label: Option<String>,
+    /// True when "This PC only" mode is selected (allows major Windows feature upgrades).
+    pub this_pc: bool,
+    /// Optional 1-based WIM/ESD edition index for Windows To Go.
+    pub windows_edition_index: Option<u32>,
     /// Optional computer name for Windows To Go.
     pub windows_hostname: Option<String>,
     /// Optional preset account for Windows To Go (when None, Windows OOBE runs on first boot).
@@ -175,13 +181,16 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         if job.family != Family::Windows {
             let conf_path = job.work.join("firstboot-1.conf");
             write_private(&conf_path, conf)?;
-            let args = vec![
+            let mut args = vec![
                 "personalize".to_string(),
                 "--target".into(),
                 target.clone(),
                 "--firstboot".into(),
                 conf_path.display().to_string(),
             ];
+            if let Some(label) = &job.boot_label {
+                args.extend(["--boot-label".into(), label.clone()]);
+            }
             let r = run_tool(&tool("hitch-helper"), &args, true, tx, |line| {
                 HelperEvent::from_line(line).ok().map(Event::Helper)
             })
@@ -357,6 +366,12 @@ async fn build_image(
             "--lang".into(),
             job.language.locale.into(),
         ]);
+        if let Some(idx) = job.windows_edition_index {
+            build.extend(["--edition-index".into(), idx.to_string()]);
+        }
+        if job.this_pc {
+            build.push("--this-pc".into());
+        }
         if let Some(h) = &job.windows_hostname {
             build.extend(["--hostname".into(), h.clone()]);
         }
@@ -428,6 +443,9 @@ async fn write_drives(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> 
         image.display().to_string(),
         "--verify".into(),
     ];
+    if let Some(label) = &job.boot_label {
+        write.extend(["--boot-label".into(), label.clone()]);
+    }
     for (i, (target, conf)) in job.targets.iter().enumerate() {
         let path = job.work.join(format!("firstboot-{}.conf", i + 1));
         write_private(&path, conf)?;

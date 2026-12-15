@@ -63,6 +63,8 @@ pub enum Message {
     ChooseIso,
     IsoChosen(Option<PathBuf>),
     FileDropped(PathBuf),
+    WindowsEditions(Vec<hitch_core::wim::WimEdition>),
+    PickWindowsEdition(u32),
     RefreshDrives,
     Drives(Result<Vec<hitch_core::Drive>, String>),
     WorkFree(Option<u64>),
@@ -203,7 +205,25 @@ impl App {
         match message {
             Message::Tab(t) => w.tab = t,
             Message::Search(s) => w.search = s,
-            Message::Pick(id) => w.pick(&id),
+            Message::Pick(id) => {
+                w.pick(&id);
+                if w.picked_entry()
+                    .is_some_and(|e| e.family == hitch_core::catalog::Family::Windows)
+                    && let Source::Iso(Some(p)) = &w.source
+                {
+                    let p = PathBuf::from(p);
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                hitch_core::wim::list_iso_editions(&p)
+                            })
+                            .await
+                            .unwrap_or_default()
+                        },
+                        Message::WindowsEditions,
+                    );
+                }
+            }
             Message::UseDownload => {
                 if w.can_download() {
                     w.source = Source::Download;
@@ -228,9 +248,33 @@ impl App {
             Message::IsoChosen(Some(p)) | Message::FileDropped(p)
                 if w.screen == Screen::System && is_iso(&p) =>
             {
+                let iso_path = p.clone();
                 w.use_iso(p);
+                w.windows_editions.clear();
+                w.windows_edition = None;
+                if w.picked_entry()
+                    .is_some_and(|e| e.family == hitch_core::catalog::Family::Windows)
+                {
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                hitch_core::wim::list_iso_editions(&iso_path)
+                            })
+                            .await
+                            .unwrap_or_default()
+                        },
+                        Message::WindowsEditions,
+                    );
+                }
             }
             Message::IsoChosen(_) | Message::FileDropped(_) => {}
+            Message::WindowsEditions(editions) => {
+                w.windows_edition = hitch_core::wim::default_edition(&editions);
+                w.windows_editions = editions;
+            }
+            Message::PickWindowsEdition(idx) => {
+                w.windows_edition = Some(idx);
+            }
             Message::RefreshDrives => {
                 if !self.listing {
                     self.listing = true;
@@ -513,6 +557,8 @@ impl App {
         } else {
             None
         };
+        let this_pc = self.wizard.mode == hitch_core::InstallMode::ThisPc;
+        let boot_label = this_pc.then(|| format!("{} (Hitch)", entry.name));
         let job = jobs::Job {
             demo: self.demo,
             family: entry.family,
@@ -524,6 +570,9 @@ impl App {
             language: self.wizard.language,
             keyboard: self.wizard.keyboard().layouts,
             direct_to_drive: self.wizard.direct_to_drive(),
+            boot_label,
+            this_pc,
+            windows_edition_index: self.wizard.windows_edition,
             windows_hostname: self.wizard.hostname_for(1),
             windows_account,
         };
