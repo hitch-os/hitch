@@ -345,19 +345,30 @@ fn build_rootless(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
     // 1. Reading the ISO
     cx.next_step();
     let layers = cx.host.extract_iso(&req.iso, &iso_dir)?;
-    let sq_layer = layers
+    let (sq_path, sq_offset) = if let Some(sq_layer) = layers
         .iter()
         .find(|l| l.path.eq_ignore_ascii_case("LiveOS/squashfs.img"))
-        .ok_or_else(|| anyhow!("ISO does not contain LiveOS/squashfs.img"))?;
-    let offset = sq_layer
-        .offset
-        .ok_or_else(|| anyhow!("LiveOS/squashfs.img has multiple extents"))?;
+    {
+        let offset = sq_layer
+            .offset
+            .ok_or_else(|| anyhow!("LiveOS/squashfs.img has multiple extents"))?;
+        (req.iso.clone(), Some(offset))
+    } else {
+        let extracted = iso_dir.join("LiveOS/squashfs.img");
+        if !cx.host.exists(&extracted) {
+            bail!("ISO does not contain LiveOS/squashfs.img");
+        }
+        (extracted, None)
+    };
 
     // 2. Opening the system image
     cx.next_step();
     cx.host.create_dir_all(&root)?;
-    let off_s = offset.to_string();
-    let listing = cx.run(Cmd::new("unsquashfs").args(["-lln", "-o", &off_s, &s(&req.iso)]))?;
+    let mut list_cmd = Cmd::new("unsquashfs").arg("-lln");
+    if let Some(off) = sq_offset {
+        list_cmd = list_cmd.args(["-o", &off.to_string()]);
+    }
+    let listing = cx.run(list_cmd.arg(s(&sq_path)))?;
     let special = rootless::special_files(&listing);
     let excl_file = req.work.join("excludes");
     let mut cmd = Cmd::new("unsquashfs").args([
@@ -365,11 +376,12 @@ fn build_rootless(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
         "-f",
         "-d",
         &s(&root),
-        "-o",
-        &off_s,
         "-xattrs-exclude",
         r"^trusted\.",
     ]);
+    if let Some(off) = sq_offset {
+        cmd = cmd.args(["-o", &off.to_string()]);
+    }
     if !special.is_empty() {
         let mut text = String::new();
         for sp in &special {
@@ -379,7 +391,7 @@ fn build_rootless(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
         cx.host.write_file(&excl_file, &text, 0o644)?;
         cmd = cmd.args(["-exclude-file", &s(&excl_file)]);
     }
-    let r = cx.run(cmd.arg(s(&req.iso)));
+    let r = cx.run(cmd.arg(s(&sq_path)));
     if !special.is_empty() {
         let _ = cx.host.remove_file(&excl_file);
     }
@@ -690,8 +702,8 @@ fn install_bootloader(cx: &mut Ctx, root: &Path, fs_uuid: &str, rootless_mode: b
         .host
         .read_to_string(&grub_cfg_path)?
         .context("grub2-mkconfig did not write /boot/grub2/grub.cfg")?;
-    if !grub_cfg.contains("hitch_root") {
-        bail!("grub2-mkconfig did not include Hitch's root probe in /boot/grub2/grub.cfg");
+    if !grub_cfg.contains("${hitch_root}") {
+        bail!("grub2-mkconfig did not include ${{hitch_root}} in /boot/grub2/grub.cfg");
     }
     let (cleaned, dropped) = togo::drop_root_searches(&grub_cfg);
     if dropped > 0 {
@@ -774,7 +786,7 @@ pub fn opensuse_grub_default(existing: &str, extra_args: &[String]) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    let mut cmdline = String::from("${hitch_root}");
+    let mut cmdline = String::from(r"\${hitch_root}");
     for a in extra_args {
         cmdline.push(' ');
         cmdline.push_str(a);
