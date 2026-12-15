@@ -119,11 +119,14 @@ fn update_banner(app: &App) -> Option<E<'_>> {
         .align_y(Alignment::Center)
         .into(),
     };
+    let card = container(bar)
+        .width(Length::Fill)
+        .padding([10, 16])
+        .style(style::panel);
     Some(
-        container(bar)
+        container(card)
             .width(Length::Fill)
-            .padding([8, 28])
-            .style(style::panel)
+            .padding(Padding::from([0, 28]).top(12))
             .into(),
     )
 }
