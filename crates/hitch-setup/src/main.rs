@@ -128,11 +128,7 @@ fn run() -> anyhow::Result<()> {
                                 state.password.clear();
                                 state.confirm.clear();
                                 state.done = Some(DoneState {
-                                    display_name: if name.is_empty() {
-                                        user.clone()
-                                    } else {
-                                        name
-                                    },
+                                    display_name: if name.is_empty() { user.clone() } else { name },
                                     username: user,
                                 });
                                 draw(&mut pixmap, &fonts, &state, os_name.as_deref());

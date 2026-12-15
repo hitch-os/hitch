@@ -7,9 +7,7 @@ use std::path::Path;
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use anyhow::{Context, Result};
-use tiny_skia::{
-    Color, FillRule, Paint, PathBuilder, Pixmap, Rect as SkRect, Stroke, Transform,
-};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect as SkRect, Stroke, Transform};
 
 use crate::state::{Field, FormState, HitRegions, Rect};
 
@@ -207,7 +205,15 @@ pub fn draw(
     let pill_h = s(24.0);
     let pill_x = x0 + inner_w - pill_w;
     let pill_y = y + (s(22.0) - pill_h) * 0.5;
-    fill_rounded_rect(pixmap, pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, PILL_BG);
+    fill_rounded_rect(
+        pixmap,
+        pill_x,
+        pill_y,
+        pill_w,
+        pill_h,
+        pill_h * 0.5,
+        PILL_BG,
+    );
     draw_text_clipped(
         pixmap,
         &fonts.regular,
@@ -239,7 +245,10 @@ pub fn draw(
             INK,
         );
 
-        let sub = format!("Created account \"{}\". Starting the desktop...", done.username);
+        let sub = format!(
+            "Created account \"{}\". Starting the desktop...",
+            done.username
+        );
         let sw = measure_text(&fonts.regular, &sub, s(13.0));
         draw_text(
             pixmap,
@@ -571,12 +580,9 @@ fn draw_field(
 }
 
 fn fill_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, rgba: [u8; 4]) {
-    let Some(rect) = SkRect::from_xywh(
-        x.round(),
-        y.round(),
-        w.round().max(1.0),
-        h.round().max(1.0),
-    ) else {
+    let Some(rect) =
+        SkRect::from_xywh(x.round(), y.round(), w.round().max(1.0), h.round().max(1.0))
+    else {
         return;
     };
     let mut paint = Paint::default();
@@ -593,14 +599,7 @@ fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia
     pb.line_to(x + w - r, y);
     pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
     pb.line_to(x + w, y + h - r);
-    pb.cubic_to(
-        x + w,
-        y + h - r + k,
-        x + w - r + k,
-        y + h,
-        x + w - r,
-        y + h,
-    );
+    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
     pb.line_to(x + r, y + h);
     pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
     pb.line_to(x, y + r);
@@ -616,7 +615,13 @@ fn fill_rounded_rect(pixmap: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32
     let mut paint = Paint::default();
     paint.set_color(color(rgba));
     paint.anti_alias = true;
-    pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    pixmap.fill_path(
+        &path,
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -653,7 +658,13 @@ fn fill_circle(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, rgba: [u8; 4]) {
     let mut paint = Paint::default();
     paint.set_color(color(rgba));
     paint.anti_alias = true;
-    pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    pixmap.fill_path(
+        &path,
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
 }
 
 fn draw_checkmark(pixmap: &mut Pixmap, cx: f32, cy: f32, r: f32, width: f32, rgba: [u8; 4]) {
@@ -886,10 +897,8 @@ fn draw_text_clipped(
         if pen_x + adv > max_width {
             break;
         }
-        let glyph = id.with_scale_and_position(
-            PxScale::from(px),
-            ab_glyph::point(x + pen_x, baseline_y),
-        );
+        let glyph =
+            id.with_scale_and_position(PxScale::from(px), ab_glyph::point(x + pen_x, baseline_y));
         if let Some(outlined) = font.outline_glyph(glyph) {
             let bounds = outlined.px_bounds();
             let bx = bounds.min.x as i32;
@@ -908,10 +917,8 @@ fn draw_text_clipped(
                 let inv = 1.0 - a;
                 // tiny-skia stores premultiplied RGBA; canvas is opaque (alpha=255).
                 data[idx] = ((rgba[0] as f32) * a + (data[idx] as f32) * inv).round() as u8;
-                data[idx + 1] =
-                    ((rgba[1] as f32) * a + (data[idx + 1] as f32) * inv).round() as u8;
-                data[idx + 2] =
-                    ((rgba[2] as f32) * a + (data[idx + 2] as f32) * inv).round() as u8;
+                data[idx + 1] = ((rgba[1] as f32) * a + (data[idx + 1] as f32) * inv).round() as u8;
+                data[idx + 2] = ((rgba[2] as f32) * a + (data[idx + 2] as f32) * inv).round() as u8;
                 data[idx + 3] = 255;
             });
         }
