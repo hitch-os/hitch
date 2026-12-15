@@ -302,7 +302,7 @@ fn build_native(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
     let esp_mount = root.join("boot/efi");
     cx.host.create_dir_all(&esp_mount)?;
     cx.mount(&[&esp_part], &esp_mount)?;
-    mount_api(cx, &root)?;
+    mount_api(cx, &root, false)?;
 
     // 5..9: Shared chroot configuration
     configure_system(req, cx, &root, &fs_uuid, false)?;
@@ -407,7 +407,7 @@ fn build_rootless(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
 
     // 4. Preparing chroot
     cx.next_step();
-    mount_api(cx, &root)?;
+    mount_api(cx, &root, true)?;
     let system = read_pretty_name(cx.host, &root);
 
     // 5..9: Shared chroot configuration
@@ -758,11 +758,16 @@ fn install_firstboot(cx: &mut Ctx, root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn mount_api(cx: &mut Ctx, root: &Path) -> Result<()> {
-    cx.mount_api(&["--bind", "/dev"], &root.join("dev"))?;
-    cx.mount_api(&["--bind", "/dev/pts"], &root.join("dev/pts"))?;
+fn mount_api(cx: &mut Ctx, root: &Path, rootless_mode: bool) -> Result<()> {
+    if rootless_mode {
+        cx.mount_api(&["--rbind", "/dev"], &root.join("dev"))?;
+        cx.mount_api(&["--rbind", "/sys"], &root.join("sys"))?;
+    } else {
+        cx.mount_api(&["--bind", "/dev"], &root.join("dev"))?;
+        cx.mount_api(&["--bind", "/dev/pts"], &root.join("dev/pts"))?;
+        cx.mount_api(&["-t", "sysfs", "sysfs"], &root.join("sys"))?;
+    }
     cx.mount_api(&["-t", "proc", "proc"], &root.join("proc"))?;
-    cx.mount_api(&["-t", "sysfs", "sysfs"], &root.join("sys"))?;
     cx.mount_api(&["-t", "tmpfs", "tmpfs"], &root.join("run"))?;
     Ok(())
 }
