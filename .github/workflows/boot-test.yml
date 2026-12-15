@@ -30,6 +30,10 @@ on:
         description: Plug in a second drive written from the same image (two Hitch drives in one PC)
         type: boolean
         default: false
+      direct:
+        description: Write directly onto a block device (/dev/loopN) instead of an image file
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -91,6 +95,7 @@ jobs:
           HITCH_KEYBOARD: ${{ inputs.keyboard }}
           HITCH_ACCOUNT: ${{ inputs.account }}
           HITCH_TWIN: ${{ inputs.twin && 'yes' || 'no' }}
+          HITCH_DIRECT: ${{ inputs.direct && 'yes' || 'no' }}
           GUEST: target/x86_64-unknown-linux-musl/release/hitch-build
         run: >-
           ci/boot-test.sh target/release/hitch-build target/release/hitch-helper

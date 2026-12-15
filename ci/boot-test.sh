@@ -196,6 +196,15 @@ grep -E " \*?$iso\$" SUMS | sha256sum -c -
 fi
 
 # --- 2. Build ----------------------------------------------------------------------------
+direct=${HITCH_DIRECT:-no}
+build_out="os.img"
+direct_loop=""
+if [[ $direct == yes ]]; then
+    say "Preparing 32 GiB loopback block device for direct-to-drive test"
+    truncate -s 32G os.img
+    direct_loop=$(sudo losetup --find --show os.img)
+    build_out="$direct_loop"
+fi
 build_subcmd=ubuntu
 [[ $distro == debian || $distro == kali || $distro == lmde ]] && build_subcmd=debian
 [[ $distro == fedora ]] && build_subcmd=fedora
@@ -215,11 +224,10 @@ if [[ $distro == nixos ]]; then
         gnome|default|"") nix_source="nixos@${ver}" ;;
         *)                nix_source="nixos-${flavour}@${ver}" ;;
     esac
-    say "Building os.img for NixOS ($nix_source)"
-    sudo "$build_bin" nixos --source "$nix_source" --out os.img --force \
+    say "Building $build_out for NixOS ($nix_source)"
+    sudo "$build_bin" nixos --source "$nix_source" --out "$build_out" --force \
         --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
-    sudo chown "$(id -u):$(id -g)" os.img
 elif [[ $distro == fedora-atomic || $distro == bazzite ]]; then
     if [[ $distro == fedora-atomic ]]; then
         ver=${release:-44}
@@ -231,11 +239,10 @@ elif [[ $distro == fedora-atomic || $distro == bazzite ]]; then
             *)              atomic_source="bazzite-${flavour}" ;;
         esac
     fi
-    say "Building os.img from bootc OCI image ($atomic_source)"
-    sudo "$build_bin" atomic --source "$atomic_source" --out os.img --force \
+    say "Building $build_out from bootc OCI image ($atomic_source)"
+    sudo "$build_bin" atomic --source "$atomic_source" --out "$build_out" --force \
         --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
-    sudo chown "$(id -u):$(id -g)" os.img
 elif [[ ${BUILDER:-native} == vm ]]; then
     say "Fetching Alpine's virt ISO for the builder VM"
     alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64
@@ -256,12 +263,15 @@ elif [[ ${BUILDER:-native} == rootless ]]; then
         --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
 else
-    say "Building os.img from $iso ($build_subcmd)"
-    sudo "$build_bin" "$build_subcmd" --iso "$iso" --out os.img --force \
+    say "Building $build_out from $iso ($build_subcmd)"
+    sudo "$build_bin" "$build_subcmd" --iso "$iso" --out "$build_out" --force \
         --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
-    sudo chown "$(id -u):$(id -g)" os.img
 fi
+if [[ -n $direct_loop ]]; then
+    sudo losetup -d "$direct_loop"
+fi
+sudo chown "$(id -u):$(id -g)" os.img
 
 # --- 3. What the writer does to each drive, with the helper's own code -----------------
 say "New GPT GUIDs and a first-boot config (hitch-helper personalize), a bigger drive"
