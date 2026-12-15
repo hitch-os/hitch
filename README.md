@@ -87,7 +87,8 @@ manager and never self-update.
 | Debian | Live (GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt, LXDE) | 13 (Trixie) |
 | Kali Linux | Live (from your own ISO) | 2026.3 (Secure Boot must be off) |
 | Fedora | Workstation, KDE Plasma, all 12 Spins, all 8 Labs | 45 & 44 (all 22 editions; Secure Boot & SELinux enforcing) |
-| openSUSE Tumbleweed, Arch Linux, CachyOS, NixOS, Bazzite | | planned |
+| openSUSE Tumbleweed | KDE Plasma, GNOME, Xfce | Rolling (native, rootless, VM; Secure Boot on) |
+| Arch Linux, CachyOS, NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
 
 Each boot test builds from the official ISO, writes it as a USB stick, boots it in a fresh UEFI PC

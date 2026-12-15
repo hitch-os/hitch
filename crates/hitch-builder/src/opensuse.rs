@@ -656,26 +656,22 @@ fn install_bootloader(cx: &mut Ctx, root: &Path, fs_uuid: &str, rootless_mode: b
     }
 
     let esp_boot = root.join("boot/efi/EFI/BOOT");
-    let esp_suse = root.join("boot/efi/EFI/opensuse");
     cx.host.create_dir_all(&esp_boot)?;
-    cx.host.create_dir_all(&esp_suse)?;
 
-    // openSUSE's signed shim.efi loads `grub.efi` beside it (not grubx64.efi).
+    // Install only on the removable path `EFI/BOOT/` (matching openSUSE's own Live ISO).
+    // openSUSE's signed shim.efi loads `grub.efi` beside it, and omitting `EFI/opensuse/`
+    // prevents signed `grub.efi` from picking another Hitch drive's `EFI/opensuse/grub.cfg`
+    // when two openSUSE Hitch drives are plugged into the same PC.
     cx.run(Cmd::new("cp").args([&s(&shim), &s(&esp_boot.join("BOOTX64.EFI"))]))?;
     cx.run(Cmd::new("cp").args([&s(&grub), &s(&esp_boot.join("grub.efi"))]))?;
-    cx.run(Cmd::new("cp").args([&s(&shim), &s(&esp_suse.join("shim.efi"))]))?;
-    cx.run(Cmd::new("cp").args([&s(&grub), &s(&esp_suse.join("grub.efi"))]))?;
     let mok = efi_src.join("MokManager.efi");
     if cx.host.exists(&mok) {
         cx.run(Cmd::new("cp").args([&s(&mok), &s(&esp_boot.join("MokManager.efi"))]))?;
-        cx.run(Cmd::new("cp").args([&s(&mok), &s(&esp_suse.join("MokManager.efi"))]))?;
     }
 
     let stub = esp_stub_cfg(fs_uuid);
     cx.host
         .write_file(&esp_boot.join("grub.cfg"), &stub, 0o644)?;
-    cx.host
-        .write_file(&esp_suse.join("grub.cfg"), &stub, 0o644)?;
 
     let probe_path = root.join("usr/sbin/grub2-probe");
     let probe_real = root.join("usr/sbin/grub2-probe.hitch-real");
