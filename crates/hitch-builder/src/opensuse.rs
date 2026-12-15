@@ -773,6 +773,7 @@ fn esp_stub_cfg(fs_uuid: &str) -> String {
         "search --no-floppy --fs-uuid --set=root {fs_uuid}\n\
          set prefix=($root)/boot/grub2\n\
          set hitch_root=\"root=UUID={fs_uuid}\"\n\
+         export hitch_root\n\
          configfile $prefix/grub.cfg\n"
     )
 }
