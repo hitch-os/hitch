@@ -90,6 +90,7 @@ with Hitch to the public, check the distribution's trademark policy.
 
 ## Planned features
 
+- **ARM64 (`aarch64`) support:** native ARM64 builds of the Hitch app (Windows on ARM, Linux ARM64) and building portable ARM64 distro drives.
 - **Virtual disk support:** install directly to virtual disk images (`.vhd` / `.vhdx`, `.qcow2`, `.vmdk`, raw `.img`) or clone an existing virtual disk onto physical USB/secondary drives.
 - **Dual / multi-boot installation support:** install alongside an existing OS or place multiple full systems on one drive with a shared boot menu.
 - **Legacy BIOS installation support:** MBR + BIOS boot path alongside UEFI for older hardware.
