@@ -344,6 +344,8 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
         cx.mount(&[&esp_part], &esp_mnt)?;
         let stub = format!(
             "search --no-floppy --fs-uuid --set=root {root_uuid}\n\
+             set boot=$root\n\
+             export boot\n\
              set prefix=($root)/boot/grub2\n\
              set hitch_root=\"root=UUID={root_uuid}\"\n\
              export hitch_root\n\
@@ -360,10 +362,20 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
             .remove_file(&root_mnt.join("boot/grub2/bootuuid.cfg"));
         let grub_cfg_path = root_mnt.join("boot/grub2/grub.cfg");
         if let Some(grub_cfg) = cx.host.read_to_string(&grub_cfg_path)? {
-            let (cleaned, dropped) = togo::drop_root_searches(&grub_cfg);
-            if dropped > 0 {
-                cx.host.write_file(&grub_cfg_path, &cleaned, 0o644)?;
-            }
+            // Strip any hardcoded `search` (by UUID or label `boot`) so GRUB keeps
+            // `$root` and `$boot` as resolved by the drive's own ESP stub.
+            let cleaned: Vec<String> = grub_cfg
+                .lines()
+                .map(|l| {
+                    if l.trim_start().starts_with("search ") {
+                        format!("# hitch: {l}")
+                    } else {
+                        l.to_string()
+                    }
+                })
+                .collect();
+            cx.host
+                .write_file(&grub_cfg_path, &(cleaned.join("\n") + "\n"), 0o644)?;
         }
         // Rewrite hardcoded build root UUID in BLS entries to `PARTLABEL=hitch-root` so
         // per-drive ext4 UUID personalization doesn't break booting.
@@ -391,9 +403,8 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
     if deploy_rel.is_empty() {
         bail!("could not locate OSTree deployment under /ostree/deploy");
     }
-    let stateroot_rel = deploy_rel
-        .split("/deploy/")
-        .next()
+    let (stateroot_rel, _) = deploy_rel
+        .rsplit_once("/deploy/")
         .ok_or_else(|| anyhow!("unexpected OSTree deploy path: {deploy_rel}"))?;
     let deploy_dir = root_mnt.join(&deploy_rel);
     let var_dir = root_mnt.join(stateroot_rel).join("var");
