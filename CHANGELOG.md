@@ -2,6 +2,20 @@
 
 All notable changes to Hitch are documented in this file.
 
+## [0.1.0-rc.5] - 2026-12-15
+
+### Added
+- **Fedora Atomic & Bazzite (`bootc` / OSTree) builder (`atomic`):** builds portable, updatable drives directly from official OCI `bootc` container images via `podman` / `docker` (`bootc install to-disk --via-loopback --generic-image --filesystem ext4 --wipe`):
+  - **Fedora Atomic Desktops:** Silverblue, Kinoite, Sway Atomic, Budgie Atomic, and COSMIC Atomic (44 & 45; **Secure Boot on**, **SELinux enforcing**; Silverblue `de_DE` & Kinoite boot-tested).
+  - **Bazzite:** KDE Plasma, GNOME, NVIDIA KDE, NVIDIA GNOME, and Deck / Handheld (**SELinux enforcing**; Bazzite KDE boot-tested).
+  - First-boot services install into writable `/var/usrlocal/libexec/hitch/` so they survive future `bootc upgrade` updates; `hitch-firstboot` resolves OSTree `composefs`/`overlay` roots via `/sysroot`, and `hitch-account` seeds `nss-altfiles` system groups cleanly.
+- **openSUSE Leap 16.0 (KDE Plasma & GNOME):** added official Leap 16.0 OEM `.raw.xz` support with btrfs subvolume extraction, `jeos-firstboot` removal, and SELinux enforcing labeling. Both KDE (`de_DE`) and GNOME boot-tested with **Secure Boot on**.
+- **More Arch Linux & CachyOS desktops:** added **Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, and i3** alongside KDE Plasma, GNOME, Xfce, and Arch Minimal (Arch Hyprland boot-tested).
+- **Disabled Download button & Get ISO link:** distros that Hitch cannot auto-download now visibly grey out **Download for me** and display a clickable **Get ISO ↗** link to the distro's official download page.
+
+### Fixed
+- **Strict PAM `chpasswd` fallback:** `hitch-account` now falls back to `usermod --password "$(openssl passwd -6 ...)"` when a distro's PAM policy (such as openSUSE Leap 16.0) rejects `chpasswd`.
+
 ## [0.1.0-rc.4] - 2026-12-15
 
 ### Added
