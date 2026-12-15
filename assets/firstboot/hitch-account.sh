@@ -102,21 +102,24 @@ main() {
     if [[ -L /home ]]; then
         mkdir -p "$(readlink -f /home)" 2>/dev/null || true
     fi
-    if ! useradd --create-home --shell /bin/bash ${name:+--comment "$name"} "$user"; then
-        printf '%s\n' "Could not create the account; it will be asked again at the next start."
-        exit 1
-    fi
-    local g
-    for g in sudo wheel adm cdrom dip plugdev lpadmin sambashare; do
-        if getent group "$g" >/dev/null 2>&1; then
-            # On OSTree / bootc systems, system groups live in /usr/lib/group (nss-altfiles);
-            # seed /etc/group before usermod so adding the user to wheel/sudo succeeds.
-            if [[ -f /etc/group ]] && ! grep -q "^${g}:" /etc/group; then
-                getent group "$g" >> /etc/group 2>/dev/null || true
-            fi
-            usermod -aG "$g" "$user" 2>/dev/null || true
+    if ! useradd --create-home --shell /bin/bash ${name:+--comment "$name"} \
+        --groups "$(account_groups)" "$user"; then
+        # On OSTree / bootc systems, system groups live in /usr/lib/group (nss-altfiles)
+        # so `useradd --groups` can fail; create the user first and seed /etc/group.
+        if ! useradd --create-home --shell /bin/bash ${name:+--comment "$name"} "$user"; then
+            printf '%s\n' "Could not create the account; it will be asked again at the next start."
+            exit 1
         fi
-    done
+        local g
+        for g in sudo wheel adm cdrom dip plugdev lpadmin sambashare; do
+            if getent group "$g" >/dev/null 2>&1; then
+                if [[ -f /etc/group ]] && ! grep -q "^${g}:" /etc/group; then
+                    getent group "$g" >> /etc/group 2>/dev/null || true
+                fi
+                usermod -aG "$g" "$user" 2>/dev/null || true
+            fi
+        done
+    fi
     if ! printf '%s:%s\n' "$user" "$pass" | chpasswd; then
         # Some distros (e.g. openSUSE Leap 16.0) enforce strict PAM checks in
         # `chpasswd`; fall back to writing a SHA-512 hash directly via `usermod`.

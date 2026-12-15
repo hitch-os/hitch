@@ -132,13 +132,25 @@ rewrite_fstab() {
     fi
 }
 
+# On OSTree / bootc systems, `/` is a composefs/overlay mount while `/sysroot`
+# holds the real block device. Return the underlying block device path.
+root_source() {
+    local src
+    src=$(findmnt -no SOURCE / 2>/dev/null || true)
+    src=${src%%\[*\]}
+    if [[ ! -b $src ]] && mountpoint -q /sysroot 2>/dev/null; then
+        src=$(findmnt -no SOURCE /sysroot 2>/dev/null || true)
+        src=${src%%\[*\]}
+    fi
+    [[ -n $src ]] && printf '%s\n' "$src"
+}
+
 # Every drive Hitch writes has the same partition labels but its own GPT GUIDs. Switch
 # fstab to this drive's GUIDs, so two Hitch drives in one PC never mount each other.
 pin_fstab() {
     local fstab=/etc/fstab src dev disk esp rec root_uuid esp_uuid="" rec_uuid=""
     grep -q '^PARTLABEL=hitch-' "$fstab" 2>/dev/null || return 0
-    src=$(findmnt -no SOURCE /) || return 0
-    src=${src%%\[*\]}
+    src=$(root_source) || return 0
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
     root_uuid=$(lsblk -no PARTUUID "$dev")
@@ -155,10 +167,12 @@ pin_fstab() {
 
 grow_root() {
     local src dev disk partnum fstype
-    src=$(findmnt -no SOURCE /) || return 0
-    src=${src%%\[*\]}
+    src=$(root_source) || return 0
     dev=$(readlink -f "$src")
     fstype=$(findmnt -no FSTYPE /)
+    if [[ $fstype == overlay || $fstype == composefs ]] && mountpoint -q /sysroot 2>/dev/null; then
+        fstype=$(findmnt -no FSTYPE /sysroot)
+    fi
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
     partnum=$(cat "/sys/class/block/$(basename "$dev")/partition" 2>/dev/null) || return 0
     [[ -b $disk && -n $partnum ]] || { log "could not find the root disk, not growing"; return 0; }
@@ -276,8 +290,7 @@ log_language() {
 # missing. Either way, put this drive's own there.
 mount_own_esp() {
     local src dev disk esp cur
-    src=$(findmnt -no SOURCE /) || return 0
-    src=${src%%\[*\]}
+    src=$(root_source) || return 0
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
     esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
