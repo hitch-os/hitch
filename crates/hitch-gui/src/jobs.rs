@@ -29,6 +29,8 @@ pub struct Job {
     pub language: hitch_core::lang::Language,
     /// XKB layouts (the language's own unless another keyboard was picked).
     pub keyboard: &'static str,
+    /// Write straight to the target drive instead of building a temporary image first.
+    pub direct_to_drive: bool,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -142,8 +144,8 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
         }
     };
     // Single-drive Windows To Go on Windows: partition and apply straight onto the USB drive
-    // (no ~24 GB temp image in the working folder).
-    if cfg!(windows) && job.family == Family::Windows && job.targets.len() == 1 {
+    // (no ~24 GB temp image in the working folder) when Direct to drive is enabled.
+    if job.direct_to_drive && job.targets.len() == 1 {
         let target = &job.targets[0].0;
         let _ = tx
             .send(Event::Note(format!(

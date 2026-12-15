@@ -66,6 +66,7 @@ pub enum Message {
     RefreshDrives,
     Drives(Result<Vec<hitch_core::Drive>, String>),
     WorkFree(Option<u64>),
+    DirectToDrive(bool),
     ChooseWork,
     WorkChosen(Option<PathBuf>),
     ToggleDrive(hitch_core::DriveId),
@@ -246,6 +247,7 @@ impl App {
                 self.drives_error = Some(e);
             }
             Message::WorkFree(f) => w.work_free = f,
+            Message::DirectToDrive(b) => w.direct_to_drive = b,
             Message::ChooseWork => {
                 return dialog(
                     || {
@@ -500,6 +502,7 @@ impl App {
             targets,
             language: self.wizard.language,
             keyboard: self.wizard.keyboard().layouts,
+            direct_to_drive: self.wizard.direct_to_drive(),
         };
         let hostnames = (1..=plan.targets.len())
             .map(|n| self.wizard.hostname_for(n))

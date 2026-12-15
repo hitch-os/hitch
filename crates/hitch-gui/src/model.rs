@@ -107,6 +107,8 @@ pub struct Wizard {
     pub backed_up: bool,
     /// Free bytes in the work folder, once known.
     pub work_free: Option<u64>,
+    /// Write straight to the target drive without a temporary image (when supported).
+    pub direct_to_drive: bool,
     /// Show per-drive passwords in the clear (after generating them, to hand them out).
     pub show_passwords: bool,
     /// The system's language and keyboard.
@@ -219,6 +221,7 @@ impl Wizard {
             hostname_base: String::new(),
             backed_up: false,
             work_free: None,
+            direct_to_drive: true,
             show_passwords: false,
             language: hitch_core::lang::LANGUAGES[0],
             timezone: "UTC",
@@ -519,14 +522,19 @@ impl Wizard {
         }
     }
 
-    /// True when the build writes straight to the target drive without a temporary image.
-    /// Currently single-drive Windows To Go on Windows.
-    pub fn direct_to_drive(&self) -> bool {
+    /// True when the current pick and drive count support writing directly to the target drive
+    /// without building a temporary image first.
+    pub fn can_direct_to_drive(&self) -> bool {
         cfg!(windows)
             && self
                 .picked_entry()
                 .is_some_and(|e| e.family == Family::Windows)
             && self.selected.len() <= 1
+    }
+
+    /// True when the build will write straight to the target drive without a temporary image.
+    pub fn direct_to_drive(&self) -> bool {
+        self.can_direct_to_drive() && self.direct_to_drive
     }
 
     /// Space the work folder needs: the ISO when downloading, plus the built image.

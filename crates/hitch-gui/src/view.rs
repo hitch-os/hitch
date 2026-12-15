@@ -1147,34 +1147,51 @@ fn options(app: &App) -> E<'_> {
         ]
         .spacing(6),
         space::horizontal(),
-        column![
-            row![
-                text("Work folder").size(13).font(SEMIBOLD),
-                button(text("Change…").size(12).font(MEDIUM))
-                    .padding([2, 8])
-                    .style(style::link)
-                    .on_press(Message::ChooseWork),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            text(app.work.display().to_string()).size(12).color(MUTED),
-            text(if w.direct_to_drive() {
-                "Direct to drive · no temporary space needed".into()
-            } else {
-                match (w.work_free, w.work_needed()) {
-                    (Some(f), Some(n)) => format!(
-                        "{} free · needs about {}",
-                        hitch_core::drive::human_bytes(f),
-                        hitch_core::drive::human_bytes(n)
-                    ),
-                    (Some(f), None) => format!("{} free", hitch_core::drive::human_bytes(f)),
-                    _ => String::new(),
-                }
-            })
-            .size(12)
-            .color(MUTED),
-        ]
-        .spacing(6)
+        {
+            let mut work_col = Column::new().spacing(6);
+            if w.can_direct_to_drive() {
+                work_col = work_col.push(
+                    checkbox(w.direct_to_drive)
+                        .label("Direct to drive")
+                        .on_toggle(Message::DirectToDrive)
+                        .size(16)
+                        .text_size(13)
+                        .style(style::check),
+                );
+            }
+            work_col
+                .push(
+                    row![
+                        text("Work folder").size(13).font(SEMIBOLD),
+                        button(text("Change…").size(12).font(MEDIUM))
+                            .padding([2, 8])
+                            .style(style::link)
+                            .on_press(Message::ChooseWork),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                )
+                .push(text(app.work.display().to_string()).size(12).color(MUTED))
+                .push(
+                    text(if w.direct_to_drive() {
+                        "Direct to drive · no temporary space needed".into()
+                    } else {
+                        match (w.work_free, w.work_needed()) {
+                            (Some(f), Some(n)) => format!(
+                                "{} free · needs about {}",
+                                hitch_core::drive::human_bytes(f),
+                                hitch_core::drive::human_bytes(n)
+                            ),
+                            (Some(f), None) => {
+                                format!("{} free", hitch_core::drive::human_bytes(f))
+                            }
+                            _ => String::new(),
+                        }
+                    })
+                    .size(12)
+                    .color(MUTED),
+                )
+        }
     ];
 
     let account_section = column![acct_tabs].spacing(10);
