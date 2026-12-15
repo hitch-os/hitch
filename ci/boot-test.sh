@@ -202,7 +202,7 @@ direct_loop=""
 if [[ $direct == yes ]]; then
     say "Preparing 32 GiB loopback block device for direct-to-drive test"
     truncate -s 32G os.img
-    direct_loop=$(sudo losetup --find --show os.img)
+    direct_loop=$(sudo losetup --find --show --partscan os.img)
     build_out="$direct_loop"
 fi
 build_subcmd=ubuntu

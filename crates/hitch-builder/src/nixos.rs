@@ -227,16 +227,23 @@ fn build_inner(req: &NixBuild, profile: &NixProfile, cx: &mut Ctx) -> Result<Bui
         &format!("--change-name=2:{}", togo::ROOT_LABEL),
         &s(&req.out),
     ]))?;
-    let mut losetup = Cmd::new("losetup").args(["--find", "--show", "--partscan"]);
-    if is_block {
-        losetup = losetup.args(["--sizelimit", &size.to_string()]);
-    }
-    let loop_dev = cx.run(losetup.arg(s(&req.out)))?.trim().to_string();
-    cx.undo.push(Cmd::new("losetup").args(["-d", &loop_dev]));
-    let _ = cx.run(Cmd::new("udevadm").arg("settle"));
-
-    let esp_part = format!("{loop_dev}p1");
-    let root_part = format!("{loop_dev}p2");
+    let (esp_part, root_part) = if is_block {
+        let dev = s(&req.out);
+        let _ = cx.run(Cmd::new("partprobe").arg(&dev));
+        let _ = cx.run(Cmd::new("udevadm").arg("settle"));
+        (
+            crate::windows::linux_partition_path(&dev, 1),
+            crate::windows::linux_partition_path(&dev, 2),
+        )
+    } else {
+        let loop_dev = cx
+            .run(Cmd::new("losetup").args(["--find", "--show", "--partscan", &s(&req.out)]))?
+            .trim()
+            .to_string();
+        cx.undo.push(Cmd::new("losetup").args(["-d", &loop_dev]));
+        let _ = cx.run(Cmd::new("udevadm").arg("settle"));
+        (format!("{loop_dev}p1"), format!("{loop_dev}p2"))
+    };
     cx.run(Cmd::new("mkfs.vfat").args(["-F", "32", "-n", togo::ESP_FAT_LABEL, &esp_part]))?;
     cx.run(Cmd::new("mkfs.ext4").args(["-q", "-F", "-L", togo::ROOT_LABEL, &root_part]))?;
 
