@@ -63,7 +63,7 @@ struct FbVarScreeninfo {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Default, Clone, Copy)]
 struct FbFixScreeninfo {
     id: [u8; 16],
     smem_start: libc::c_ulong,
@@ -80,28 +80,6 @@ struct FbFixScreeninfo {
     accel: u32,
     capabilities: u16,
     reserved: [u16; 2],
-}
-
-impl Default for FbFixScreeninfo {
-    fn default() -> Self {
-        Self {
-            id: [0; 16],
-            smem_start: 0,
-            smem_len: 0,
-            fb_type: 0,
-            type_aux: 0,
-            visual: 0,
-            xpanstep: 0,
-            ypanstep: 0,
-            ywrapstep: 0,
-            line_length: 0,
-            mmio_start: 0,
-            mmio_len: 0,
-            accel: 0,
-            capabilities: 0,
-            reserved: [0; 2],
-        }
-    }
 }
 
 pub struct Framebuffer {
@@ -334,21 +312,22 @@ impl Input {
                 parse_tty_bytes(&buf[..n as usize], &mut out);
             }
         }
-        if fds.len() > 1 && (fds[1].revents & libc::POLLIN) != 0 {
-            if let Some(ref mut m) = self.mice {
-                let mut pkt = [0u8; 3];
-                while m.read_exact(&mut pkt).is_ok() {
-                    let left = (pkt[0] & 0x01) != 0;
-                    let dx = (pkt[1] as i8) as i32;
-                    let dy = -((pkt[2] as i8) as i32);
-                    if dx != 0 || dy != 0 {
-                        out.push(InputEvent::MouseMove(dx, dy));
-                    }
-                    if left && !self.left_down {
-                        out.push(InputEvent::MouseLeftClick);
-                    }
-                    self.left_down = left;
+        if fds.len() > 1
+            && (fds[1].revents & libc::POLLIN) != 0
+            && let Some(ref mut m) = self.mice
+        {
+            let mut pkt = [0u8; 3];
+            while m.read_exact(&mut pkt).is_ok() {
+                let left = (pkt[0] & 0x01) != 0;
+                let dx = (pkt[1] as i8) as i32;
+                let dy = -((pkt[2] as i8) as i32);
+                if dx != 0 || dy != 0 {
+                    out.push(InputEvent::MouseMove(dx, dy));
                 }
+                if left && !self.left_down {
+                    out.push(InputEvent::MouseLeftClick);
+                }
+                self.left_down = left;
             }
         }
         out
