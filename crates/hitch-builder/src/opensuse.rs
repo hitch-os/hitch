@@ -682,12 +682,29 @@ fn rebuild_initramfs(cx: &mut Ctx, root: &Path) -> Result<()> {
     if kvers.is_empty() {
         bail!("no kernel modules found under /usr/lib/modules");
     }
-    for kver in kvers {
+    let mut built = 0;
+    for kver in &kvers {
+        if !cx
+            .host
+            .exists(&root.join(format!("usr/lib/modules/{kver}/modules.dep")))
+        {
+            continue;
+        }
         let img = format!("/boot/initrd-{kver}");
         cx.run(chroot(
             root,
             &["dracut", "--force", "--no-hostonly", "--kver", kver, &img],
         ))?;
+        built += 1;
+    }
+    if built == 0 {
+        for kver in &kvers {
+            let img = format!("/boot/initrd-{kver}");
+            cx.run(chroot(
+                root,
+                &["dracut", "--force", "--no-hostonly", "--kver", kver, &img],
+            ))?;
+        }
     }
     Ok(())
 }
