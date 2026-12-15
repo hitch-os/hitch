@@ -12,6 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+const UPDATES_CDN: &str = "https://hitch-os.github.io/hitch/updates.json";
 const RELEASES_API: &str = "https://api.github.com/repos/hitch-os/hitch/releases?per_page=20";
 const CURRENT_VERSION: &str = match option_env!("HITCH_VERSION") {
     Some(v) if !v.is_empty() => v,
@@ -342,24 +343,29 @@ fn http_client() -> Result<reqwest::Client, String> {
 }
 
 /// Check GitHub Releases for a newer version on `channel`. Best-effort: returns `None` offline.
+/// Checks Hitch's static GitHub Pages CDN mirror (`updates.json`) first to avoid GitHub API's
+/// 60 req/hr unauthenticated IP rate limit, falling back to `api.github.com`.
 pub async fn check(channel: Channel, kind: InstallKind) -> Option<Available> {
     if !kind.can_self_update() {
         return None;
     }
     let current = Version::parse(CURRENT_VERSION)?;
     let http = http_client().ok()?;
-    let text = http
-        .get(RELEASES_API)
-        .send()
-        .await
-        .ok()?
-        .error_for_status()
-        .ok()?
-        .text()
-        .await
-        .ok()?;
-    let releases: Vec<GhRelease> = serde_json::from_str(&text).ok()?;
-    pick_update(&releases, &current, channel, &kind)
+    for url in [UPDATES_CDN, RELEASES_API] {
+        let Ok(resp) = http.get(url).send().await else {
+            continue;
+        };
+        let Ok(resp) = resp.error_for_status() else {
+            continue;
+        };
+        let Ok(text) = resp.text().await else {
+            continue;
+        };
+        if let Ok(releases) = serde_json::from_str::<Vec<GhRelease>>(&text) {
+            return pick_update(&releases, &current, channel, &kind);
+        }
+    }
+    None
 }
 
 /// Stream progress while downloading, verifying (`SHA256SUMS` + minisign signature when

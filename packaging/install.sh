@@ -27,8 +27,10 @@ fi
 if [ -n "${HITCH_VERSION:-}" ]; then
     TAG="$HITCH_VERSION"
 else
-    # Pick the newest release (including pre-releases while v0.1.0-rc.* is active).
-    TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1" \
+    # Pick the newest release from Hitch's CDN feed first (no GitHub API rate limit), falling back to api.github.com.
+    FEED="$(curl -fsSL "https://hitch-os.github.io/hitch/updates.json" 2>/dev/null \
+        || curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=1")"
+    TAG="$(printf '%s\n' "$FEED" \
         | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
 fi
 if [ -z "$TAG" ]; then
