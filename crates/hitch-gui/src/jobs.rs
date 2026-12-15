@@ -143,22 +143,39 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
             }
         }
     };
-    // Single-drive Windows To Go on Windows: partition and apply straight onto the USB drive
-    // (no ~24 GB temp image in the working folder) when Direct to drive is enabled.
+    // Direct-to-drive: partition and install straight onto the single USB drive
+    // (no temporary `os.img` in the working folder).
     if job.direct_to_drive && job.targets.len() == 1 {
-        let target = &job.targets[0].0;
+        let (target, conf) = &job.targets[0];
         let _ = tx
             .send(Event::Note(format!(
-                "installing Windows To Go directly onto {target} (no temp image)"
+                "installing directly onto {target} (no temp image)"
             )))
             .await;
         build_image(job, iso, Path::new(target), tx).await?;
         let _ = tx
             .send(Event::Helper(HelperEvent::Finished {
                 target: target.clone(),
-                verified: true,
+                verified: false,
             }))
             .await;
+        if job.family != Family::Windows {
+            let conf_path = job.work.join("firstboot-1.conf");
+            write_private(&conf_path, conf)?;
+            let args = vec![
+                "personalize".to_string(),
+                "--target".into(),
+                target.clone(),
+                "--firstboot".into(),
+                conf_path.display().to_string(),
+            ];
+            let r = run_tool(&tool("hitch-helper"), &args, true, tx, |line| {
+                HelperEvent::from_line(line).ok().map(Event::Helper)
+            })
+            .await;
+            let _ = std::fs::remove_file(&conf_path);
+            r?;
+        }
         return Ok(());
     }
     let image = job.work.join("os.img");
@@ -348,7 +365,7 @@ async fn build_image(
         .await;
     let builder = tool("hitch-build");
     #[cfg(target_os = "linux")]
-    if !is_root() {
+    if !is_root() && !job.direct_to_drive {
         match run_tool_once(&builder, &build, false, true, tx, |line| {
             BuildEvent::from_line(line).ok().map(Event::Build)
         })

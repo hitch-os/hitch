@@ -65,11 +65,13 @@ enum Cmd {
         #[arg(long = "firstboot")]
         firstboot: Vec<String>,
     },
-    /// Do the after-write steps (new GUIDs, firstboot.conf) on an image file, as if it were
-    /// a freshly written drive. For testing; refuses anything but a regular file.
+    /// Do the after-write steps (new GUIDs, firstboot.conf) on an image file or a directly-written
+    /// drive target.
     Personalize {
-        #[arg(long)]
-        image_file: PathBuf,
+        #[arg(long, conflicts_with = "target")]
+        image_file: Option<PathBuf>,
+        #[arg(long, conflicts_with = "image_file")]
+        target: Option<String>,
         #[arg(long)]
         firstboot: Option<PathBuf>,
     },
@@ -184,24 +186,45 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Cmd::Personalize {
             image_file,
+            target,
             firstboot,
         } => {
-            let meta = std::fs::metadata(&image_file)?;
-            if !meta.file_type().is_file() {
-                bail!(
-                    "{} is not a regular file; drives are personalized by `write`",
-                    image_file.display()
-                );
-            }
             let conf = firstboot.as_deref().map(read_conf).transpose()?;
-            let mut f = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&image_file)?;
-            let p = personalize::personalize(&mut f, conf.as_ref())?;
-            f.sync_all()?;
-            emit_personalized(&image_file.display().to_string(), p);
-            Ok(ExitCode::SUCCESS)
+            if let Some(image_file) = image_file {
+                let meta = std::fs::metadata(&image_file)?;
+                if !meta.file_type().is_file() {
+                    bail!(
+                        "{} is not a regular file; use --target for a drive",
+                        image_file.display()
+                    );
+                }
+                let mut f = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&image_file)?;
+                let p = personalize::personalize(&mut f, conf.as_ref())?;
+                f.sync_all()?;
+                emit_personalized(&image_file.display().to_string(), p);
+                Ok(ExitCode::SUCCESS)
+            } else if let Some(target_id) = target {
+                let drives = list_drives()?;
+                let d = check_target(&drives, &target_id, 0)?;
+                check_sector_size(d)?;
+                let p = {
+                    let _prepared = prepare(d)?;
+                    let f = OpenOptions::new().read(true).write(true).open(&d.id.0)?;
+                    let mut io = sectors::SectorIo::new(f, d.size_bytes);
+                    let p = personalize::personalize(&mut io, conf.as_ref())
+                        .with_context(|| format!("personalizing {}", d.id.0))?;
+                    io.into_inner().sync_all()?;
+                    p
+                };
+                reread_partitions(d);
+                emit_personalized(&d.id.0, p);
+                Ok(ExitCode::SUCCESS)
+            } else {
+                bail!("pass either --image-file or --target to personalize");
+            }
         }
     }
 }

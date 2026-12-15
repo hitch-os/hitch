@@ -94,7 +94,7 @@ pub fn build(
     };
     if result.is_err() {
         let _ = cx.undo.unwind_to(0, cx.host, cx.emit, false);
-        if parse_physical_drive_number(&req.out).is_none() {
+        if parse_physical_drive_number(&req.out).is_none() && !is_linux_block_device(&req.out) {
             let _ = cx.host.remove_file(&req.out);
         }
     }
@@ -418,7 +418,15 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
 
     // 2. Creating the disk image (GPT: ESP + MSR + NTFS)
     cx.next_step();
-    cx.run(Cmd::new("truncate").args(["-s", &size_bytes.to_string(), &s(&req.out)]))?;
+    let direct_dev = is_linux_block_device(&req.out);
+    if direct_dev {
+        cx.log(format!(
+            "writing Windows To Go directly to {} (no temp image)",
+            req.out.display()
+        ));
+    } else {
+        cx.run(Cmd::new("truncate").args(["-s", &size_bytes.to_string(), &s(&req.out)]))?;
+    }
     cx.run(Cmd::new("sgdisk").args([
         "--clear",
         &format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB),
@@ -432,20 +440,26 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
         "--change-name=3:hitch-win",
         &s(&req.out),
     ]))?;
-    let loop_dev = cx
-        .run(Cmd::new("losetup").args(["--find", "--show", "--partscan", &s(&req.out)]))?
-        .trim()
-        .to_string();
-    cx.undo.push(Cmd::new("losetup").args(["-d", &loop_dev]));
-    let _ = cx.run(Cmd::new("udevadm").arg("settle"));
-    let esp_part = format!("{loop_dev}p1");
-    let win_part = format!("{loop_dev}p3");
+    let (esp_part, win_part) = if direct_dev {
+        let dev = s(&req.out);
+        let _ = cx.run(Cmd::new("partprobe").arg(&dev));
+        let _ = cx.run(Cmd::new("udevadm").arg("settle"));
+        (linux_partition_path(&dev, 1), linux_partition_path(&dev, 3))
+    } else {
+        let loop_dev = cx
+            .run(Cmd::new("losetup").args(["--find", "--show", "--partscan", &s(&req.out)]))?
+            .trim()
+            .to_string();
+        cx.undo.push(Cmd::new("losetup").args(["-d", &loop_dev]));
+        let _ = cx.run(Cmd::new("udevadm").arg("settle"));
+        (format!("{loop_dev}p1"), format!("{loop_dev}p3"))
+    };
     cx.run(Cmd::new("mkfs.vfat").args(["-F", "32", "-n", togo::ESP_FAT_LABEL, &esp_part]))?;
     cx.run(Cmd::new("mkfs.ntfs").args(["-Q", "-F", "-L", "HITCH-WIN", &win_part]))?;
 
     // 3. Applying the Windows image
     cx.next_step();
-    cx.run(Cmd::new("wimlib-imagex").args([
+    cx.run_dism_progress(Cmd::new("wimlib-imagex").args([
         "apply",
         &s(&wim_path),
         &index.to_string(),
@@ -532,6 +546,20 @@ pub fn parse_dism_percent(text: &str) -> Option<u8> {
         Some(num.floor() as u8)
     } else {
         None
+    }
+}
+
+/// True when `path` is a Linux block device node such as `/dev/sdb` or `/dev/nvme0n1`.
+pub fn is_linux_block_device(path: &Path) -> bool {
+    path.to_string_lossy().starts_with("/dev/")
+}
+
+/// Partition device path for a Linux disk (`/dev/sdb` -> `/dev/sdb1`, `/dev/nvme0n1` -> `/dev/nvme0n1p1`).
+pub fn linux_partition_path(dev: &str, part: u32) -> String {
+    if dev.chars().last().is_some_and(|c| c.is_ascii_digit()) {
+        format!("{dev}p{part}")
+    } else {
+        format!("{dev}{part}")
     }
 }
 

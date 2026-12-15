@@ -524,12 +524,20 @@ impl Wizard {
 
     /// True when the current pick and drive count support writing directly to the target drive
     /// without building a temporary image first.
+    /// Supported for single-drive Windows To Go on Windows, and for single-drive installs
+    /// (Windows To Go and native Linux builders) on Linux.
     pub fn can_direct_to_drive(&self) -> bool {
-        cfg!(windows)
-            && self
-                .picked_entry()
-                .is_some_and(|e| e.family == Family::Windows)
-            && self.selected.len() <= 1
+        if self.selected.len() > 1 {
+            return false;
+        }
+        let Some(e) = self.picked_entry() else {
+            return false;
+        };
+        if cfg!(windows) {
+            e.family == Family::Windows
+        } else {
+            cfg!(target_os = "linux")
+        }
     }
 
     /// True when the build will write straight to the target drive without a temporary image.
@@ -539,17 +547,19 @@ impl Wizard {
 
     /// Space the work folder needs: the ISO when downloading, plus the built image.
     pub fn work_needed(&self) -> Option<u64> {
-        if self.direct_to_drive() {
-            return None;
-        }
         const GB: u64 = 1_000_000_000;
         let e = self.picked_entry()?;
-        let image = u64::from(e.estimated_install_gb?) * GB * 3 / 2 + 2 * GB;
-        let iso = if self.source == Source::Download {
+        let iso = if self.source == Source::Download
+            && !matches!(e.family, Family::Atomic | Family::NixOs)
+        {
             7 * GB
         } else {
             0
         };
+        if self.direct_to_drive() {
+            return (iso > 0).then_some(iso);
+        }
+        let image = u64::from(e.estimated_install_gb?) * GB * 3 / 2 + 2 * GB;
         Some(image + iso)
     }
 

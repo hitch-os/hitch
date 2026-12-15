@@ -150,7 +150,9 @@ pub fn build(
     let result = build_inner(req, &mut cx);
     if result.is_err() {
         let _ = cx.undo.unwind_to(0, cx.host, cx.emit, false);
-        let _ = cx.host.remove_file(&req.out);
+        if !req.out.to_string_lossy().starts_with("/dev/") {
+            let _ = cx.host.remove_file(&req.out);
+        }
     }
     result
 }
@@ -256,23 +258,19 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
     // 2. Creating the disk image
     cx.next_step();
     let out_abs = req.out.clone();
-    if let Some(parent) = out_abs.parent() {
-        cx.host.create_dir_all(parent)?;
+    let is_block = out_abs.to_string_lossy().starts_with("/dev/");
+    if !is_block {
+        if let Some(parent) = out_abs.parent() {
+            cx.host.create_dir_all(parent)?;
+        }
+        cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &s(&out_abs)]))?;
     }
-    cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &s(&out_abs)]))?;
 
     // 3. Installing bootc image to disk
     cx.next_step();
     if is_bazzite {
         cx.log("this system uses Universal Blue's signing key: PCs need Secure Boot off or key enrollment");
     }
-    let out_dir = out_abs
-        .parent()
-        .ok_or_else(|| anyhow!("output path has no parent directory"))?;
-    let out_name = out_abs
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| anyhow!("output path has no valid file name"))?;
     let mut run_args: Vec<String> = vec![
         "run".into(),
         "--rm".into(),
@@ -282,46 +280,72 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
         "label=disable".into(),
         "-v".into(),
         "/dev:/dev".into(),
-        "-v".into(),
-        format!("{}:/output", s(out_dir)),
+    ];
+    let target_arg = if is_block {
+        s(&out_abs)
+    } else {
+        let out_dir = out_abs
+            .parent()
+            .ok_or_else(|| anyhow!("output path has no parent directory"))?;
+        let out_name = out_abs
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| anyhow!("output path has no valid file name"))?;
+        run_args.push("-v".into());
+        run_args.push(format!("{}:/output", s(out_dir)));
+        format!("/output/{out_name}")
+    };
+    run_args.extend([
         oci_ref.clone(),
         "bootc".into(),
         "install".into(),
         "to-disk".into(),
-        "--via-loopback".into(),
+    ]);
+    if !is_block {
+        run_args.push("--via-loopback".into());
+    }
+    run_args.extend([
         "--generic-image".into(),
         "--filesystem".into(),
         "ext4".into(),
         "--wipe".into(),
-    ];
+    ]);
     for karg in &req.kernel_args {
         run_args.push(format!("--karg={karg}"));
     }
-    run_args.push(format!("/output/{out_name}"));
+    run_args.push(target_arg);
     cx.run(Cmd::new(runtime).args(&run_args))?;
 
     // 4. Labeling partitions for Hitch
     cx.next_step();
-    let loop_dev = cx
-        .run(Cmd::new("losetup").args(["--find", "--show", "--partscan", &s(&out_abs)]))?
-        .trim()
-        .to_string();
-    cx.undo.push(Cmd::new("losetup").args(["-d", &loop_dev]));
-    let _ = cx.run(Cmd::new("udevadm").arg("settle"));
+    let scan_dev = if is_block {
+        let dev = s(&out_abs);
+        let _ = cx.run(Cmd::new("partprobe").arg(&dev));
+        let _ = cx.run(Cmd::new("udevadm").arg("settle"));
+        dev
+    } else {
+        let loop_dev = cx
+            .run(Cmd::new("losetup").args(["--find", "--show", "--partscan", &s(&out_abs)]))?
+            .trim()
+            .to_string();
+        cx.undo.push(Cmd::new("losetup").args(["-d", &loop_dev]));
+        let _ = cx.run(Cmd::new("udevadm").arg("settle"));
+        loop_dev
+    };
 
     let lsblk_out =
-        cx.run(Cmd::new("lsblk").args(["-lnpo", "NAME,FSTYPE,SIZE", "--bytes", &loop_dev]))?;
+        cx.run(Cmd::new("lsblk").args(["-lnpo", "NAME,FSTYPE,SIZE", "--bytes", &scan_dev]))?;
     let (esp_part, root_part) = pick_bootc_partitions(&lsblk_out)
         .ok_or_else(|| anyhow!("could not find ESP and ext4 root partitions:\n{lsblk_out}"))?;
     if let Some(n) = part_number(&esp_part) {
         cx.run(
-            Cmd::new("sgdisk").args([&format!("--change-name={n}:{}", togo::ESP_LABEL), &loop_dev]),
+            Cmd::new("sgdisk").args([&format!("--change-name={n}:{}", togo::ESP_LABEL), &scan_dev]),
         )?;
     }
     if let Some(n) = part_number(&root_part) {
         cx.run(Cmd::new("sgdisk").args([
             &format!("--change-name={n}:{}", togo::ROOT_LABEL),
-            &loop_dev,
+            &scan_dev,
         ]))?;
     }
     cx.run(Cmd::new("e2label").args([&root_part, togo::ROOT_LABEL]))?;

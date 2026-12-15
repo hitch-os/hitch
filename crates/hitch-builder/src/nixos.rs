@@ -123,7 +123,9 @@ pub fn build(
     let result = build_inner(req, &profile, &mut cx);
     if result.is_err() {
         let _ = cx.undo.unwind_to(0, cx.host, cx.emit, false);
-        let _ = cx.host.remove_file(&req.out);
+        if !req.out.to_string_lossy().starts_with("/dev/") {
+            let _ = cx.host.remove_file(&req.out);
+        }
     }
     result
 }
@@ -211,10 +213,13 @@ fn build_inner(req: &NixBuild, profile: &NixProfile, cx: &mut Ctx) -> Result<Bui
 
     // 1. Creating the disk image
     cx.next_step();
-    if let Some(parent) = req.out.parent() {
-        cx.host.create_dir_all(parent)?;
+    let is_block = req.out.to_string_lossy().starts_with("/dev/");
+    if !is_block {
+        if let Some(parent) = req.out.parent() {
+            cx.host.create_dir_all(parent)?;
+        }
+        cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &s(&req.out)]))?;
     }
-    cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &s(&req.out)]))?;
     cx.run(Cmd::new("sgdisk").args([
         "--clear",
         &format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB),
@@ -225,10 +230,11 @@ fn build_inner(req: &NixBuild, profile: &NixProfile, cx: &mut Ctx) -> Result<Bui
         &format!("--change-name=2:{}", togo::ROOT_LABEL),
         &s(&req.out),
     ]))?;
-    let loop_dev = cx
-        .run(Cmd::new("losetup").args(["--find", "--show", "--partscan", &s(&req.out)]))?
-        .trim()
-        .to_string();
+    let mut losetup = Cmd::new("losetup").args(["--find", "--show", "--partscan"]);
+    if is_block {
+        losetup = losetup.args(["--sizelimit", &size.to_string()]);
+    }
+    let loop_dev = cx.run(losetup.arg(s(&req.out)))?.trim().to_string();
     cx.undo.push(Cmd::new("losetup").args(["-d", &loop_dev]));
     let _ = cx.run(Cmd::new("udevadm").arg("settle"));
 

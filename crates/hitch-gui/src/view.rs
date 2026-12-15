@@ -1174,7 +1174,18 @@ fn options(app: &App) -> E<'_> {
                 .push(text(app.work.display().to_string()).size(12).color(MUTED))
                 .push(
                     text(if w.direct_to_drive() {
-                        "Direct to drive · no temporary space needed".into()
+                        match (w.work_free, w.work_needed()) {
+                            (Some(f), Some(n)) => format!(
+                                "Direct to drive · {} free · needs about {} for ISO",
+                                hitch_core::drive::human_bytes(f),
+                                hitch_core::drive::human_bytes(n)
+                            ),
+                            (None, Some(n)) => format!(
+                                "Direct to drive · needs about {} for ISO",
+                                hitch_core::drive::human_bytes(n)
+                            ),
+                            _ => "Direct to drive · no temporary space needed".into(),
+                        }
                     } else {
                         match (w.work_free, w.work_needed()) {
                             (Some(f), Some(n)) => format!(
