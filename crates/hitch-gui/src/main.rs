@@ -468,7 +468,11 @@ impl App {
                 }
             },
             Message::ToggleUpdateChannel => {
-                self.update_prefs.channel = self.update_prefs.channel.toggle();
+                if !self.update_prefs.enabled {
+                    self.update_prefs.enabled = true;
+                } else {
+                    self.update_prefs.channel = self.update_prefs.channel.toggle();
+                }
                 if let Some(p) = updates_file() {
                     update::save_prefs(&p, &self.update_prefs);
                 }

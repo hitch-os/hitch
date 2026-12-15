@@ -249,15 +249,30 @@ fn header(app: &App) -> E<'_> {
             .style(style::tinted(style::WARN_TINT)),
         );
     }
-    right = right.push(
-        container(
-            text(format!("v{}", crate::update::current_version()))
+    let version_el: E<'_> = if app.update_kind.can_self_update() {
+        let ch = if !app.update_prefs.enabled {
+            "Updates off"
+        } else {
+            app.update_prefs.channel.label()
+        };
+        button(
+            text(format!("v{} · {ch}", crate::update::current_version()))
                 .size(12)
                 .font(MEDIUM)
                 .color(FAINT),
         )
-        .padding(Padding::new(0.0).top(3)),
-    );
+        .padding([2, 6])
+        .style(style::link)
+        .on_press(Message::ToggleUpdateChannel)
+        .into()
+    } else {
+        text(format!("v{}", crate::update::current_version()))
+            .size(12)
+            .font(MEDIUM)
+            .color(FAINT)
+            .into()
+    };
+    right = right.push(container(version_el).padding(Padding::new(0.0).top(3)));
     row![
         row![wordmark(), steps]
             .spacing(if app.narrow { 28 } else { 40 })
