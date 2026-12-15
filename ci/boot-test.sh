@@ -169,12 +169,12 @@ case $distro in
         curl -fsSL "$base/sha256sums.txt" -o SUMS
         iso="archlinux-bootstrap-x86_64.tar.zst"
         ;;
-    fedora-atomic|bazzite)
+    fedora-atomic|bazzite|nixos)
         iso=""
         ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
-if [[ $distro != fedora-atomic && $distro != bazzite ]]; then
+if [[ $distro != fedora-atomic && $distro != bazzite && $distro != nixos ]]; then
 say "Fetching $distro $release $flavour"
 [[ -n $iso ]] || { echo "no $flavour ISO listed for $distro $release"; exit 1; }
 if [[ ! -f $iso ]]; then
@@ -209,7 +209,18 @@ if [[ $distro == arch || $distro == cachyos ]]; then
         *)           extra_build_args=(--source "$distro-$flavour") ;;
     esac
 fi
-if [[ $distro == fedora-atomic || $distro == bazzite ]]; then
+if [[ $distro == nixos ]]; then
+    ver=${release:-26.05}
+    case "${flavour:-gnome}" in
+        gnome|default|"") nix_source="nixos@${ver}" ;;
+        *)                nix_source="nixos-${flavour}@${ver}" ;;
+    esac
+    say "Building os.img for NixOS ($nix_source)"
+    sudo "$build_bin" nixos --source "$nix_source" --out os.img --force \
+        --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
+    grep -q '"event":"done"' build.log
+    sudo chown "$(id -u):$(id -g)" os.img
+elif [[ $distro == fedora-atomic || $distro == bazzite ]]; then
     if [[ $distro == fedora-atomic ]]; then
         ver=${release:-44}
         flav=${flavour:-silverblue}
@@ -299,6 +310,9 @@ if [[ -d mnt/ostree/deploy ]]; then
     probe_root=$deploy_dir
     probe_bin_host=$stateroot_dir/var/usrlocal/libexec/hitch/ci-first-start-probe
     probe_bin_guest=/usr/local/libexec/hitch/ci-first-start-probe
+elif [[ -f mnt/etc/NIXOS ]]; then
+    probe_bin_host=mnt/var/lib/hitch/bin/ci-first-start-probe
+    probe_bin_guest="/run/current-system/sw/bin/bash /var/lib/hitch/bin/ci-first-start-probe"
 fi
 sudo install -D -m 755 "$probe_src" "$probe_bin_host"
 sudo tee "$probe_root/etc/systemd/system/hitch-ci-probe.service" >/dev/null <<UNIT

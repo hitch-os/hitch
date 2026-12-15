@@ -1653,13 +1653,75 @@ suffix = ".tar.zst"
 
 [[entry]]
 id = "nixos"
-name = "NixOS"
+group = "nixos"
+name = "NixOS {version} (GNOME)"
+setup_creates_account = false
+family = "nix-os"
+source = "declarative"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://nixos.org/download/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/nixos/"
+known = ["26.11", "26.05"]
+tested = []
+
+[[entry]]
+id = "nixos-kde"
+group = "nixos"
+name = "NixOS {version} (KDE Plasma)"
+setup_creates_account = false
+family = "nix-os"
+source = "declarative"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 12
+homepage = "https://nixos.org/download/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/nixos/"
+known = ["26.11", "26.05"]
+tested = []
+
+[[entry]]
+id = "nixos-xfce"
+group = "nixos"
+name = "NixOS {version} (Xfce)"
+setup_creates_account = false
 family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
 support = "experimental"
 estimated_install_gb = 10
 homepage = "https://nixos.org/download/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/nixos/"
+known = ["26.11", "26.05"]
+tested = []
+
+[[entry]]
+id = "nixos-minimal"
+group = "nixos"
+name = "NixOS {version} (Minimal)"
+setup_creates_account = false
+family = "nix-os"
+source = "declarative"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 6
+homepage = "https://nixos.org/download/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/nixos/"
+known = ["26.11", "26.05"]
+tested = []
 
 [[entry]]
 id = "fedora-silverblue"

@@ -149,6 +149,26 @@ root_source() {
 # fstab to this drive's GUIDs, so two Hitch drives in one PC never mount each other.
 pin_fstab() {
     local fstab=/etc/fstab src dev disk esp rec root_uuid esp_uuid="" rec_uuid=""
+    if [[ -e /etc/NIXOS && -L $fstab ]]; then
+        src=$(root_source) || return 0
+        dev=$(readlink -f "$src")
+        disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
+        root_uuid=$(lsblk -no PARTUUID "$dev")
+        esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
+        [[ -n $esp ]] && esp_uuid=$(lsblk -no PARTUUID "$esp")
+        if valid_partuuid "$root_uuid" && valid_partuuid "$esp_uuid"; then
+            mkdir -p /etc/nixos
+            cat >/etc/nixos/hitch-device.nix <<NIX
+{ lib, ... }:
+{
+  fileSystems."/".device = lib.mkForce "/dev/disk/by-partuuid/$root_uuid";
+  fileSystems."/boot".device = lib.mkForce "/dev/disk/by-partuuid/$esp_uuid";
+}
+NIX
+            log "fstab now uses this drive's PARTUUIDs"
+        fi
+        return 0
+    fi
     grep -q '^PARTLABEL=hitch-' "$fstab" 2>/dev/null || return 0
     src=$(root_source) || return 0
     dev=$(readlink -f "$src")
@@ -281,6 +301,7 @@ log_language() {
     local lang kb
     lang=$(sed -n 's/^LANG=//p' /etc/default/locale /etc/locale.conf 2>/dev/null | tr -d '"' | head -n1)
     kb=$(sed -n 's/^XKBLAYOUT=//p' /etc/default/keyboard /etc/vconsole.conf 2>/dev/null | tr -d '"' | head -n1)
+    [[ -n $kb ]] || kb=$(sed -n 's/^KEYMAP=//p' /etc/vconsole.conf 2>/dev/null | tr -d '"' | head -n1)
     log "language ${lang:-unset}, keyboard ${kb:-unset}"
 }
 

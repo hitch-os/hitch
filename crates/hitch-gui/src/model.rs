@@ -362,7 +362,12 @@ impl Wizard {
     pub fn can_download(&self) -> bool {
         self.picked_entry().is_none_or(|e| {
             e.family != Family::Windows
-                && (e.download.is_some() || e.source == hitch_core::catalog::SourceKind::BootcImage)
+                && (e.download.is_some()
+                    || matches!(
+                        e.source,
+                        hitch_core::catalog::SourceKind::BootcImage
+                            | hitch_core::catalog::SourceKind::Declarative
+                    ))
         })
     }
 

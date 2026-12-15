@@ -112,8 +112,8 @@ fn builder_subcommand(family: Family) -> Option<&'static str> {
         Family::OpenSuse => Some("opensuse"),
         Family::Arch => Some("arch"),
         Family::Atomic => Some("atomic"),
+        Family::NixOs => Some("nixos"),
         Family::Windows => Some("windows"),
-        _ => None,
     }
 }
 
@@ -127,7 +127,7 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
     std::fs::create_dir_all(&job.work).map_err(|e| format!("{}: {e}", job.work.display()))?;
     let downloaded;
     let empty_iso = PathBuf::new();
-    let iso = if job.family == Family::Atomic {
+    let iso = if matches!(job.family, Family::Atomic | Family::NixOs) {
         &empty_iso
     } else {
         match (&job.iso, &job.download) {
@@ -283,7 +283,7 @@ async fn build_image(
             alpine.display().to_string(),
         ]
     };
-    if job.family == Family::Atomic {
+    if matches!(job.family, Family::Atomic | Family::NixOs) {
         build.extend([
             "--source".into(),
             job.entry_id.clone(),
@@ -1106,7 +1106,7 @@ mod tests {
         assert_eq!(builder_subcommand(Family::Arch), Some("arch"));
         assert_eq!(builder_subcommand(Family::Atomic), Some("atomic"));
         assert_eq!(builder_subcommand(Family::Windows), Some("windows"));
-        assert_eq!(builder_subcommand(Family::NixOs), None);
+        assert_eq!(builder_subcommand(Family::NixOs), Some("nixos"));
     }
 
     #[test]
