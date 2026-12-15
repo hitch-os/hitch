@@ -87,9 +87,9 @@ manager and never self-update.
 | Debian | Live (GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt, LXDE) | 13 (Trixie) |
 | Kali Linux | Live (from your own ISO) | 2026.3 (Secure Boot must be off) |
 | Fedora | Workstation, KDE Plasma, all 12 Spins, all 8 Labs | 45 & 44 (all 22 editions; Secure Boot & SELinux enforcing) |
-| openSUSE Tumbleweed | KDE Plasma, GNOME, Xfce | Rolling (native, rootless, VM, twin-drive; Secure Boot on) |
-| Arch Linux | KDE Plasma, GNOME, Xfce, Minimal | Rolling (native, VM; Secure Boot must be off) |
-| CachyOS | KDE Plasma, GNOME, Xfce | Rolling (native, twin-drive; Secure Boot must be off) |
+| openSUSE | Tumbleweed (KDE, GNOME, Xfce), Leap 16.0 (KDE, GNOME) | Tumbleweed (native, rootless, VM, twin-drive) & Leap 16.0 (Secure Boot & SELinux enforcing) |
+| Arch Linux | KDE Plasma, GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, i3, Minimal | Rolling (native, VM, Hyprland; Secure Boot must be off) |
+| CachyOS | KDE Plasma, GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, i3 | Rolling (native, twin-drive; Secure Boot must be off) |
 | NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
 
