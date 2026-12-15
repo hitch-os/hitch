@@ -84,7 +84,15 @@ new_identity() {
     fi
 }
 
-ZONEINFO=${ZONEINFO:-/usr/share/zoneinfo}
+if [[ -z ${ZONEINFO:-} ]]; then
+    if [[ -d /usr/share/zoneinfo ]]; then
+        ZONEINFO=/usr/share/zoneinfo
+    elif [[ -d /etc/zoneinfo ]]; then
+        ZONEINFO=/etc/zoneinfo
+    else
+        ZONEINFO=/usr/share/zoneinfo
+    fi
+fi
 
 # The time zone (systems without their own setup would otherwise stay on UTC).
 set_timezone() {
@@ -95,7 +103,9 @@ set_timezone() {
         return 0
     fi
     log "time zone $tz"
+    rm -f "$root/etc/localtime"
     ln -sf "$ZONEINFO/$tz" "$root/etc/localtime"
+    [[ -L $root/etc/timezone ]] && rm -f "$root/etc/timezone"
     printf '%s\n' "$tz" >"$root/etc/timezone"
 }
 
@@ -110,7 +120,12 @@ set_hostname() {
     if command -v hostnamectl >/dev/null && hostnamectl set-hostname "$name" 2>/dev/null; then
         :
     else
+        [[ -L /etc/hostname ]] && rm -f /etc/hostname
         printf '%s\n' "$name" > /etc/hostname
+        printf '%s\n' "$name" > /proc/sys/kernel/hostname 2>/dev/null || true
+    fi
+    if [[ -L /etc/hosts ]]; then
+        cp --remove-destination "$(readlink -f /etc/hosts)" /etc/hosts
     fi
     if [[ -f /etc/hosts ]] && grep -q '^127\.0\.1\.1' /etc/hosts; then
         sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$name/" /etc/hosts
