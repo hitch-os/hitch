@@ -7,7 +7,7 @@ use crate::Message;
 use crate::style::{self, INK, WHITE};
 use iced::widget::{button, column, container, mouse_area, row, space, stack, svg};
 use iced::window::{self, Direction};
-use iced::{Element, Length, Task, mouse};
+use iced::{Alignment, Element, Length, Padding, Task, mouse};
 
 type E<'a> = Element<'a, Message>;
 
@@ -57,8 +57,9 @@ pub fn title_bar<'a>(header: E<'a>, maximized: bool) -> E<'a> {
             control(CLOSE, Chrome::Close, true),
         ]
         .spacing(2)
-        .padding([8, 10]),
+        .padding(Padding::new(0.0).top(10).right(12)),
     ]
+    .align_y(Alignment::Center)
     .into()
 }
 
