@@ -697,7 +697,7 @@ fn configure_language(cx: &mut Ctx, root: &Path, lang: &str, keyboard: Option<&s
     if let Some(kb) = keyboard.filter(|k| !k.is_empty()) {
         cx.host.write_file(
             &root.join("etc/vconsole.conf"),
-            &format!("KEYMAP={kb}\n"),
+            &format!("KEYMAP={kb}\nXKBLAYOUT={kb}\n"),
             0o644,
         )?;
         cx.host.create_dir_all(&root.join("etc/X11/xorg.conf.d"))?;
