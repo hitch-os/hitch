@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 
 PackageIdentifier: Hitch.Hitch
-PackageVersion: 0.1.0-rc.7
+PackageVersion: 0.1.0
 PackageLocale: en-US
 Publisher: Hitch OS
 PublisherUrl: https://hitch-os.github.io
@@ -21,6 +21,6 @@ Tags:
   - windows-to-go
   - installer
   - portable-os
-ReleaseNotesUrl: https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.7
+ReleaseNotesUrl: https://github.com/hitch-os/hitch/releases/tag/v0.1.0
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0

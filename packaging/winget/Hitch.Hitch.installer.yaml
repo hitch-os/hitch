@@ -1,13 +1,13 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 
 PackageIdentifier: Hitch.Hitch
-PackageVersion: 0.1.0-rc.7
+PackageVersion: 0.1.0
 InstallerType: inno
 Scope: machine
 UpgradeBehavior: install
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/hitch-os/hitch/releases/download/v0.1.0-rc.7/Hitch-0.1.0-rc.7-Setup.exe
-    InstallerSha256: 8F6447631C063955C2377813C15DF5EDF2AC2E889DB6780505DB5ED476B0C03D
+    InstallerUrl: https://github.com/hitch-os/hitch/releases/download/v0.1.0/Hitch-0.1.0-Setup.exe
+    InstallerSha256: 66EE9D118998EA39E5D7CC5D0F0BD48A9CD987996EB7E0B323AD21DF2BF4C1A5
 ManifestType: installer
 ManifestVersion: 1.6.0

@@ -1,7 +1,7 @@
 # Maintainer: Hitch OS <https://github.com/hitch-os/hitch>
 pkgname=hitch-bin
-pkgver=0.1.0rc7
-_tag=v0.1.0-rc.7
+pkgver=0.1.0
+_tag=v0.1.0
 pkgrel=1
 pkgdesc="Install full, persistent Linux systems and Windows To Go onto USB or secondary drives"
 arch=('x86_64')
@@ -20,7 +20,7 @@ conflicts=('hitch')
 source=(
     "hitch-linux-x86_64-${pkgver}.tar.gz::https://github.com/hitch-os/hitch/releases/download/${_tag}/hitch-linux-x86_64.tar.gz"
 )
-sha256sums=('e4db8678245b81cd1d902a0e448e00548e6de4d5580fa39fd8f439a4c0d161a3')
+sha256sums=('9f2717327f8b976f3b9b423f9d316bb9883506a4703163527c58b94a8a63679f')
 
 package() {
     cd "$srcdir/hitch"
