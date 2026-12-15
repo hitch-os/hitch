@@ -104,7 +104,13 @@ main() {
         printf '%s\n' "Could not create the account; it will be asked again at the next start."
         exit 1
     fi
-    printf '%s:%s\n' "$user" "$pass" | chpasswd
+    if ! printf '%s:%s\n' "$user" "$pass" | chpasswd; then
+        # Some distros (e.g. openSUSE Leap 16.0) enforce strict PAM checks in
+        # `chpasswd`; fall back to writing a SHA-512 hash directly via `usermod`.
+        if command -v openssl >/dev/null 2>&1; then
+            usermod --password "$(openssl passwd -6 "$pass")" "$user"
+        fi
+    fi
     unset pass again
     rm -f "$MARK"
     log "created user $user"
