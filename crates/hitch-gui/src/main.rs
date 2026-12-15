@@ -59,6 +59,7 @@ pub enum Message {
     Search(String),
     Pick(String),
     UseDownload,
+    OpenUrl(String),
     ChooseIso,
     IsoChosen(Option<PathBuf>),
     FileDropped(PathBuf),
@@ -207,6 +208,7 @@ impl App {
                     w.source = Source::Download;
                 }
             }
+            Message::OpenUrl(url) => open_url(&url),
             Message::ChooseIso => {
                 w.source = Source::Iso(match &w.source {
                     Source::Iso(p) => p.clone(),
@@ -665,4 +667,20 @@ fn main() -> iced::Result {
             ..window::Settings::default()
         })
         .run()
+}
+
+fn open_url(url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
 }

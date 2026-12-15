@@ -248,21 +248,35 @@ pub fn segment(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style
 
 /// A selectable option box (radio-like rows: source, install mode, build method).
 pub fn choice(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| button::Style {
-        background: Some(Background::Color(if selected {
-            TEAL_TINT
-        } else if status == button::Status::Hovered {
-            PAPER
-        } else {
-            WHITE
-        })),
-        text_color: INK,
-        border: Border {
-            color: if selected { TEAL } else { BORDER },
-            width: if selected { 1.5 } else { 1.0 },
-            radius: 10.0.into(),
-        },
-        ..button::Style::default()
+    move |_, status| {
+        if status == button::Status::Disabled {
+            return button::Style {
+                background: Some(Background::Color(rgb(0xF3F3F0))),
+                text_color: Color { a: 0.45, ..MUTED },
+                border: Border {
+                    color: Color { a: 0.55, ..BORDER },
+                    width: 1.0,
+                    radius: 10.0.into(),
+                },
+                ..button::Style::default()
+            };
+        }
+        button::Style {
+            background: Some(Background::Color(if selected {
+                TEAL_TINT
+            } else if status == button::Status::Hovered {
+                PAPER
+            } else {
+                WHITE
+            })),
+            text_color: INK,
+            border: Border {
+                color: if selected { TEAL } else { BORDER },
+                width: if selected { 1.5 } else { 1.0 },
+                radius: 10.0.into(),
+            },
+            ..button::Style::default()
+        }
     }
 }
 

@@ -492,6 +492,19 @@ fn system(app: &App) -> E<'_> {
     ]
     .spacing(if app.narrow { 14 } else { 20 })
     .align_y(Alignment::Center);
+    if !w.can_download()
+        && let Some(url) = w
+            .picked_entry()
+            .and_then(|e| e.homepage.as_deref())
+            .filter(|u| u.starts_with("https://"))
+    {
+        source_row = source_row.push(
+            button(text("Get ISO ↗").size(13).font(MEDIUM))
+                .padding([8, 4])
+                .style(style::link)
+                .on_press(Message::OpenUrl(url.to_string())),
+        );
+    }
     // Narrow: no drop box (the heading says an ISO can be dropped anywhere).
     if !app.narrow {
         source_row = source_row.push(
