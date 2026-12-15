@@ -18,7 +18,7 @@
 Unlike live-USB tools, Hitch makes a real install: updates, apps and files stay,
 and a portable drive boots on any UEFI PC.
 
-> **Status:** [`v0.1.0-rc.5`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.5) is live
+> **Status:** [`v0.1.0-rc.6`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.6) is live
 > as a pre-release for Windows and Linux. Every supported system below passes automated UEFI
 > boot tests (with Secure Boot where the system supports it) on both native Linux and the Windows
 > builder VM.
@@ -92,7 +92,7 @@ manager and never self-update.
 | Arch Linux | KDE Plasma, GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, i3, Minimal | Rolling (native, VM, Hyprland; Secure Boot must be off) |
 | CachyOS | KDE Plasma, GNOME, Xfce, Cinnamon, MATE, LXQt, Budgie, COSMIC, Sway, Hyprland, i3 | Rolling (native, twin-drive; Secure Boot must be off) |
 | NixOS | GNOME, KDE Plasma, Xfce, Minimal | 26.05 (declarative `nixos-install`; Secure Boot must be off) |
-| Windows To Go | Windows 11 / 10 (from your own ISO) | Experimental (UEFI + Secure Boot, direct-to-drive on Windows & Linux) |
+| Windows To Go | Windows 11 / 10 (from your own ISO) | Real-hardware tested (UEFI + Secure Boot, OOBE or preset account, direct-to-drive on Windows & Linux) |
 
 Each boot test builds from the official ISO, writes it as a USB stick, boots it in a fresh UEFI PC
 (Secure Boot on where the system supports it), and checks the first start in a language other than

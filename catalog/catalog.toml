@@ -1890,6 +1890,6 @@ setup_creates_account = true
 family = "windows"
 source = "iso"
 secure_boot = "works"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 30
 homepage = "https://www.microsoft.com/software-download/windows11"
