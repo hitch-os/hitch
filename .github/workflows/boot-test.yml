@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       this_pc:
-        description: "This PC only" mode — register and verify a UEFI NVRAM boot entry
+        description: "This PC only mode - register and verify a UEFI NVRAM boot entry"
         type: boolean
         default: false
 
