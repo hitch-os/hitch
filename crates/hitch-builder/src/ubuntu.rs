@@ -735,7 +735,13 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
         let recovery = if is_pop {
             let rec_dir = join(work, "recovery");
             cx.host.create_dir_all(&rec_dir)?;
-            cx.run(Cmd::new("cp").args(["-rL", &format!("{}/.", s(&iso)), &s(&rec_dir)]))?;
+            cx.run(Cmd::new("sh").args([
+                "-c",
+                "cd \"$1\" && find . -mindepth 1 -type d -exec mkdir -p \"$2/{}\" + && find . -mindepth 1 -type f -exec cp \"{}\" \"$2/{}\" \\;",
+                "sh",
+                &s(&iso),
+                &s(&rec_dir),
+            ]))?;
             for l in &iso_layers {
                 if let Some(off) = l.offset {
                     let dst = join(&rec_dir, &l.path);
@@ -873,7 +879,7 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             cx.log("copying Pop!_OS recovery partition from ISO");
             cx.run(Cmd::new("sh").args([
                 "-c",
-                "cp -rL \"$1/.\" \"$2/\" 2>/dev/null || cp -r --no-preserve=ownership,mode \"$1/.\" \"$2/\"",
+                "cd \"$1\" && find . -mindepth 1 -type d -exec mkdir -p \"$2/{}\" + && find . -mindepth 1 -type f -exec cp \"{}\" \"$2/{}\" \\;",
                 "sh",
                 &s(&iso),
                 &s(&rec_mnt),
@@ -1891,6 +1897,14 @@ fn install_pop_systemd_boot(
     )?;
 
     // Copy live kernel + initrd for the Pop!_OS Recovery boot entry.
+    // On Pop!_OS ISOs `casper` is a symlink to `casper_pop-os_...`; FAT32 does not store
+    // symlinks, so point `live-media-path` at the real target directory name.
+    let rec_casper = cx
+        .host
+        .read_link(live_dir)?
+        .map(|t| t.trim_start_matches('/').trim_end_matches('/').to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| live_rel.to_string());
     let rec_vmlinuz = ["vmlinuz.efi", "vmlinuz"]
         .iter()
         .map(|n| join(live_dir, n))
@@ -1906,7 +1920,7 @@ fn install_pop_systemd_boot(
             &join(&entries_dir, "Recovery.conf"),
             &format!(
                 "title Pop!_OS recovery\n\
-                 options boot=casper hostname=recovery userfullname=Recovery username=recovery live-media-path=/{live_rel} noprompt\n\
+                 options boot=casper hostname=recovery userfullname=Recovery username=recovery live-media-path=/{rec_casper} noprompt\n\
                  linux /EFI/Recovery/vmlinuz.efi\n\
                  initrd /EFI/Recovery/initrd.gz\n"
             ),

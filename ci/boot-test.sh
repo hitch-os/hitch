@@ -100,7 +100,7 @@ case $distro in
             sort -V | tail -n1)
         ;;
     pop)
-        release=${release:-24.04} flavour=${flavour:-intel}
+        release=${release:-24.04} flavour=${flavour:-generic}
         curl -fsSL "https://api.pop-os.org/builds/$release/$flavour" -o build.json
         url=$(jq -r .url build.json)
         iso=${url##*/} base=${url%/*}
