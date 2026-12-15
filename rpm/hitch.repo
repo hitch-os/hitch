@@ -1,0 +1,7 @@
+[hitch]
+name=Hitch
+baseurl=https://hitch-os.github.io/hitch/rpm/x86_64
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://hitch-os.github.io/hitch/rpm/hitch.asc
