@@ -173,13 +173,19 @@ pin_fstab() {
         [[ -n $esp ]] && esp_uuid=$(lsblk -no PARTUUID "$esp")
         if valid_partuuid "$root_uuid" && valid_partuuid "$esp_uuid"; then
             mkdir -p /etc/nixos
-            cat >/etc/nixos/hitch-device.nix <<NIX
-{ lib, ... }:
-{
-  fileSystems."/".device = lib.mkForce "/dev/disk/by-partuuid/$root_uuid";
-  fileSystems."/boot".device = lib.mkForce "/dev/disk/by-partuuid/$esp_uuid";
-}
-NIX
+            {
+                echo '{ lib, ... }:'
+                echo '{'
+                echo "  fileSystems.\"/\".device = lib.mkForce \"/dev/disk/by-partuuid/$root_uuid\";"
+                echo "  fileSystems.\"/boot\".device = lib.mkForce \"/dev/disk/by-partuuid/$esp_uuid\";"
+                if [[ -n ${CONF[hostname]:-} ]] && valid_hostname "${CONF[hostname]}"; then
+                    echo "  networking.hostName = lib.mkForce \"${CONF[hostname]}\";"
+                fi
+                if [[ -n ${CONF[timezone]:-} ]] && valid_timezone "${CONF[timezone]}"; then
+                    echo "  time.timeZone = lib.mkForce \"${CONF[timezone]}\";"
+                fi
+                echo '}'
+            } >/etc/nixos/hitch-device.nix
             log "fstab now uses this drive's PARTUUIDs"
         fi
         return 0

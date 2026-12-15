@@ -494,13 +494,13 @@ pub fn configuration_nix(profile: &NixProfile, lang: &str, keyboard: Option<&str
         NixDesktop::Minimal => "",
     };
     format!(
-        r#"{{ pkgs, ... }}:
+        r#"{{ lib, pkgs, ... }}:
 
 {{
   imports = [
     ./hardware-configuration.nix
     ./hitch.nix
-  ];
+  ] ++ lib.optional (builtins.pathExists ./hitch-device.nix) ./hitch-device.nix;
 
   networking.hostName = "hitch";
   networking.networkmanager.enable = true;
