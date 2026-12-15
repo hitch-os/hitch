@@ -122,7 +122,12 @@ jobs:
           if ($code -ne 0) { exit 1 }
           Get-Content qemu-out.txt -TotalCount 1 | Out-File -Encoding utf8 qemu-version.txt
       - name: Build
-        run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $env:HITCH_VERSION = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - uses: actions/download-artifact@v8
         with:
           name: guest
@@ -228,7 +233,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm file xvfb xauth libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0
       - name: Build
-        run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            export HITCH_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
       - uses: actions/download-artifact@v8
         with:
           name: guest

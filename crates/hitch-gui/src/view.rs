@@ -218,6 +218,12 @@ fn header(app: &App) -> E<'_> {
             .style(style::tinted(style::WARN_TINT)),
         );
     }
+    right = right.push(
+        text(format!("v{}", crate::update::current_version()))
+            .size(12)
+            .font(MEDIUM)
+            .color(FAINT),
+    );
     row![
         row![wordmark(), steps]
             .spacing(if app.narrow { 28 } else { 40 })

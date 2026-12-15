@@ -10,7 +10,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const RELEASES_API: &str = "https://api.github.com/repos/hitch-os/hitch/releases?per_page=20";
-const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const CURRENT_VERSION: &str = match option_env!("HITCH_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
+pub fn current_version() -> &'static str {
+    CURRENT_VERSION
+}
 
 /// Optional minisign public key for `SHA256SUMS.minisig` on GitHub Releases. Once the
 /// maintainer sets a real `RW...` key here, every self-update requires a valid signature.
