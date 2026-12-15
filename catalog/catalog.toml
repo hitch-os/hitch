@@ -1659,7 +1659,8 @@ setup_creates_account = false
 family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
+tested = ["26.05"]
 estimated_install_gb = 12
 homepage = "https://nixos.org/download/"
 
@@ -1677,7 +1678,8 @@ setup_creates_account = false
 family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
+tested = ["26.05"]
 estimated_install_gb = 12
 homepage = "https://nixos.org/download/"
 
@@ -1695,7 +1697,8 @@ setup_creates_account = false
 family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
+tested = ["26.05"]
 estimated_install_gb = 10
 homepage = "https://nixos.org/download/"
 
@@ -1713,7 +1716,8 @@ setup_creates_account = false
 family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
+tested = ["26.05"]
 estimated_install_gb = 6
 homepage = "https://nixos.org/download/"
 

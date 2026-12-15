@@ -14,8 +14,8 @@ done
 say "display manager: $(systemctl show -p Id --value display-manager.service 2>/dev/null) ($(systemctl is-active display-manager.service 2>/dev/null))"
 sleep 60
 
-# People with accounts (uid 1000 and up, as installers make them).
-users=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 { printf "%s ", $1 }')
+# People with accounts (uid 1000 and up, excluding nologin/noshell daemon users like NixOS's nixbld*).
+users=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 && $7 !~ /(nologin|noshell|false)$/ { printf "%s ", $1 }')
 say "accounts: ${users:-none}"
 for u in $users; do say "password $(passwd -S "$u" 2>/dev/null)"; done
 
