@@ -284,6 +284,7 @@ pub(crate) mod tests {
                 admin: false,
                 force_password_change: true,
             }),
+            boot_label: None,
         }
     }
 

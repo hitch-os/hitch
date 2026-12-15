@@ -19,6 +19,8 @@ pub struct FirstbootConf {
     /// No account given: Hitch asks for it on screen before the login screen
     /// (`account=ask`), for systems whose own first start cannot create one.
     pub ask_account: bool,
+    /// Optional UEFI firmware boot-menu label ("This PC only" mode).
+    pub boot_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +45,8 @@ pub enum FirstbootError {
     Hostname(String),
     #[error("time zone '{0}' is not a zone name such as Europe/Berlin")]
     Timezone(String),
+    #[error("boot label '{0}' may only use letters, digits, spaces, '-', '_', '.', '(' or ')'")]
+    BootLabel(String),
     #[error("full name may not contain ':', ',' or line breaks")]
     FullName,
     #[error("password hash is not a crypt(3) hash")]
@@ -80,6 +84,24 @@ pub fn valid_hostname(s: &str) -> bool {
         && !s.starts_with('-')
         && !s.ends_with('-')
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+pub fn valid_boot_label(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 48
+        && s.trim() == s
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '(' | ')'))
+}
+
+pub fn sanitize_boot_label(raw: &str) -> Option<String> {
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '(' | ')'))
+        .take(48)
+        .collect();
+    let trimmed = clean.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
 fn valid_hash(s: &str) -> bool {
@@ -131,6 +153,12 @@ impl FirstbootConf {
         } else if self.ask_account {
             out.push_str("account=ask\n");
         }
+        if let Some(label) = &self.boot_label {
+            if !valid_boot_label(label) {
+                return Err(FirstbootError::BootLabel(label.clone()));
+            }
+            writeln!(out, "boot_label={label}").unwrap();
+        }
         Ok(out)
     }
 }
@@ -174,6 +202,8 @@ impl FirstbootConf {
                 "account" => {
                     return Err(FirstbootError::Malformed("account must be ask".into()));
                 }
+                "boot_label" if valid_boot_label(v) => conf.boot_label = Some(v.to_string()),
+                "boot_label" => return Err(FirstbootError::BootLabel(v.to_string())),
                 _ => return Err(FirstbootError::Malformed(format!("unknown key '{k}'"))),
             }
         }
@@ -243,6 +273,7 @@ mod tests {
                 admin: false,
                 force_password_change: true,
             }),
+            boot_label: None,
         };
         let text = conf.render().unwrap();
         assert!(text.contains("hostname=lab-3\n"));
@@ -259,6 +290,7 @@ mod tests {
             timezone: None,
             hostname: Some("bad host".into()),
             account: None,
+            boot_label: None,
         };
         assert!(matches!(conf.render(), Err(FirstbootError::Hostname(_))));
 
@@ -286,6 +318,7 @@ mod tests {
             account: None,
             ask_account: true,
             timezone: None,
+            boot_label: None,
         };
         let text = conf.render().unwrap();
         assert!(text.contains("account=ask\n"));
@@ -340,6 +373,7 @@ mod tests {
                 admin: true,
                 force_password_change: false,
             }),
+            boot_label: Some("Ubuntu (Hitch)".into()),
         };
         let text = conf.render().unwrap();
         assert_eq!(FirstbootConf::parse(&text).unwrap(), conf);
@@ -357,6 +391,7 @@ mod tests {
             "password_hash=$6$a$b\n",
             "username=student\npassword_hash=plain\n",
             "username=student\npassword_hash=$6$a$b\nadmin=maybe\n",
+            "boot_label=bad;rm -rf /\n",
             "no equals sign\n",
         ];
         for b in bad {

@@ -294,6 +294,9 @@ else
     printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" "username=ci" "password_hash=$hash" "admin=yes" \
         "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
 fi
+if [[ ${HITCH_THIS_PC:-no} == yes ]]; then
+    printf '%s\n' "boot_label=Hitch CI" >> firstboot.conf
+fi
 "$helper_bin" personalize --image-file os.img --firstboot firstboot.conf | tee personalize.log
 grep -q '"event":"personalized"' personalize.log
 
@@ -534,6 +537,10 @@ else
 fi
 expect 'hitch-firstboot: removing .*firstboot.conf' "config with the hash removed"
 expect 'hitch-firstboot: (keeping the machine-id|creating a new machine-id)' "machine-id handled"
+if [[ ${HITCH_THIS_PC:-no} == yes ]]; then
+    expect "hitch-firstboot: registered UEFI boot entry 'Hitch CI'" "UEFI NVRAM boot entry registered"
+    expect 'hitch-ci: efiboot: .*Hitch CI' "UEFI NVRAM entry visible in efibootmgr"
+fi
 if [[ -n ${HITCH_LANG:-} ]]; then
     expect "hitch-firstboot: language ${HITCH_LANG}.UTF-8, keyboard ${HITCH_KEYBOARD:-}" \
         "language ${HITCH_LANG}, keyboard ${HITCH_KEYBOARD:-}"

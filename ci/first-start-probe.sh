@@ -30,6 +30,9 @@ else
     say "no first-account setup running"
 fi
 while IFS= read -r line; do say "session: $line"; done < <(loginctl list-sessions --no-legend 2>/dev/null)
+if command -v efibootmgr >/dev/null; then
+    say "efiboot: $(efibootmgr 2>/dev/null | tr '\n' ' ')"
+fi
 # What went wrong during this boot (a greeter that keeps restarting shows up here).
 while IFS= read -r line; do say "journal: $line"; done < <(journalctl -b -p err --no-pager -o short-monotonic 2>/dev/null | tail -n 60)
 while IFS= read -r line; do say "greeter: $line"; done < <(journalctl -b --no-pager -o cat _COMM=gnome-shell _COMM=gdm-session-wor _COMM=gdm-wayland-ses _COMM=gdm-x-session 2>/dev/null | grep -iE 'error|fail|crash|abort|segfault|cannot|unable' | tail -n 30)

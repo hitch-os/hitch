@@ -354,6 +354,32 @@ mount_own_esp() {
     fi
 }
 
+# In "This PC only" mode, register a named UEFI NVRAM boot entry pointing at this drive's
+# EFI fallback loader (\EFI\BOOT\BOOTX64.EFI) without changing the PC's default boot order.
+register_boot_entry() {
+    local label=${CONF[boot_label]:-} src dev disk esp part
+    [[ -n $label ]] || return 0
+    [[ -d /sys/firmware/efi ]] || return 0
+    command -v efibootmgr >/dev/null || return 0
+    if efibootmgr 2>/dev/null | grep -Fq "$label"; then
+        log "UEFI boot entry '$label' already present"
+        return 0
+    fi
+    src=$(root_source) || return 0
+    dev=$(readlink -f "$src")
+    disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
+    esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
+    [[ -n $esp ]] || return 0
+    part=$(lsblk -no PARTN "$esp" 2>/dev/null | head -n1)
+    [[ $part =~ ^[0-9]+$ ]] || part=1
+    if efibootmgr --create-only --disk "$disk" --part "$part" --label "$label" \
+        --loader '\EFI\BOOT\BOOTX64.EFI' >/dev/null 2>&1; then
+        log "registered UEFI boot entry '$label'"
+    else
+        log "could not register UEFI boot entry '$label' (firmware may disallow NVRAM writes)"
+    fi
+}
+
 find_conf() {
     local c
     for c in "${CONF_CANDIDATES[@]}"; do
@@ -377,6 +403,7 @@ main() {
     set_hostname
     set_timezone
     pin_fstab
+    register_boot_entry
     grow_root
     create_user
     cleanup "$conf"

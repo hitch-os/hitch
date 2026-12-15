@@ -656,6 +656,9 @@ impl Wizard {
                     Some((r.username.clone(), h))
                 }
             };
+            let boot_label = (self.mode == InstallMode::ThisPc)
+                .then(|| firstboot::sanitize_boot_label(&format!("{} (Hitch)", entry.name)))
+                .flatten();
             let conf = FirstbootConf {
                 ask_account: hitch_asks,
                 timezone: Some(self.timezone.to_string()),
@@ -667,6 +670,7 @@ impl Wizard {
                     admin: self.admin,
                     force_password_change: self.force_change,
                 }),
+                boot_label,
             };
             conf.render().map_err(|e| e.to_string())?; // refuse anything the drive would reject
             confs.push(conf);
