@@ -224,7 +224,9 @@ grep -q '"event":"personalized"' personalize.log
 say "Adding the first-start probe (test image only)"
 loop=$(sudo losetup --find --show --partscan os.img)
 mkdir -p mnt
-sudo mount "${loop}p2" mnt
+root_part=$(lsblk -lnpo NAME,PARTLABEL "$loop" | awk '$2 == "hitch-root" { print $1; exit }')
+root_part=${root_part:-${loop}p2}
+sudo mount "$root_part" mnt
 sudo install -D -m 755 "$probe_src" mnt/usr/lib/hitch/ci-first-start-probe
 sudo tee mnt/etc/systemd/system/hitch-ci-probe.service >/dev/null <<'UNIT'
 [Unit]
@@ -261,9 +263,12 @@ if [[ $twin == yes ]]; then
     # ESPs' grub.cfg files search for.
     for img in os.img twin.img; do
         l=$(sudo losetup --find --show --partscan "$img")
-        say "$img root: $(sudo blkid -o value -s UUID "${l}p2")"
+        rp=$(lsblk -lnpo NAME,PARTLABEL "$l" | awk '$2 == "hitch-root" { print $1; exit }')
+        rp=${rp:-${l}p2}
+        say "$img root: $(sudo blkid -o value -s UUID "$rp")"
         sudo mount -o ro "${l}p1" mnt
-        sudo grep -rH -e search -e prefix -e configfile mnt/EFI --include=grub.cfg || true
+        sudo grep -rH -e search -e prefix -e configfile mnt/EFI --include=grub.cfg 2>/dev/null || true
+        sudo grep -rH -e linux -e options mnt/loader/entries --include='*.conf' 2>/dev/null || true
         sudo umount mnt
         sudo losetup -d "$l"
     done

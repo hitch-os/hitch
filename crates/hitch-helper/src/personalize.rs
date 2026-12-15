@@ -58,8 +58,9 @@ fn new_fs_uuid<D: Read + Write + Seek>(disk: &mut D) -> Result<Result<String, &'
     }
 }
 
-/// Replace `old` with `new` (same length) in every file under `EFI/` on the EFI partition.
-/// Returns how many files changed.
+/// Replace `old` with `new` (same length) in every file under `EFI/` and `loader/` on the EFI
+/// partition, and rename any `EFI/` subdirectory whose name embeds `old` (e.g. Pop!_OS's
+/// `EFI/Pop_OS-<uuid>`). Returns how many files changed.
 pub fn replace_on_esp<D: Read + Write + Seek>(
     disk: &mut D,
     old: &[u8],
@@ -76,37 +77,55 @@ pub fn replace_on_esp<D: Read + Write + Seek>(
     let fs = fatfs::FileSystem::new(part, fatfs::FsOptions::new())
         .context("the EFI partition is not a FAT filesystem")?;
     let mut changed = 0;
-    if let Ok(efi) = fs.root_dir().open_dir("EFI") {
-        let mut dirs = vec![efi];
-        while let Some(dir) = dirs.pop() {
-            for entry in dir.iter() {
-                let entry = entry?;
-                let name = entry.file_name();
-                if name == "." || name == ".." {
-                    continue;
-                }
-                if entry.is_dir() {
-                    dirs.push(entry.to_dir());
-                    continue;
-                }
-                let mut file = entry.to_file();
-                let mut data = Vec::new();
-                file.read_to_end(&mut data)?;
-                let mut hit = false;
-                let mut i = 0;
-                while let Some(pos) = data[i..].windows(old.len()).position(|w| w == old) {
-                    let at = i + pos;
-                    data[at..at + old.len()].copy_from_slice(new);
-                    i = at + old.len();
-                    hit = true;
-                }
-                if hit {
-                    file.seek(SeekFrom::Start(0))?;
-                    file.write_all(&data)?;
-                    file.flush()?;
-                    changed += 1;
+    for top in ["EFI", "loader"] {
+        if let Ok(root_sub) = fs.root_dir().open_dir(top) {
+            let mut dirs = vec![root_sub];
+            while let Some(dir) = dirs.pop() {
+                for entry in dir.iter() {
+                    let entry = entry?;
+                    let name = entry.file_name();
+                    if name == "." || name == ".." {
+                        continue;
+                    }
+                    if entry.is_dir() {
+                        dirs.push(entry.to_dir());
+                        continue;
+                    }
+                    let mut file = entry.to_file();
+                    let mut data = Vec::new();
+                    file.read_to_end(&mut data)?;
+                    let mut hit = false;
+                    let mut i = 0;
+                    while let Some(pos) = data[i..].windows(old.len()).position(|w| w == old) {
+                        let at = i + pos;
+                        data[at..at + old.len()].copy_from_slice(new);
+                        i = at + old.len();
+                        hit = true;
+                    }
+                    if hit {
+                        file.seek(SeekFrom::Start(0))?;
+                        file.write_all(&data)?;
+                        file.flush()?;
+                        changed += 1;
+                    }
                 }
             }
+        }
+    }
+    // Rename `EFI/Pop_OS-<old>` -> `EFI/Pop_OS-<new>` (or any EFI/ subdir embedding the old UUID).
+    if let (Ok(old_s), Ok(new_s)) = (std::str::from_utf8(old), std::str::from_utf8(new))
+        && let Ok(efi) = fs.root_dir().open_dir("EFI")
+    {
+        let mut to_rename = Vec::new();
+        for entry in efi.iter() {
+            let entry = entry?;
+            let name = entry.file_name();
+            if entry.is_dir() && name.contains(old_s) {
+                to_rename.push((name.clone(), name.replace(old_s, new_s)));
+            }
+        }
+        for (from, to) in to_rename {
+            efi.rename(&from, &efi, &to)?;
         }
     }
     fs.unmount()?;
@@ -376,5 +395,38 @@ pub(crate) mod tests {
         assert_eq!(s.write(&[1, 2, 3, 4]).unwrap(), 2);
         assert!(s.write(&[5]).is_err());
         assert_eq!(&d.get_ref()[1534..1537], &[1, 2, 0]);
+    }
+
+    #[test]
+    fn systemd_boot_entries_and_pop_dir_follow_new_uuid() {
+        let mut d = disk();
+        let old = "11111111-2222-4333-8444-555555555555";
+        let new = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        write_esp_file(
+            &mut d,
+            &format!("EFI/Pop_OS-{old}/vmlinuz.efi"),
+            b"kernel-bytes",
+        )
+        .unwrap();
+        write_esp_file(
+            &mut d,
+            "loader/entries/Pop_OS-current.conf",
+            format!(
+                "title Pop!_OS\nlinux /EFI/Pop_OS-{old}/vmlinuz.efi\noptions root=UUID={old} ro quiet\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+
+        let changed = replace_on_esp(&mut d, old.as_bytes(), new.as_bytes()).unwrap();
+        assert_eq!(changed, 1);
+
+        let entry = read_esp_file(&mut d, "loader/entries/Pop_OS-current.conf");
+        assert!(!entry.contains(old));
+        assert!(entry.contains(&format!("/EFI/Pop_OS-{new}/vmlinuz.efi")));
+        assert!(entry.contains(&format!("root=UUID={new}")));
+
+        let kernel = read_esp_file(&mut d, &format!("EFI/Pop_OS-{new}/vmlinuz.efi"));
+        assert_eq!(kernel, "kernel-bytes");
     }
 }

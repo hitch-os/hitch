@@ -459,6 +459,15 @@ pub(crate) fn build_with_kind(
 }
 
 fn measure_system(cx: &mut Ctx, dir: &Path) -> Result<(u64, String)> {
+    measure_system_layout(cx, dir, togo::ESP_SIZE_MIB, 0)
+}
+
+fn measure_system_layout(
+    cx: &mut Ctx,
+    dir: &Path,
+    esp_mib: u64,
+    recovery_mib: u64,
+) -> Result<(u64, String)> {
     // No `-x`: nothing is mounted below the merged view, and on kernels without overlayfs
     // `xino` (Alpine's, in the builder VM) its files report their layer's device, so `-x`
     // would skip nearly all of them.
@@ -474,8 +483,8 @@ fn measure_system(cx: &mut Ctx, dir: &Path) -> Result<(u64, String)> {
         .next()
         .and_then(|n| n.parse().ok())
         .ok_or_else(|| anyhow!("could not read the file count from du: {files:?}"))?;
-    let size = togo::image_size_bytes(used);
-    let root_bytes = size - (togo::ESP_SIZE_MIB + 2) * (1 << 20);
+    let size = togo::image_size_bytes_with_extra(used, esp_mib, recovery_mib);
+    let root_bytes = size - (esp_mib + recovery_mib + 2) * (1 << 20);
     let inodes = togo::root_inodes(files, root_bytes).to_string();
     cx.log(format!(
         "system uses {} MiB in {files} files; image will be {} MiB with {inodes} inodes",
@@ -485,16 +494,27 @@ fn measure_system(cx: &mut Ctx, dir: &Path) -> Result<(u64, String)> {
     Ok((size, inodes))
 }
 
-fn sgdisk_cmd(target: &str) -> Cmd {
-    Cmd::new("sgdisk")
+fn sgdisk_cmd_layout(target: &str, esp_mib: u64, recovery_mib: u64) -> Cmd {
+    let mut cmd = Cmd::new("sgdisk")
         .arg("--clear")
-        .arg(format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB))
+        .arg(format!("--new=1:1MiB:+{esp_mib}MiB"))
         .arg("--typecode=1:ef00")
-        .arg(format!("--change-name=1:{}", togo::ESP_LABEL))
-        .arg("--new=2:0:0")
-        .arg("--typecode=2:8304")
-        .arg(format!("--change-name=2:{}", togo::ROOT_LABEL))
-        .arg(target)
+        .arg(format!("--change-name=1:{}", togo::ESP_LABEL));
+    if recovery_mib > 0 {
+        cmd = cmd
+            .arg(format!("--new=2:0:+{recovery_mib}MiB"))
+            .arg("--typecode=2:0700")
+            .arg(format!("--change-name=2:{}", togo::RECOVERY_LABEL))
+            .arg("--new=3:0:0")
+            .arg("--typecode=3:8304")
+            .arg(format!("--change-name=3:{}", togo::ROOT_LABEL));
+    } else {
+        cmd = cmd
+            .arg("--new=2:0:0")
+            .arg("--typecode=2:8304")
+            .arg(format!("--change-name=2:{}", togo::ROOT_LABEL));
+    }
+    cmd.arg(target)
 }
 
 fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built> {
@@ -577,16 +597,42 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
         })?;
     cx.log(format!("{system}: layers {}", layout.layers.join(" + ")));
 
+    let is_pop = kind == LiveKind::Casper && system.to_ascii_lowercase().contains("pop");
+    let esp_mib = if is_pop {
+        togo::POP_ESP_SIZE_MIB
+    } else {
+        togo::ESP_SIZE_MIB
+    };
+    let recovery_mib = if is_pop {
+        let iso_mib = std::fs::metadata(&req.iso)
+            .map(|m| m.len() >> 20)
+            .unwrap_or(0);
+        ((iso_mib + 512).max(4096)).div_ceil(256) * 256
+    } else {
+        0
+    };
+    let iso_prefix = format!("{}/", s(&iso).trim_end_matches('/'));
+    let default_rel = match kind {
+        LiveKind::Casper => "casper",
+        LiveKind::DebianLive => "live",
+    };
+    let live_rel = s(&live_dir)
+        .strip_prefix(&iso_prefix)
+        .unwrap_or(default_rel)
+        .to_string();
+
     enum Target {
         Loop {
             size: u64,
             loop_mark: usize,
             root_dev: String,
+            fs_uuid: Option<String>,
         },
         Rootless {
             cleanup_mark: usize,
             esp: PathBuf,
             fs_uuid: String,
+            recovery: Option<PathBuf>,
         },
     }
 
@@ -594,15 +640,6 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
         // 2. Unpack the layers bottom-up into the build folder.
         cx.step();
         cx.host.create_dir_all(&root)?;
-        let iso_prefix = format!("{}/", s(&iso).trim_end_matches('/'));
-        let default_rel = match kind {
-            LiveKind::Casper => "casper",
-            LiveKind::DebianLive => "live",
-        };
-        let live_rel = s(&live_dir)
-            .strip_prefix(&iso_prefix)
-            .unwrap_or(default_rel)
-            .to_string();
         for (i, layer) in layout.layers.iter().enumerate() {
             let want = format!("{live_rel}/{layer}");
             let iso_layer = iso_layers
@@ -695,10 +732,41 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             &rootless::grub_probe_stand_in(&fs_uuid),
             0o755,
         )?;
+        let recovery = if is_pop {
+            let rec_dir = join(work, "recovery");
+            cx.host.create_dir_all(&rec_dir)?;
+            cx.run(Cmd::new("cp").args(["-rL", &format!("{}/.", s(&iso)), &s(&rec_dir)]))?;
+            for l in &iso_layers {
+                if let Some(off) = l.offset {
+                    let dst = join(&rec_dir, &l.path);
+                    if let Some(parent) = dst.parent() {
+                        cx.host.create_dir_all(parent)?;
+                    }
+                    cx.run(Cmd::new("dd").args([
+                        &format!("if={}", s(&req.iso)),
+                        &format!("of={}", s(&dst)),
+                        "bs=1M",
+                        &format!("skip={off}"),
+                        &format!("count={}", l.size),
+                        "iflag=skip_bytes,count_bytes",
+                        "status=none",
+                    ]))?;
+                }
+            }
+            cx.host.write_file(
+                &join(&rec_dir, "recovery.conf"),
+                &togo::pop_recovery_conf(locale, req.keyboard.as_deref()),
+                0o644,
+            )?;
+            Some(rec_dir)
+        } else {
+            None
+        };
         Target::Rootless {
             cleanup_mark,
             esp,
             fs_uuid,
+            recovery,
         }
     } else {
         // 2. Mount the layers, stacked.
@@ -728,9 +796,13 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             cx.mount(&["-t", "overlay", "overlay", "-o", &opt], &merged)?;
             merged
         };
-        let (size, inodes) = measure_system(cx, &system_dir)?;
+        let (size, inodes) = if is_pop {
+            measure_system_layout(cx, &system_dir, esp_mib, recovery_mib)?
+        } else {
+            measure_system(cx, &system_dir)?
+        };
 
-        // 3. Create the image: GPT with an EFI partition and a root partition.
+        // 3. Create the image: GPT with an EFI partition (+ Recovery for Pop!_OS) and root.
         cx.step();
         let out = s(&req.out);
         let size_s = size.to_string();
@@ -760,7 +832,7 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             cx.run(Cmd::new("truncate").args(["-s", &size_s, &out]))?;
             out.clone()
         };
-        let table = cx.run(sgdisk_cmd(&table_target));
+        let table = cx.run(sgdisk_cmd_layout(&table_target, esp_mib, recovery_mib));
         if req.out_device {
             cx.run(Cmd::new("losetup").args(["-d", &table_target]))?;
         }
@@ -780,18 +852,73 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
         cx.undo.push(Cmd::new("losetup").args(["-d", &loopdev]));
         let loop_mark = cx.undo.mark();
         let esp_dev = format!("{loopdev}p1");
-        let root_dev = format!("{loopdev}p2");
+        let (rec_dev, root_dev) = if is_pop {
+            (Some(format!("{loopdev}p2")), format!("{loopdev}p3"))
+        } else {
+            (None, format!("{loopdev}p2"))
+        };
         let _ = cx.run(Cmd::new("udevadm").arg("settle")); // best effort; partscan is usually enough
         cx.run(Cmd::new("mkfs.vfat").args(["-F", "32", "-n", togo::ESP_FAT_LABEL, &esp_dev]))?;
-        cx.run(Cmd::new("mkfs.ext4").args([
-            "-q",
-            "-F",
-            "-L",
-            togo::ROOT_LABEL,
-            "-N",
-            &inodes,
-            &root_dev,
-        ]))?;
+        if let Some(rec_dev) = &rec_dev {
+            cx.run(Cmd::new("mkfs.vfat").args([
+                "-F",
+                "32",
+                "-n",
+                togo::RECOVERY_FAT_LABEL,
+                rec_dev,
+            ]))?;
+            let rec_mnt = join(work, "recovery");
+            let rec_mark = cx.undo.mark();
+            cx.mount(&[rec_dev.as_str()], &rec_mnt)?;
+            cx.log("copying Pop!_OS recovery partition from ISO");
+            cx.run(Cmd::new("sh").args([
+                "-c",
+                "cp -rL \"$1/.\" \"$2/\" 2>/dev/null || cp -r --no-preserve=ownership,mode \"$1/.\" \"$2/\"",
+                "sh",
+                &s(&iso),
+                &s(&rec_mnt),
+            ]))?;
+            cx.host.write_file(
+                &join(&rec_mnt, "recovery.conf"),
+                &togo::pop_recovery_conf(locale, req.keyboard.as_deref()),
+                0o644,
+            )?;
+            let Ctx {
+                host, emit, undo, ..
+            } = cx;
+            undo.unwind_to(rec_mark, *host, *emit, true)
+                .context("unmounting the Pop!_OS recovery partition")?;
+        }
+        let fs_uuid = if is_pop {
+            let raw_uuid = cx
+                .host
+                .read_to_string(Path::new("/proc/sys/kernel/random/uuid"))?
+                .unwrap_or_default();
+            let u = rootless::check_uuid(&raw_uuid)?;
+            cx.run(Cmd::new("mkfs.ext4").args([
+                "-q",
+                "-F",
+                "-L",
+                togo::ROOT_LABEL,
+                "-N",
+                &inodes,
+                "-U",
+                &u,
+                &root_dev,
+            ]))?;
+            Some(u)
+        } else {
+            cx.run(Cmd::new("mkfs.ext4").args([
+                "-q",
+                "-F",
+                "-L",
+                togo::ROOT_LABEL,
+                "-N",
+                &inodes,
+                &root_dev,
+            ]))?;
+            None
+        };
 
         // 4. Copy the system in and prepare the chroot.
         cx.step();
@@ -812,6 +939,7 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             size,
             loop_mark,
             root_dev,
+            fs_uuid,
         }
     };
 
@@ -846,7 +974,16 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
     // 6. Portable setup.
     cx.step();
     let h = &mut *cx.host;
-    h.write_file(&join(&root, "etc/fstab"), &togo::fstab(), 0o644)?;
+    if is_pop {
+        h.create_dir_all(&join(&root, "recovery"))?;
+        h.write_file(
+            &join(&root, "etc/fstab"),
+            &togo::fstab_with_recovery(),
+            0o644,
+        )?;
+    } else {
+        h.write_file(&join(&root, "etc/fstab"), &togo::fstab(), 0o644)?;
+    }
     h.write_file(&join(&root, "etc/hostname"), "hitch\n", 0o644)?;
     // Empty machine-id: the first boot makes a new one (hitch-firstboot does too).
     h.write_file(&join(&root, "etc/machine-id"), "", 0o444)?;
@@ -917,11 +1054,27 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
     let boot = join(&root, "boot");
     let no_kernel = kernels_in(cx.host, &boot)?.is_empty();
     let installed = installed_packages(cx, &root)?;
-    let missing: Vec<&str> = BOOT_PACKAGES
-        .iter()
-        .copied()
-        .filter(|p| !installed.contains(*p))
-        .collect();
+    let missing: Vec<&str> = if is_pop {
+        // Pop!_OS boots with systemd-boot + kernelstub, not GRUB.
+        let mut need = Vec::new();
+        if !cx
+            .host
+            .exists(&join(&root, "usr/lib/systemd/boot/efi/systemd-bootx64.efi"))
+            && !installed.contains("systemd-boot-efi")
+        {
+            need.push("systemd-boot-efi");
+        }
+        if !installed.contains("kernelstub") {
+            need.push("kernelstub");
+        }
+        need
+    } else {
+        BOOT_PACKAGES
+            .iter()
+            .copied()
+            .filter(|p| !installed.contains(*p))
+            .collect()
+    };
     let mut packs = match kind {
         LiveKind::Casper => casper::language_packs_wanted(locale, &installed),
         LiveKind::DebianLive => crate::debian::language_packs_wanted(locale, &installed),
@@ -1011,69 +1164,90 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
         }
     }
 
-    // 9. Bootloader: (signed shim +) GRUB on the removable path, never in NVRAM.
+    // 9. Bootloader: systemd-boot + kernelstub for Pop!_OS; (signed shim +) GRUB elsewhere.
     cx.step();
-    if bootloader == Bootloader::Unsigned {
+    let (grub_version, own_fs_uuid) = if is_pop {
         cx.log("this system has no signed bootloader: PCs need Secure Boot off to start it");
-    }
-    let bootloader_id = kind.bootloader_id();
-    let bootloader_id_flag = format!("--bootloader-id={bootloader_id}");
-    match &target {
-        Target::Rootless { fs_uuid, .. } => {
-            let script = rootless::esp_install_script_for(
-                bootloader_id,
-                bootloader == Bootloader::Signed,
-                fs_uuid,
-            );
-            cx.run(chroot(&root, &["sh", "-c", &script]))?;
+        let root_uuid = match &target {
+            Target::Loop { fs_uuid, .. } => fs_uuid
+                .as_deref()
+                .ok_or_else(|| anyhow!("missing root UUID for Pop!_OS"))?,
+            Target::Rootless { fs_uuid, .. } => fs_uuid.as_str(),
+        };
+        install_pop_systemd_boot(
+            cx,
+            &root,
+            &live_dir,
+            &live_rel,
+            &kernels,
+            root_uuid,
+            &req.kernel_args,
+        )?;
+        ("systemd-boot".to_string(), true)
+    } else {
+        if bootloader == Bootloader::Unsigned {
+            cx.log("this system has no signed bootloader: PCs need Secure Boot off to start it");
         }
-        Target::Loop { .. } => {
-            let secure_boot = match bootloader {
-                Bootloader::Signed => "--uefi-secure-boot",
-                Bootloader::Unsigned => "--no-uefi-secure-boot",
-            };
-            for extra in [&[bootloader_id_flag.as_str()][..], &["--removable"][..]] {
-                let mut args = vec![
-                    "grub-install",
-                    "--target=x86_64-efi",
-                    "--efi-directory=/boot/efi",
-                    secure_boot,
-                    "--no-nvram",
-                ];
-                args.extend_from_slice(extra);
-                cx.run(chroot(&root, &args))?;
+        let bootloader_id = kind.bootloader_id();
+        let bootloader_id_flag = format!("--bootloader-id={bootloader_id}");
+        match &target {
+            Target::Rootless { fs_uuid, .. } => {
+                let script = rootless::esp_install_script_for(
+                    bootloader_id,
+                    bootloader == Bootloader::Signed,
+                    fs_uuid,
+                );
+                cx.run(chroot(&root, &["sh", "-c", &script]))?;
+            }
+            Target::Loop { .. } => {
+                let secure_boot = match bootloader {
+                    Bootloader::Signed => "--uefi-secure-boot",
+                    Bootloader::Unsigned => "--no-uefi-secure-boot",
+                };
+                for extra in [&[bootloader_id_flag.as_str()][..], &["--removable"][..]] {
+                    let mut args = vec![
+                        "grub-install",
+                        "--target=x86_64-efi",
+                        "--efi-directory=/boot/efi",
+                        secure_boot,
+                        "--no-nvram",
+                    ];
+                    args.extend_from_slice(extra);
+                    cx.run(chroot(&root, &args))?;
+                }
             }
         }
-    }
-    if !cx
-        .host
-        .exists(&join(&root, "boot/efi/EFI/BOOT/BOOTX64.EFI"))
-    {
-        bail!("grub-install did not create EFI/BOOT/BOOTX64.EFI");
-    }
-    cx.run(chroot(&root, &["update-grub"]))?;
-    let cfg = cx
-        .host
-        .read_to_string(&join(&root, "boot/grub/grub.cfg"))?
-        .unwrap_or_default();
-    if !cfg.contains("hitch_root") {
-        bail!("update-grub did not pick up Hitch's GRUB settings; the drive would not boot");
-    }
-    // Each drive gets its own filesystem UUID (when GRUB can read the checksum seed that
-    // allows it), so grub.cfg must not look for the image's.
-    let (cfg, _) = togo::drop_root_searches(&cfg);
-    cx.host
-        .write_file(&join(&root, "boot/grub/grub.cfg"), &cfg, 0o644)?;
-    let grub_version = cx.run(chroot(
-        &root,
-        &[
-            "dpkg-query",
-            "--showformat=${Version}",
-            "--show",
-            "grub-common",
-        ],
-    ))?;
-    let own_fs_uuid = togo::grub_reads_csum_seed(&grub_version);
+        if !cx
+            .host
+            .exists(&join(&root, "boot/efi/EFI/BOOT/BOOTX64.EFI"))
+        {
+            bail!("grub-install did not create EFI/BOOT/BOOTX64.EFI");
+        }
+        cx.run(chroot(&root, &["update-grub"]))?;
+        let cfg = cx
+            .host
+            .read_to_string(&join(&root, "boot/grub/grub.cfg"))?
+            .unwrap_or_default();
+        if !cfg.contains("hitch_root") {
+            bail!("update-grub did not pick up Hitch's GRUB settings; the drive would not boot");
+        }
+        // Each drive gets its own filesystem UUID (when GRUB can read the checksum seed that
+        // allows it), so grub.cfg must not look for the image's.
+        let (cfg, _) = togo::drop_root_searches(&cfg);
+        cx.host
+            .write_file(&join(&root, "boot/grub/grub.cfg"), &cfg, 0o644)?;
+        let grub_version = cx.run(chroot(
+            &root,
+            &[
+                "dpkg-query",
+                "--showformat=${Version}",
+                "--show",
+                "grub-common",
+            ],
+        ))?;
+        let own_fs_uuid = togo::grub_reads_csum_seed(&grub_version);
+        (grub_version, own_fs_uuid)
+    };
 
     // 10. First-boot service.
     cx.step();
@@ -1127,6 +1301,7 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             size,
             loop_mark,
             root_dev,
+            ..
         } => {
             let Ctx {
                 host, emit, undo, ..
@@ -1164,6 +1339,7 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
             cleanup_mark,
             esp,
             fs_uuid,
+            recovery,
         } => {
             for tool in rootless::DIVERTED {
                 cx.host.remove_file(&join(&root, tool))?;
@@ -1180,18 +1356,23 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
                 undo.unwind_to(cleanup_mark, *host, *emit, true)
                     .context("unmounting the build folder")?;
             }
-            let (size, inodes) = measure_system(cx, &root)?;
+            let (size, inodes) = if is_pop {
+                measure_system_layout(cx, &root, esp_mib, recovery_mib)?
+            } else {
+                measure_system(cx, &root)?
+            };
             let out = s(&req.out);
             let size_s = size.to_string();
             cx.host.remove_file(&req.out)?;
             cx.run(Cmd::new("truncate").args(["-s", &size_s, &out]))?;
-            cx.run(sgdisk_cmd(&out))?;
+            cx.run(sgdisk_cmd_layout(&out, esp_mib, recovery_mib))?;
             let esp_info = cx.run(Cmd::new("sgdisk").args(["-i", "1", &out]))?;
             let (esp_first, esp_last) =
                 rootless::partition_sectors(&esp_info).ok_or_else(|| {
                     anyhow!("could not read the EFI partition from sgdisk: {esp_info:?}")
                 })?;
-            let root_info = cx.run(Cmd::new("sgdisk").args(["-i", "2", &out]))?;
+            let root_part_num = if recovery.is_some() { "3" } else { "2" };
+            let root_info = cx.run(Cmd::new("sgdisk").args(["-i", root_part_num, &out]))?;
             let (root_first, root_last) =
                 rootless::partition_sectors(&root_info).ok_or_else(|| {
                     anyhow!("could not read the root partition from sgdisk: {root_info:?}")
@@ -1203,6 +1384,21 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
                 togo::ESP_FAT_LABEL,
                 &esp,
             )?;
+            if let Some(rec_dir) = &recovery {
+                let rec_info = cx.run(Cmd::new("sgdisk").args(["-i", "2", &out]))?;
+                let (rec_first, rec_last) =
+                    rootless::partition_sectors(&rec_info).ok_or_else(|| {
+                        anyhow!("could not read the recovery partition from sgdisk: {rec_info:?}")
+                    })?;
+                cx.host.write_fat(
+                    &req.out,
+                    rec_first * 512,
+                    (rec_last - rec_first + 1) * 512,
+                    togo::RECOVERY_FAT_LABEL,
+                    rec_dir,
+                )?;
+                let _ = cx.run(Cmd::new("rm").args(["-rf", "--one-file-system", &s(rec_dir)]));
+            }
             let root_off = root_first * 512;
             let root_kib = rootless::ext4_size_kib(root_first, root_last);
             let mut mkfs = Cmd::new("mkfs.ext4").args([
@@ -1622,6 +1818,110 @@ fn fetch_language_support(cx: &mut Ctx, root: &Path, packs: &[String]) {
     if let Some(p) = made {
         let _ = cx.host.remove_file(&p);
     }
+}
+
+/// Install native `systemd-boot` + `kernelstub` + Recovery boot entry for Pop!_OS.
+fn install_pop_systemd_boot(
+    cx: &mut Ctx,
+    root: &Path,
+    live_dir: &Path,
+    live_rel: &str,
+    kernels: &[String],
+    fs_uuid: &str,
+    kernel_args: &[String],
+) -> Result<()> {
+    let sd_efi = join(root, "usr/lib/systemd/boot/efi/systemd-bootx64.efi");
+    if !cx.host.exists(&sd_efi) {
+        bail!("Pop!_OS image is missing /usr/lib/systemd/boot/efi/systemd-bootx64.efi");
+    }
+
+    let esp = join(root, "boot/efi");
+    let boot_dir = join(&esp, "EFI/BOOT");
+    let sd_dir = join(&esp, "EFI/systemd");
+    let pop_dir_rel = format!("EFI/Pop_OS-{fs_uuid}");
+    let pop_dir = join(&esp, &pop_dir_rel);
+    let rec_efi_dir = join(&esp, "EFI/Recovery");
+    let loader_dir = join(&esp, "loader");
+    let entries_dir = join(&loader_dir, "entries");
+
+    for d in [
+        &boot_dir,
+        &sd_dir,
+        &pop_dir,
+        &rec_efi_dir,
+        &loader_dir,
+        &entries_dir,
+    ] {
+        cx.host.create_dir_all(d)?;
+    }
+
+    // Install systemd-boot on both the removable path (no NVRAM needed) and standard path.
+    cx.run(Cmd::new("cp").args([&s(&sd_efi), &s(&join(&boot_dir, "BOOTX64.EFI"))]))?;
+    cx.run(Cmd::new("cp").args([&s(&sd_efi), &s(&join(&sd_dir, "systemd-bootx64.efi"))]))?;
+
+    // Copy the newest installed kernel + initrd into EFI/Pop_OS-<uuid>/.
+    let kernel = kernels
+        .last()
+        .ok_or_else(|| anyhow!("no kernel found for Pop!_OS systemd-boot"))?;
+    let vmlinuz = join(root, &format!("boot/vmlinuz-{kernel}"));
+    let initrd = join(root, &format!("boot/initrd.img-{kernel}"));
+    cx.run(Cmd::new("cp").args([&s(&vmlinuz), &s(&join(&pop_dir, "vmlinuz.efi"))]))?;
+    cx.run(Cmd::new("cp").args([&s(&initrd), &s(&join(&pop_dir, "initrd.img"))]))?;
+
+    let mut extra = String::new();
+    for a in kernel_args {
+        extra.push(' ');
+        extra.push_str(a);
+    }
+
+    cx.host.write_file(
+        &join(&loader_dir, "loader.conf"),
+        "default Pop_OS-current\ntimeout 3\nconsole-mode max\n",
+        0o644,
+    )?;
+    cx.host.write_file(
+        &join(&entries_dir, "Pop_OS-current.conf"),
+        &format!(
+            "title Pop!_OS\n\
+             linux /{pop_dir_rel}/vmlinuz.efi\n\
+             initrd /{pop_dir_rel}/initrd.img\n\
+             options root=UUID={fs_uuid} ro quiet loglevel=0 systemd.show_status=false splash{extra}\n"
+        ),
+        0o644,
+    )?;
+
+    // Copy live kernel + initrd for the Pop!_OS Recovery boot entry.
+    let rec_vmlinuz = ["vmlinuz.efi", "vmlinuz"]
+        .iter()
+        .map(|n| join(live_dir, n))
+        .find(|p| cx.host.exists(p));
+    let rec_initrd = ["initrd.gz", "initrd"]
+        .iter()
+        .map(|n| join(live_dir, n))
+        .find(|p| cx.host.exists(p));
+    if let (Some(rv), Some(ri)) = (rec_vmlinuz, rec_initrd) {
+        cx.run(Cmd::new("cp").args([&s(&rv), &s(&join(&rec_efi_dir, "vmlinuz.efi"))]))?;
+        cx.run(Cmd::new("cp").args([&s(&ri), &s(&join(&rec_efi_dir, "initrd.gz"))]))?;
+        cx.host.write_file(
+            &join(&entries_dir, "Recovery.conf"),
+            &format!(
+                "title Pop!_OS recovery\n\
+                 options boot=casper hostname=recovery userfullname=Recovery username=recovery live-media-path=/{live_rel} noprompt\n\
+                 linux /EFI/Recovery/vmlinuz.efi\n\
+                 initrd /EFI/Recovery/initrd.gz\n"
+            ),
+            0o644,
+        )?;
+    }
+
+    // Configure kernelstub so future `apt upgrade` kernel updates update systemd-boot natively.
+    cx.host.create_dir_all(&join(root, "etc/kernelstub"))?;
+    cx.host.write_file(
+        &join(root, "etc/kernelstub/configuration"),
+        togo::pop_kernelstub_config(),
+        0o644,
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

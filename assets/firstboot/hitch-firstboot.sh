@@ -119,20 +119,23 @@ set_hostname() {
     fi
 }
 
-# Point fstab's hitch-root and hitch-esp label entries at the given PARTUUIDs.
+# Point fstab's hitch-root, hitch-esp, and (optional) hitch-recovery label entries at the given PARTUUIDs.
 rewrite_fstab() {
-    local fstab=$1 root_uuid=$2 esp_uuid=$3
+    local fstab=$1 root_uuid=$2 esp_uuid=$3 rec_uuid=${4:-}
     if ! valid_partuuid "$root_uuid" || ! valid_partuuid "$esp_uuid"; then
         return 1
     fi
     sed -i -e "s|^PARTLABEL=hitch-root\([[:space:]]\)|PARTUUID=$root_uuid\1|" \
         -e "s|^PARTLABEL=hitch-esp\([[:space:]]\)|PARTUUID=$esp_uuid\1|" "$fstab"
+    if [[ -n $rec_uuid ]] && valid_partuuid "$rec_uuid"; then
+        sed -i -e "s|^PARTLABEL=hitch-recovery\([[:space:]]\)|PARTUUID=$rec_uuid\1|" "$fstab"
+    fi
 }
 
 # Every drive Hitch writes has the same partition labels but its own GPT GUIDs. Switch
 # fstab to this drive's GUIDs, so two Hitch drives in one PC never mount each other.
 pin_fstab() {
-    local fstab=/etc/fstab src dev disk esp root_uuid esp_uuid=""
+    local fstab=/etc/fstab src dev disk esp rec root_uuid esp_uuid="" rec_uuid=""
     grep -q '^PARTLABEL=hitch-' "$fstab" 2>/dev/null || return 0
     src=$(findmnt -no SOURCE /) || return 0
     dev=$(readlink -f "$src")
@@ -140,7 +143,9 @@ pin_fstab() {
     root_uuid=$(lsblk -no PARTUUID "$dev")
     esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
     [[ -n $esp ]] && esp_uuid=$(lsblk -no PARTUUID "$esp")
-    if rewrite_fstab "$fstab" "$root_uuid" "$esp_uuid"; then
+    rec=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-recovery" { print $1; exit }')
+    [[ -n $rec ]] && rec_uuid=$(lsblk -no PARTUUID "$rec")
+    if rewrite_fstab "$fstab" "$root_uuid" "$esp_uuid" "$rec_uuid"; then
         log "fstab now uses this drive's PARTUUIDs"
     else
         log "could not read this drive's PARTUUIDs; fstab keeps the partition labels"

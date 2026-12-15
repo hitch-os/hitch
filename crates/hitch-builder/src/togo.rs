@@ -12,11 +12,14 @@
 
 /// GPT partition names; `hitch-firstboot` looks for the same names.
 pub const ESP_LABEL: &str = "hitch-esp";
+pub const RECOVERY_LABEL: &str = "hitch-recovery";
 pub const ROOT_LABEL: &str = "hitch-root";
-/// FAT volume label of the EFI partition (11 characters at most).
+/// FAT volume labels (11 characters at most).
 pub const ESP_FAT_LABEL: &str = "HITCH-ESP";
+pub const RECOVERY_FAT_LABEL: &str = "RECOVERY";
 
 pub const ESP_SIZE_MIB: u64 = 512;
+pub const POP_ESP_SIZE_MIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
 
 /// Size of `os.img` for a system that uses `used_bytes`: 25% + 1.5 GiB of headroom for the
@@ -30,8 +33,12 @@ pub fn root_inodes(files: u64, root_bytes: u64) -> u64 {
 }
 
 pub fn image_size_bytes(used_bytes: u64) -> u64 {
+    image_size_bytes_with_extra(used_bytes, ESP_SIZE_MIB, 0)
+}
+
+pub fn image_size_bytes_with_extra(used_bytes: u64, esp_mib: u64, extra_mib: u64) -> u64 {
     let root = used_bytes + used_bytes / 4 + 1536 * MIB;
-    let total = MIB + ESP_SIZE_MIB * MIB + root + MIB;
+    let total = MIB + (esp_mib + extra_mib) * MIB + root + MIB;
     total.div_ceil(256 * MIB) * 256 * MIB
 }
 
@@ -41,6 +48,68 @@ pub fn fstab() -> String {
          # PARTUUIDs on the first boot.\n\
          PARTLABEL={ROOT_LABEL}\t/\text4\terrors=remount-ro\t0\t1\n\
          PARTLABEL={ESP_LABEL}\t/boot/efi\tvfat\tumask=0077,nofail\t0\t1\n"
+    )
+}
+
+/// `/etc/fstab` with an additional Pop!_OS `/recovery` FAT32 partition.
+pub fn fstab_with_recovery() -> String {
+    format!(
+        "# Written by Hitch. hitch-firstboot replaces the labels with this drive's own\n\
+         # PARTUUIDs on the first boot.\n\
+         PARTLABEL={ROOT_LABEL}\t/\text4\terrors=remount-ro\t0\t1\n\
+         PARTLABEL={ESP_LABEL}\t/boot/efi\tvfat\tumask=0077,nofail\t0\t1\n\
+         PARTLABEL={RECOVERY_LABEL}\t/recovery\tvfat\tumask=0077,nofail\t0\t0\n"
+    )
+}
+
+/// Standard Pop!_OS `/etc/kernelstub/configuration` so `apt upgrade` kernel updates
+/// maintain `/boot/efi/EFI/Pop_OS-<uuid>/` and `Pop_OS-current.conf` / `Pop_OS-oldkern.conf`.
+pub fn pop_kernelstub_config() -> &'static str {
+    "{\n\
+  \"default\": {\n\
+    \"kernel_options\": [\n\
+      \"quiet\",\n\
+      \"splash\"\n\
+    ],\n\
+    \"esp_path\": \"/boot/efi\",\n\
+    \"setup_loader\": false,\n\
+    \"manage_mode\": false,\n\
+    \"force_update\": false,\n\
+    \"live_mode\": false,\n\
+    \"config_rev\": 3\n\
+  },\n\
+  \"user\": {\n\
+    \"kernel_options\": [\n\
+      \"quiet\",\n\
+      \"loglevel=0\",\n\
+      \"systemd.show_status=false\",\n\
+      \"splash\"\n\
+    ],\n\
+    \"esp_path\": \"/boot/efi\",\n\
+    \"setup_loader\": false,\n\
+    \"manage_mode\": false,\n\
+    \"force_update\": false,\n\
+    \"live_mode\": false,\n\
+    \"config_rev\": 3\n\
+  }\n\
+}\n"
+}
+
+/// Pop!_OS `/recovery/recovery.conf`.
+pub fn pop_recovery_conf(lang: &str, keyboard: Option<&str>) -> String {
+    let locale = if lang.contains('_') {
+        format!("{lang}.UTF-8")
+    } else {
+        "en_US.UTF-8".to_string()
+    };
+    let kbd = keyboard.unwrap_or("us");
+    format!(
+        "HOSTNAME=pop-os\n\
+         LANG={locale}\n\
+         KBD_LAYOUT={kbd}\n\
+         KBD_MODEL=\n\
+         KBD_VARIANT=\n\
+         OEM_MODE=0\n"
     )
 }
 

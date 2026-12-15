@@ -704,7 +704,7 @@ family = "casper"
 source = "iso"
 secure_boot = "must-be-off"
 support = "experimental"
-estimated_install_gb = 12
+estimated_install_gb = 16
 homepage = "https://system76.com/pop/download/"
 
 [entry.download]
@@ -727,7 +727,7 @@ family = "casper"
 source = "iso"
 secure_boot = "must-be-off"
 support = "experimental"
-estimated_install_gb = 13
+estimated_install_gb = 17
 homepage = "https://system76.com/pop/download/"
 
 [entry.download]
