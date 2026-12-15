@@ -514,7 +514,7 @@ jobs:
           arch_ver="${GITHUB_REF_NAME#v}"
           arch_ver="${arch_ver//-/.}"
           pkg_stage="$(mktemp -d)"
-          tar -xzf "$GITHUB_WORKSPACE/release-linux/hitch-linux-x86_64.tar.gz" -C "$pkg_stage"
+          tar -xzf "$GITHUB_WORKSPACE/release-linux/hitch-linux-x86_64.tar.gz" --strip-components=1 -C "$pkg_stage"
           pkg_root="$(mktemp -d)"
           install -Dm755 "$pkg_stage/hitch-os" "$pkg_root/usr/bin/hitch-os"
           install -Dm755 "$pkg_stage/hitch-build" "$pkg_root/usr/bin/hitch-build"
