@@ -483,6 +483,7 @@ impl App {
         let job = jobs::Job {
             demo: self.demo,
             family: entry.family,
+            entry_id: entry.edition_id().to_string(),
             iso: plan.iso_path.as_ref().map(PathBuf::from),
             download: entry.download.clone(),
             work: self.work.clone(),

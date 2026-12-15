@@ -149,6 +149,12 @@ case $distro in
         curl -fsSL "$base/openSUSE-Tumbleweed-${flavour}-Live-x86_64-Current.iso.sha256" -o SUMS
         iso=$(awk '{ print $2; exit }' SUMS)
         ;;
+    arch|cachyos)
+        flavour=${flavour:-kde}
+        base="https://geo.mirror.pkgbuild.com/iso/latest"
+        curl -fsSL "$base/sha256sums.txt" -o SUMS
+        iso="archlinux-bootstrap-x86_64.tar.zst"
+        ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
 say "Fetching $distro $release $flavour"
@@ -175,6 +181,20 @@ build_subcmd=ubuntu
 [[ $distro == debian || $distro == kali || $distro == lmde ]] && build_subcmd=debian
 [[ $distro == fedora ]] && build_subcmd=fedora
 [[ $distro == opensuse ]] && build_subcmd=opensuse
+extra_build_args=()
+if [[ $distro == arch || $distro == cachyos ]]; then
+    build_subcmd=arch
+    case "$distro:$flavour" in
+        arch:kde)     extra_build_args=(--source arch-linux) ;;
+        arch:gnome)   extra_build_args=(--source arch-gnome) ;;
+        arch:xfce)    extra_build_args=(--source arch-xfce) ;;
+        arch:minimal) extra_build_args=(--source arch-minimal) ;;
+        cachyos:kde)  extra_build_args=(--source cachyos) ;;
+        cachyos:gnome) extra_build_args=(--source cachyos-gnome) ;;
+        cachyos:xfce) extra_build_args=(--source cachyos-xfce) ;;
+        *)            extra_build_args=(--source "$distro") ;;
+    esac
+fi
 if [[ ${BUILDER:-native} == vm ]]; then
     say "Fetching Alpine's virt ISO for the builder VM"
     alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64
@@ -187,17 +207,17 @@ if [[ ${BUILDER:-native} == vm ]]; then
     echo "$alpine_sum  $alpine_iso" | sha256sum -c -
     say "Building os.img from $iso in the builder VM ($build_subcmd)"
     "$build_bin" vm --builder "$build_subcmd" --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
-        --out os.img --force --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
+        --out os.img --force --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
 elif [[ ${BUILDER:-native} == rootless ]]; then
     say "Building os.img from $iso without root ($build_subcmd)"
     "$build_bin" "$build_subcmd" --iso "$iso" --out os.img --force \
-        --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
+        --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
 else
     say "Building os.img from $iso ($build_subcmd)"
     sudo "$build_bin" "$build_subcmd" --iso "$iso" --out os.img --force \
-        --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
+        --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
     sudo chown "$(id -u):$(id -g)" os.img
 fi

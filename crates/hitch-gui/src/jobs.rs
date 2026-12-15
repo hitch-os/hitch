@@ -19,6 +19,7 @@ use std::time::Duration;
 pub struct Job {
     pub demo: bool,
     pub family: Family,
+    pub entry_id: String,
     pub iso: Option<PathBuf>,
     /// Where to fetch the ISO when the user chose "Download for me".
     pub download: Option<DownloadSpec>,
@@ -109,6 +110,7 @@ fn builder_subcommand(family: Family) -> Option<&'static str> {
         Family::DebianLive => Some("debian"),
         Family::FedoraLive => Some("fedora"),
         Family::OpenSuse => Some("opensuse"),
+        Family::Arch => Some("arch"),
         _ => None,
     }
 }
@@ -135,7 +137,13 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
     let image = job.work.join("os.img");
     let record = job.work.join("os.img.json");
     let builder = tool("hitch-build");
-    let key = image_key(iso, &builder, job.language.locale, job.keyboard);
+    let key = image_key(
+        iso,
+        &builder,
+        &job.entry_id,
+        job.language.locale,
+        job.keyboard,
+    );
     let earlier = std::fs::read_to_string(&record)
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
@@ -169,7 +177,13 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
 
 /// What an image was built from: the ISO, the options, and the builder itself (a changed
 /// `hitch-build` builds differently). `None` if any of it can't be read.
-fn image_key(iso: &Path, builder: &Path, lang: &str, keyboard: &str) -> Option<serde_json::Value> {
+fn image_key(
+    iso: &Path,
+    builder: &Path,
+    entry_id: &str,
+    lang: &str,
+    keyboard: &str,
+) -> Option<serde_json::Value> {
     let stamp = |p: &Path| -> Option<(u64, u64)> {
         let m = std::fs::metadata(p).ok()?;
         let t = m
@@ -186,6 +200,7 @@ fn image_key(iso: &Path, builder: &Path, lang: &str, keyboard: &str) -> Option<s
         "iso": iso.display().to_string(),
         "iso_len": iso_len,
         "iso_time": iso_time,
+        "entry": entry_id,
         "lang": lang,
         "keyboard": keyboard,
         "builder_len": b_len,
@@ -271,6 +286,9 @@ async fn build_image(
         "--keyboard".into(),
         job.keyboard.into(),
     ]);
+    if job.family == Family::Arch {
+        build.extend(["--source".into(), job.entry_id.clone()]);
+    }
     let _ = tx
         .send(Event::Note(format!("building from {}", iso.display())))
         .await;
@@ -1028,22 +1046,22 @@ mod tests {
         let (iso, builder) = (dir.join("a.iso"), dir.join("hitch-build"));
         std::fs::write(&iso, b"iso").unwrap();
         std::fs::write(&builder, b"builder").unwrap();
-        let key = image_key(&iso, &builder, "de_DE", "de").unwrap();
+        let key = image_key(&iso, &builder, "ubuntu", "de_DE", "de").unwrap();
         let now = 1_000_000_000;
         let rec = serde_json::json!({ "key": key, "built": now - 7200, "size": 42 });
         assert_eq!(reusable(&rec, &key, 42, now), Some(7200));
         // Another size (an interrupted copy), other options, another builder, too old.
         assert_eq!(reusable(&rec, &key, 41, now), None);
-        let other = image_key(&iso, &builder, "de_DE", "ch").unwrap();
+        let other = image_key(&iso, &builder, "ubuntu", "de_DE", "ch").unwrap();
         assert_eq!(reusable(&rec, &other, 42, now), None);
         std::fs::write(&builder, b"a newer builder").unwrap();
-        let rebuilt = image_key(&iso, &builder, "de_DE", "de").unwrap();
+        let rebuilt = image_key(&iso, &builder, "ubuntu", "de_DE", "de").unwrap();
         assert_eq!(reusable(&rec, &rebuilt, 42, now), None);
         assert_eq!(reusable(&rec, &key, 42, now + IMAGE_MAX_AGE_S), None);
         // A record from the future (clock changed) is not trusted either.
         assert_eq!(reusable(&rec, &key, 42, now - 8000), None);
         assert_eq!(reusable(&serde_json::json!({}), &key, 42, now), None);
-        assert!(image_key(&dir.join("missing.iso"), &builder, "en_US", "us").is_none());
+        assert!(image_key(&dir.join("missing.iso"), &builder, "ubuntu", "en_US", "us").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1053,7 +1071,8 @@ mod tests {
         assert_eq!(builder_subcommand(Family::DebianLive), Some("debian"));
         assert_eq!(builder_subcommand(Family::FedoraLive), Some("fedora"));
         assert_eq!(builder_subcommand(Family::OpenSuse), Some("opensuse"));
-        assert_eq!(builder_subcommand(Family::Arch), None);
+        assert_eq!(builder_subcommand(Family::Arch), Some("arch"));
+        assert_eq!(builder_subcommand(Family::NixOs), None);
     }
 
     #[test]

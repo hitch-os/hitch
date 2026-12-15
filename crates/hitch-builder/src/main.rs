@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use hitch_builder::arch::{self, ArchBuild};
 use hitch_builder::debian::{self, DebianBuild};
 use hitch_builder::fedora::{self, FedoraBuild};
 use hitch_builder::opensuse::{self, OpenSuseBuild};
@@ -164,6 +165,28 @@ enum Cmd {
         #[arg(long, hide = true)]
         in_userns: bool,
     },
+    /// Build a portable Arch Linux or CachyOS disk image from Arch's official bootstrap archive.
+    Arch {
+        #[arg(long)]
+        iso: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        force: bool,
+        /// Edition profile (arch-linux, arch-gnome, arch-xfce, arch-minimal, cachyos, cachyos-gnome, cachyos-xfce).
+        #[arg(long)]
+        source: Option<String>,
+        #[arg(long, default_value = "en")]
+        lang: String,
+        #[arg(long)]
+        keyboard: Option<String>,
+        #[arg(long)]
+        work: Option<PathBuf>,
+        #[arg(long = "kernel-arg")]
+        kernel_args: Vec<String>,
+        #[arg(long, hide = true)]
+        in_userns: bool,
+    },
 }
 
 fn emit(e: BuildEvent) {
@@ -213,10 +236,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             use hitch_builder::vm;
             if !matches!(
                 builder.as_str(),
-                "ubuntu" | "debian" | "fedora" | "opensuse"
+                "ubuntu" | "debian" | "fedora" | "opensuse" | "arch"
             ) {
                 bail!(
-                    "unknown VM builder {builder:?}; expected \"ubuntu\", \"debian\", \"fedora\", or \"opensuse\""
+                    "unknown VM builder {builder:?}; expected \"ubuntu\", \"debian\", \"fedora\", \"opensuse\", or \"arch\""
                 );
             }
             if !iso.is_file() {
@@ -592,6 +615,69 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             let mut host = hitch_builder::host::System;
             let result = opensuse::build(&req, &mut host, &mut emit);
+            remove_empty_dirs(&work);
+            let built = result?;
+            emit(BuildEvent::Done {
+                image: built.image.display().to_string(),
+                size_bytes: built.size_bytes,
+            });
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Arch {
+            iso,
+            out,
+            force,
+            source,
+            lang,
+            keyboard,
+            work,
+            kernel_args,
+            in_userns,
+        } => {
+            if !cfg!(target_os = "linux") {
+                bail!(
+                    "the native builder needs a Linux host; Windows builds will use the builder VM"
+                );
+            }
+            if !iso.is_file() && !is_block_device(&iso) {
+                bail!("{} is not a file", iso.display());
+            }
+            let out_device = is_block_device(&out);
+            if out.exists() && !force {
+                bail!("{} exists; pass --force to replace it", out.display());
+            }
+            let iso = std::fs::canonicalize(&iso)?;
+            let out = absolute(&out)?;
+            let work = match work {
+                Some(w) => absolute(&w)?,
+                None => std::env::temp_dir().join(format!("hitch-build-{}", std::process::id())),
+            };
+            std::fs::create_dir_all(&work)?;
+            let work = std::fs::canonicalize(&work)?;
+
+            let euid = effective_uid();
+            if in_userns || euid != "0" {
+                remove_empty_dirs(&work);
+                emit(BuildEvent::Error {
+                    message:
+                        "rootless build unavailable: Arch/CachyOS pacstrap requires root (pkexec)"
+                            .to_string(),
+                });
+                return Ok(ExitCode::from(rootless::UNAVAILABLE_EXIT));
+            }
+
+            let req = ArchBuild {
+                bootstrap: iso,
+                out,
+                work: work.clone(),
+                source,
+                lang,
+                keyboard,
+                kernel_args,
+                out_device,
+            };
+            let mut host = hitch_builder::host::System;
+            let result = arch::build(&req, &mut host, &mut emit);
             remove_empty_dirs(&work);
             let built = result?;
             emit(BuildEvent::Done {

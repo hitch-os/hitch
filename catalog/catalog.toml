@@ -1165,13 +1165,71 @@ homepage = "https://www.kali.org/get-kali/"
 
 [[entry]]
 id = "arch-linux"
-name = "Arch Linux"
+group = "arch"
+name = "Arch Linux (KDE Plasma)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-gnome"
+group = "arch"
+name = "Arch Linux (GNOME)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-xfce"
+group = "arch"
+name = "Arch Linux (Xfce)"
+setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
 support = "experimental"
 estimated_install_gb = 8
 homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-minimal"
+group = "arch"
+name = "Arch Linux (Minimal)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 4
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
 
 [[entry]]
 id = "opensuse-tumbleweed-kde"
@@ -1229,13 +1287,54 @@ suffix = "-Media.iso"
 
 [[entry]]
 id = "cachyos"
-name = "CachyOS"
+group = "cachyos"
+name = "CachyOS (KDE Plasma)"
+setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
 support = "experimental"
 estimated_install_gb = 10
 homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-gnome"
+group = "cachyos"
+name = "CachyOS (GNOME)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-xfce"
+group = "cachyos"
+name = "CachyOS (Xfce)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "experimental"
+estimated_install_gb = 8
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
 
 [[entry]]
 id = "nixos"

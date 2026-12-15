@@ -43,6 +43,7 @@ pub const GUEST_PACKAGES: &[&str] = &[
     "sgdisk",
     "dosfstools",
     "findutils",
+    "zstd",
 ];
 
 /// Runs at the end of the guest's boot (OpenRC `local` service).

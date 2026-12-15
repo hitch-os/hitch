@@ -8,6 +8,7 @@
 //! - [`host`]: commands and file access, faked in tests.
 //! - [`vm`]: the builder VM (QEMU + Alpine), for Windows hosts and builds without root.
 
+pub mod arch;
 pub mod casper;
 pub mod debian;
 pub mod fedora;

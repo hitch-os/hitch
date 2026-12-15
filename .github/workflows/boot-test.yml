@@ -51,7 +51,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs squashfs-tools erofs-utils uidmap openssl jq curl aria2
+            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs squashfs-tools erofs-utils zstd uidmap openssl jq curl aria2
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
