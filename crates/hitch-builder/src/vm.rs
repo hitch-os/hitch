@@ -44,6 +44,7 @@ pub const GUEST_PACKAGES: &[&str] = &[
     "dosfstools",
     "findutils",
     "zstd",
+    "xz",
 ];
 
 /// Runs at the end of the guest's boot (OpenRC `local` service).

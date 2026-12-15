@@ -145,9 +145,23 @@ case $distro in
         ;;
     opensuse)
         flavour=${flavour:-KDE}
-        base="https://download.opensuse.org/tumbleweed/iso"
-        curl -fsSL "$base/openSUSE-Tumbleweed-${flavour}-Live-x86_64-Current.iso.sha256" -o SUMS
-        iso=$(awk '{ print $2; exit }' SUMS)
+        case "$flavour" in
+            leap-kde|Leap-KDE)
+                base="https://download.opensuse.org/distribution/leap/16.0/appliances"
+                curl -fsSL "$base/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256" -o SUMS
+                iso=$(awk '{ print $2; exit }' SUMS)
+                ;;
+            leap-gnome|Leap-GNOME)
+                base="https://download.opensuse.org/distribution/leap/16.0/appliances"
+                curl -fsSL "$base/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256" -o SUMS
+                iso=$(awk '{ print $2; exit }' SUMS)
+                ;;
+            *)
+                base="https://download.opensuse.org/tumbleweed/iso"
+                curl -fsSL "$base/openSUSE-Tumbleweed-${flavour}-Live-x86_64-Current.iso.sha256" -o SUMS
+                iso=$(awk '{ print $2; exit }' SUMS)
+                ;;
+        esac
         ;;
     arch|cachyos)
         flavour=${flavour:-kde}
@@ -185,14 +199,9 @@ extra_build_args=()
 if [[ $distro == arch || $distro == cachyos ]]; then
     build_subcmd=arch
     case "$distro:$flavour" in
-        arch:kde)     extra_build_args=(--source arch-linux) ;;
-        arch:gnome)   extra_build_args=(--source arch-gnome) ;;
-        arch:xfce)    extra_build_args=(--source arch-xfce) ;;
-        arch:minimal) extra_build_args=(--source arch-minimal) ;;
-        cachyos:kde)  extra_build_args=(--source cachyos) ;;
-        cachyos:gnome) extra_build_args=(--source cachyos-gnome) ;;
-        cachyos:xfce) extra_build_args=(--source cachyos-xfce) ;;
-        *)            extra_build_args=(--source "$distro") ;;
+        arch:kde)    extra_build_args=(--source arch-linux) ;;
+        cachyos:kde) extra_build_args=(--source cachyos) ;;
+        *)           extra_build_args=(--source "$distro-$flavour") ;;
     esac
 fi
 if [[ ${BUILDER:-native} == vm ]]; then

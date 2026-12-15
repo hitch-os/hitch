@@ -1218,6 +1218,142 @@ prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
 [[entry]]
+id = "arch-cinnamon"
+group = "arch"
+name = "Arch Linux (Cinnamon)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-mate"
+group = "arch"
+name = "Arch Linux (MATE)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-lxqt"
+group = "arch"
+name = "Arch Linux (LXQt)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-budgie"
+group = "arch"
+name = "Arch Linux (Budgie)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-cosmic"
+group = "arch"
+name = "Arch Linux (COSMIC)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-sway"
+group = "arch"
+name = "Arch Linux (Sway)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-hyprland"
+group = "arch"
+name = "Arch Linux (Hyprland)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-i3"
+group = "arch"
+name = "Arch Linux (i3)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
 id = "arch-minimal"
 group = "arch"
 name = "Arch Linux (Minimal)"
@@ -1290,6 +1426,40 @@ prefix = "openSUSE-Tumbleweed-XFCE-Live-x86_64-Snapshot"
 suffix = "-Media.iso"
 
 [[entry]]
+id = "opensuse-leap-kde"
+group = "opensuse"
+name = "openSUSE Leap 16.0 (KDE Plasma)"
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/leap/16.0/"
+
+[entry.download]
+sums = "https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256"
+prefix = "Leap-16.0-OEM.x86_64-KDE"
+suffix = ".raw.xz"
+
+[[entry]]
+id = "opensuse-leap-gnome"
+group = "opensuse"
+name = "openSUSE Leap 16.0 (GNOME)"
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/leap/16.0/"
+
+[entry.download]
+sums = "https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256"
+prefix = "Leap-16.0-OEM.x86_64-GNOME"
+suffix = ".raw.xz"
+
+[[entry]]
 id = "cachyos"
 group = "cachyos"
 name = "CachyOS (KDE Plasma)"
@@ -1330,6 +1500,142 @@ id = "cachyos-xfce"
 group = "cachyos"
 name = "CachyOS (Xfce)"
 # Shares CachyOS pacstrap builder (verified via KDE twin-drive 49500065287 and GNOME 49500073315).
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-cinnamon"
+group = "cachyos"
+name = "CachyOS (Cinnamon)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-mate"
+group = "cachyos"
+name = "CachyOS (MATE)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-lxqt"
+group = "cachyos"
+name = "CachyOS (LXQt)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-budgie"
+group = "cachyos"
+name = "CachyOS (Budgie)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-cosmic"
+group = "cachyos"
+name = "CachyOS (COSMIC)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-sway"
+group = "cachyos"
+name = "CachyOS (Sway)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-hyprland"
+group = "cachyos"
+name = "CachyOS (Hyprland)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-i3"
+group = "cachyos"
+name = "CachyOS (i3)"
 setup_creates_account = false
 family = "arch"
 source = "packages"

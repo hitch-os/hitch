@@ -206,17 +206,59 @@ fn build_native(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
     let sq_mnt = req.work.join("squashfs");
     let root = req.work.join("root");
 
-    // 1. Reading the ISO
+    // 1. Reading the ISO (or openSUSE Leap OEM .raw.xz image)
     cx.next_step();
-    cx.mount(&["-o", "loop,ro", &s(&req.iso)], &iso_mnt)?;
-    let live_img = iso_mnt.join("LiveOS/squashfs.img");
-    if !cx.host.exists(&live_img) {
-        bail!("ISO does not contain LiveOS/squashfs.img");
-    }
+    if is_xz_image(&req.iso) {
+        let oem_raw = req.work.join("oem.raw");
+        cx.undo.push(Cmd::new("rm").args(["-f", &s(&oem_raw)]));
+        cx.run(Cmd::new("sh").args([
+            "-c",
+            "xz -dc < \"$1\" > \"$2\"",
+            "sh",
+            &s(&req.iso),
+            &s(&oem_raw),
+        ]))?;
 
-    // 2. Opening the system image
-    cx.next_step();
-    cx.mount(&["-t", "squashfs", "-o", "loop,ro", &s(&live_img)], &sq_mnt)?;
+        // 2. Opening the system image
+        cx.next_step();
+        let src_loop = cx
+            .run(Cmd::new("losetup").args([
+                "--find",
+                "--show",
+                "--partscan",
+                "--read-only",
+                &s(&oem_raw),
+            ]))?
+            .trim()
+            .to_string();
+        cx.undo.push(Cmd::new("losetup").args(["-d", &src_loop]));
+        let _ = cx.run(Cmd::new("udevadm").arg("settle"));
+        let lsblk_out =
+            cx.run(Cmd::new("lsblk").args(["-lnpo", "NAME,FSTYPE,SIZE", "--bytes", &src_loop]))?;
+        let (src_part, src_fstype) = pick_oem_root_partition(&lsblk_out).ok_or_else(|| {
+            anyhow!("could not find Linux root partition in Leap OEM image:\n{lsblk_out}")
+        })?;
+        cx.mount(&["-o", "ro", &src_part], &sq_mnt)?;
+        if src_fstype == "btrfs"
+            && let Some(fstab) = cx.host.read_to_string(&sq_mnt.join("etc/fstab"))?
+        {
+            for (mp, subvol) in btrfs_subvols_from_fstab(&fstab) {
+                let target = sq_mnt.join(mp.trim_start_matches('/'));
+                let opt = format!("ro,subvol={subvol}");
+                let _ = cx.mount(&["-t", "btrfs", "-o", &opt, &src_part], &target);
+            }
+        }
+    } else {
+        cx.mount(&["-o", "loop,ro", &s(&req.iso)], &iso_mnt)?;
+        let live_img = iso_mnt.join("LiveOS/squashfs.img");
+        if !cx.host.exists(&live_img) {
+            bail!("ISO does not contain LiveOS/squashfs.img");
+        }
+
+        // 2. Opening the system image
+        cx.next_step();
+        cx.mount(&["-t", "squashfs", "-o", "loop,ro", &s(&live_img)], &sq_mnt)?;
+    }
     let (used_bytes, file_count) = measure_tree(cx, &sq_mnt)?;
     let size = togo::image_size_bytes(used_bytes);
     let root_bytes = size.saturating_sub((togo::ESP_SIZE_MIB + 4) * (1 << 20));
@@ -313,7 +355,7 @@ fn build_native(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
         .undo
         .actions
         .iter()
-        .position(|(c, _)| c.program == "losetup")
+        .rposition(|(c, _)| c.program == "losetup" && c.args.iter().any(|a| a == &loop_dev))
         .map(|i| i + 1)
         .unwrap_or(0);
     cx.undo.unwind_to(keep_loop, cx.host, cx.emit, true)?;
@@ -329,6 +371,9 @@ fn build_native(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
 }
 
 fn build_rootless(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
+    if is_xz_image(&req.iso) {
+        bail!("rootless build unavailable: openSUSE Leap OEM images require loop mounting");
+    }
     let iso_dir = req.work.join("iso");
     let root = req.work.join("root");
     let esp_dir = req.work.join("esp");
@@ -845,6 +890,74 @@ fn chroot(root: &Path, args: &[&str]) -> Cmd {
 
 fn s(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
+}
+
+fn is_xz_image(path: &Path) -> bool {
+    if path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.ends_with(".xz"))
+    {
+        return true;
+    }
+    if let Ok(mut f) = std::fs::File::open(path) {
+        use std::io::Read;
+        let mut magic = [0u8; 6];
+        if f.read_exact(&mut magic).is_ok() {
+            return magic == [0xFD, 0x37, 0x7A, 0x58, 0x5A, 0x00];
+        }
+    }
+    false
+}
+
+/// Pick the largest Linux root partition (`btrfs`, `ext4`, or `xfs`) from `lsblk -lnpo NAME,FSTYPE,SIZE --bytes`.
+fn pick_oem_root_partition(lsblk: &str) -> Option<(String, String)> {
+    let mut best: Option<(u64, String, String)> = None;
+    for line in lsblk.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(name) = parts.next() else { continue };
+        let Some(fstype) = parts.next() else { continue };
+        let Some(size_s) = parts.next() else { continue };
+        if !matches!(fstype, "btrfs" | "ext4" | "xfs") {
+            continue;
+        }
+        let Ok(size) = size_s.parse::<u64>() else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(b, _, _)| size > *b) {
+            best = Some((size, name.to_string(), fstype.to_string()));
+        }
+    }
+    best.map(|(_, n, f)| (n, f))
+}
+
+/// Extract `(mountpoint, subvol)` pairs for extra btrfs subvolumes in openSUSE's `/etc/fstab`
+/// (such as `/var`, `/opt`, `/usr/local`, `/boot/grub2/x86_64-efi`), skipping `/` and `/.snapshots`.
+fn btrfs_subvols_from_fstab(fstab: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in fstab.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with('#') {
+            continue;
+        }
+        let cols: Vec<&str> = t.split_whitespace().collect();
+        if cols.len() < 4 || cols[2] != "btrfs" {
+            continue;
+        }
+        let mp = cols[1];
+        if mp == "/" || mp == "/.snapshots" || mp.starts_with("/boot/efi") {
+            continue;
+        }
+        for opt in cols[3].split(',') {
+            if let Some(sv) = opt.strip_prefix("subvol=") {
+                let sv = sv.trim_start_matches('/');
+                if !sv.is_empty() {
+                    out.push((mp.to_string(), sv.to_string()));
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]

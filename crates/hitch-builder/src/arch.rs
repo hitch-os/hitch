@@ -37,55 +37,72 @@ pub const STEPS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ArchProfile {
-    ArchKde,
-    ArchGnome,
-    ArchXfce,
-    ArchMinimal,
-    CachyKde,
-    CachyGnome,
-    CachyXfce,
+pub enum Desktop {
+    Kde,
+    Gnome,
+    Xfce,
+    Cinnamon,
+    Mate,
+    Lxqt,
+    Budgie,
+    Cosmic,
+    Sway,
+    Hyprland,
+    I3,
+    Minimal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchProfile {
+    pub cachy: bool,
+    pub desktop: Desktop,
 }
 
 impl ArchProfile {
     pub fn from_source(s: Option<&str>) -> Self {
-        match s.unwrap_or("arch-linux") {
-            "arch-gnome" => Self::ArchGnome,
-            "arch-xfce" => Self::ArchXfce,
-            "arch-minimal" => Self::ArchMinimal,
-            "cachyos" | "cachyos-kde" => Self::CachyKde,
-            "cachyos-gnome" => Self::CachyGnome,
-            "cachyos-xfce" => Self::CachyXfce,
-            _ => Self::ArchKde,
-        }
+        let raw = s.unwrap_or("arch-linux");
+        let (cachy, rest) = if let Some(r) = raw.strip_prefix("cachyos") {
+            (true, r.trim_start_matches('-'))
+        } else if let Some(r) = raw.strip_prefix("arch") {
+            (false, r.trim_start_matches('-'))
+        } else {
+            (false, raw)
+        };
+        let desktop = match rest {
+            "gnome" => Desktop::Gnome,
+            "xfce" => Desktop::Xfce,
+            "cinnamon" => Desktop::Cinnamon,
+            "mate" => Desktop::Mate,
+            "lxqt" => Desktop::Lxqt,
+            "budgie" => Desktop::Budgie,
+            "cosmic" => Desktop::Cosmic,
+            "sway" => Desktop::Sway,
+            "hyprland" => Desktop::Hyprland,
+            "i3" => Desktop::I3,
+            "minimal" => Desktop::Minimal,
+            _ => Desktop::Kde,
+        };
+        Self { cachy, desktop }
     }
 
     pub fn is_cachy(self) -> bool {
-        matches!(self, Self::CachyKde | Self::CachyGnome | Self::CachyXfce)
+        self.cachy
     }
 
     pub fn title(self) -> &'static str {
-        if self.is_cachy() {
-            "CachyOS"
-        } else {
-            "Arch Linux"
-        }
+        if self.cachy { "CachyOS" } else { "Arch Linux" }
     }
 
     pub fn efi_dir_name(self) -> &'static str {
-        if self.is_cachy() { "cachyos" } else { "arch" }
+        if self.cachy { "cachyos" } else { "arch" }
     }
 
     pub fn kernel_pkg(self) -> &'static str {
-        if self.is_cachy() {
-            "linux-cachyos"
-        } else {
-            "linux"
-        }
+        if self.cachy { "linux-cachyos" } else { "linux" }
     }
 
     pub fn vmlinuz_name(self) -> &'static str {
-        if self.is_cachy() {
+        if self.cachy {
             "vmlinuz-linux-cachyos"
         } else {
             "vmlinuz-linux"
@@ -93,7 +110,7 @@ impl ArchProfile {
     }
 
     pub fn initramfs_name(self) -> &'static str {
-        if self.is_cachy() {
+        if self.cachy {
             "initramfs-linux-cachyos.img"
         } else {
             "initramfs-linux.img"
@@ -102,19 +119,22 @@ impl ArchProfile {
 
     pub fn image_size_bytes(self) -> u64 {
         const GIB: u64 = 1 << 30;
-        match self {
-            Self::ArchMinimal => 4 * GIB,
-            Self::ArchXfce | Self::CachyXfce => 8 * GIB,
+        match self.desktop {
+            Desktop::Minimal => 4 * GIB,
+            Desktop::Xfce | Desktop::Lxqt | Desktop::Sway | Desktop::I3 => 8 * GIB,
             _ => 10 * GIB,
         }
     }
 
     pub fn display_manager(self) -> Option<&'static str> {
-        match self {
-            Self::ArchKde | Self::CachyKde => Some("sddm"),
-            Self::ArchGnome | Self::CachyGnome => Some("gdm"),
-            Self::ArchXfce | Self::CachyXfce => Some("lightdm"),
-            Self::ArchMinimal => None,
+        match self.desktop {
+            Desktop::Kde | Desktop::Lxqt | Desktop::Sway | Desktop::Hyprland => Some("sddm"),
+            Desktop::Gnome => Some("gdm"),
+            Desktop::Xfce | Desktop::Cinnamon | Desktop::Mate | Desktop::Budgie | Desktop::I3 => {
+                Some("lightdm")
+            }
+            Desktop::Cosmic => Some("cosmic-greeter"),
+            Desktop::Minimal => None,
         }
     }
 
@@ -133,83 +153,123 @@ impl ArchProfile {
             "ca-certificates",
             "util-linux",
         ];
-        if self.is_cachy() {
+        if self.cachy {
             pkgs.extend(["cachyos-keyring", "cachyos-mirrorlist", "cachyos-settings"]);
         }
-        match self {
-            Self::ArchMinimal => {}
-            Self::ArchKde => pkgs.extend([
-                "plasma-desktop",
-                "sddm",
-                "konsole",
-                "dolphin",
-                "kate",
-                "pipewire",
-                "pipewire-pulse",
-                "wireplumber",
-                "mesa",
-                "ttf-dejavu",
-                "noto-fonts",
-                "firefox",
-            ]),
-            Self::CachyKde => pkgs.extend([
-                "plasma-desktop",
-                "sddm",
-                "konsole",
-                "dolphin",
-                "kate",
-                "cachyos-kde-settings",
-                "pipewire",
-                "pipewire-pulse",
-                "wireplumber",
-                "mesa",
-                "ttf-dejavu",
-                "noto-fonts",
-                "firefox",
-            ]),
-            Self::ArchGnome => pkgs.extend([
-                "gnome-shell",
-                "gnome-console",
-                "gnome-control-center",
-                "nautilus",
-                "gdm",
-                "pipewire",
-                "pipewire-pulse",
-                "wireplumber",
-                "mesa",
-                "ttf-dejavu",
-                "noto-fonts",
-                "firefox",
-            ]),
-            Self::CachyGnome => pkgs.extend([
-                "gnome-shell",
-                "gnome-console",
-                "gnome-control-center",
-                "nautilus",
-                "gdm",
-                "cachyos-gnome-settings",
-                "pipewire",
-                "pipewire-pulse",
-                "wireplumber",
-                "mesa",
-                "ttf-dejavu",
-                "noto-fonts",
-                "firefox",
-            ]),
-            Self::ArchXfce | Self::CachyXfce => pkgs.extend([
-                "xfce4",
-                "xfce4-terminal",
-                "lightdm",
-                "lightdm-gtk-greeter",
-                "xorg-server",
-                "pipewire",
-                "pipewire-pulse",
-                "wireplumber",
-                "mesa",
-                "ttf-dejavu",
-                "noto-fonts",
-                "firefox",
-            ]),
+        let desktop_common = [
+            "pipewire",
+            "pipewire-pulse",
+            "wireplumber",
+            "mesa",
+            "ttf-dejavu",
+            "noto-fonts",
+            "firefox",
+        ];
+        match self.desktop {
+            Desktop::Minimal => {}
+            Desktop::Kde => {
+                pkgs.extend(["plasma-desktop", "sddm", "konsole", "dolphin", "kate"]);
+                if self.cachy {
+                    pkgs.push("cachyos-kde-settings");
+                }
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Gnome => {
+                pkgs.extend([
+                    "gnome-shell",
+                    "gnome-console",
+                    "gnome-control-center",
+                    "nautilus",
+                    "gdm",
+                ]);
+                if self.cachy {
+                    pkgs.push("cachyos-gnome-settings");
+                }
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Xfce => {
+                pkgs.extend([
+                    "xfce4",
+                    "xfce4-terminal",
+                    "lightdm",
+                    "lightdm-gtk-greeter",
+                    "xorg-server",
+                ]);
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Cinnamon => {
+                pkgs.extend([
+                    "cinnamon",
+                    "gnome-terminal",
+                    "lightdm",
+                    "lightdm-gtk-greeter",
+                    "xorg-server",
+                ]);
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Mate => {
+                pkgs.extend([
+                    "mate",
+                    "mate-terminal",
+                    "lightdm",
+                    "lightdm-gtk-greeter",
+                    "xorg-server",
+                ]);
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Lxqt => {
+                pkgs.extend(["lxqt", "qterminal", "sddm", "xorg-server", "openbox"]);
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Budgie => {
+                pkgs.extend([
+                    "budgie-desktop",
+                    "gnome-terminal",
+                    "lightdm",
+                    "lightdm-gtk-greeter",
+                    "xorg-server",
+                ]);
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Cosmic => {
+                pkgs.extend([
+                    "cosmic-session",
+                    "cosmic-greeter",
+                    "cosmic-term",
+                    "cosmic-files",
+                    "cosmic-settings",
+                ]);
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Sway => {
+                pkgs.extend([
+                    "sway", "swaybg", "swaylock", "waybar", "wofi", "foot", "sddm",
+                ]);
+                pkgs.extend(desktop_common);
+            }
+            Desktop::Hyprland => {
+                pkgs.extend([
+                    "hyprland",
+                    "waybar",
+                    "wofi",
+                    "kitty",
+                    "xdg-desktop-portal-hyprland",
+                    "sddm",
+                ]);
+                pkgs.extend(desktop_common);
+            }
+            Desktop::I3 => {
+                pkgs.extend([
+                    "i3-wm",
+                    "i3status",
+                    "dmenu",
+                    "xterm",
+                    "lightdm",
+                    "lightdm-gtk-greeter",
+                    "xorg-server",
+                ]);
+                pkgs.extend(desktop_common);
+            }
         }
         pkgs
     }
