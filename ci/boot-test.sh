@@ -38,7 +38,23 @@ probe_src=$(realpath "$(dirname "$0")/first-start-probe.sh")
 account=${HITCH_ACCOUNT:-preset}
 twin=${HITCH_TWIN:-no}
 guest_bin=
-if [[ ${BUILDER:-native} == vm ]]; then
+if [[ $distro == fedora-atomic || $distro == bazzite ]]; then
+    if [[ $distro == fedora-atomic ]]; then
+        ver=${release:-44}
+        flav=${flavour:-silverblue}
+        atomic_source="fedora-${flav}@${ver}"
+    else
+        case "${flavour:-kde}" in
+            kde|default|"") atomic_source="bazzite" ;;
+            *)              atomic_source="bazzite-${flavour}" ;;
+        esac
+    fi
+    say "Building os.img from bootc OCI image ($atomic_source)"
+    sudo "$build_bin" atomic --source "$atomic_source" --out os.img --force \
+        --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
+    grep -q '"event":"done"' build.log
+    sudo chown "$(id -u):$(id -g)" os.img
+elif [[ ${BUILDER:-native} == vm ]]; then
     guest_bin=$(realpath "${GUEST:?BUILDER=vm needs GUEST, a static hitch-build}")
 fi
 distro=${3:-ubuntu}
@@ -169,8 +185,12 @@ case $distro in
         curl -fsSL "$base/sha256sums.txt" -o SUMS
         iso="archlinux-bootstrap-x86_64.tar.zst"
         ;;
+    fedora-atomic|bazzite)
+        iso=""
+        ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
+if [[ $distro != fedora-atomic && $distro != bazzite ]]; then
 say "Fetching $distro $release $flavour"
 [[ -n $iso ]] || { echo "no $flavour ISO listed for $distro $release"; exit 1; }
 if [[ ! -f $iso ]]; then
@@ -189,6 +209,7 @@ if [[ ! -f $iso ]]; then
     fi
 fi
 grep -E " \*?$iso\$" SUMS | sha256sum -c -
+fi
 
 # --- 2. Build ----------------------------------------------------------------------------
 build_subcmd=ubuntu
@@ -204,7 +225,23 @@ if [[ $distro == arch || $distro == cachyos ]]; then
         *)           extra_build_args=(--source "$distro-$flavour") ;;
     esac
 fi
-if [[ ${BUILDER:-native} == vm ]]; then
+if [[ $distro == fedora-atomic || $distro == bazzite ]]; then
+    if [[ $distro == fedora-atomic ]]; then
+        ver=${release:-44}
+        flav=${flavour:-silverblue}
+        atomic_source="fedora-${flav}@${ver}"
+    else
+        case "${flavour:-kde}" in
+            kde|default|"") atomic_source="bazzite" ;;
+            *)              atomic_source="bazzite-${flavour}" ;;
+        esac
+    fi
+    say "Building os.img from bootc OCI image ($atomic_source)"
+    sudo "$build_bin" atomic --source "$atomic_source" --out os.img --force \
+        --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
+    grep -q '"event":"done"' build.log
+    sudo chown "$(id -u):$(id -g)" os.img
+elif [[ ${BUILDER:-native} == vm ]]; then
     say "Fetching Alpine's virt ISO for the builder VM"
     alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64
     curl -fsSL "$alpine/latest-releases.yaml" -o alpine.yaml
@@ -269,33 +306,49 @@ for p in "${loop}p"*; do
 done
 root_part=${root_part:-${loop}p2}
 sudo mount "$root_part" mnt
-sudo install -D -m 755 "$probe_src" mnt/usr/lib/hitch/ci-first-start-probe
-sudo tee mnt/etc/systemd/system/hitch-ci-probe.service >/dev/null <<'UNIT'
+probe_root=mnt
+probe_bin_host=mnt/usr/lib/hitch/ci-first-start-probe
+probe_bin_guest=/usr/lib/hitch/ci-first-start-probe
+if [[ -d mnt/ostree/deploy ]]; then
+    deploy_dir=$(echo mnt/ostree/deploy/*/deploy/*.0 | awk '{print $1}')
+    stateroot_dir=${deploy_dir%/deploy/*}
+    probe_root=$deploy_dir
+    probe_bin_host=$stateroot_dir/var/usrlocal/libexec/hitch/ci-first-start-probe
+    probe_bin_guest=/usr/local/libexec/hitch/ci-first-start-probe
+fi
+sudo install -D -m 755 "$probe_src" "$probe_bin_host"
+sudo tee "$probe_root/etc/systemd/system/hitch-ci-probe.service" >/dev/null <<UNIT
 [Unit]
 Description=Hitch boot test: what the first start shows
 After=hitch-firstboot.service display-manager.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/lib/hitch/ci-first-start-probe
+ExecStart=$probe_bin_guest
 StandardOutput=journal+console
 
 [Install]
 WantedBy=graphical.target
 UNIT
-sudo mkdir -p mnt/etc/systemd/system/graphical.target.wants
+sudo mkdir -p "$probe_root/etc/systemd/system/graphical.target.wants"
 sudo ln -sf /etc/systemd/system/hitch-ci-probe.service \
-    mnt/etc/systemd/system/graphical.target.wants/hitch-ci-probe.service
+    "$probe_root/etc/systemd/system/graphical.target.wants/hitch-ci-probe.service"
 # Hitch's account prompt on the second serial port, where this test can answer it.
-sudo mkdir -p mnt/etc/systemd/system/hitch-account.service.d
+sudo mkdir -p "$probe_root/etc/systemd/system/hitch-account.service.d"
 printf '[Service]\nTTYPath=/dev/ttyS1\n' |
-    sudo tee mnt/etc/systemd/system/hitch-account.service.d/ci.conf >/dev/null
-if [[ -f mnt/etc/selinux/config ]]; then
-    sudo chroot mnt setfiles -F /etc/selinux/targeted/contexts/files/file_contexts \
+    sudo tee "$probe_root/etc/systemd/system/hitch-account.service.d/ci.conf" >/dev/null
+if [[ -f "$probe_root/etc/selinux/config" ]]; then
+    if [[ -d mnt/ostree/deploy ]]; then
+        sudo mount --bind "$stateroot_dir/var" "$probe_root/var"
+    fi
+    sudo chroot "$probe_root" setfiles -F /etc/selinux/targeted/contexts/files/file_contexts \
         /etc/systemd/system/hitch-ci-probe.service \
         /etc/systemd/system/graphical.target.wants/hitch-ci-probe.service \
         /etc/systemd/system/hitch-account.service.d >/dev/null 2>&1 || true
-    sudo chroot mnt chcon system_u:object_r:bin_t:s0 /usr/lib/hitch/ci-first-start-probe >/dev/null 2>&1 || true
+    sudo chroot "$probe_root" chcon system_u:object_r:bin_t:s0 "$probe_bin_guest" >/dev/null 2>&1 || true
+    if [[ -d mnt/ostree/deploy ]]; then
+        sudo umount "$probe_root/var"
+    fi
 fi
 sudo umount mnt
 sudo losetup -d "$loop"
@@ -327,7 +380,7 @@ truncate -s +2G os.img
 
 # --- 4. Boot from the removable path, as a USB stick, Secure Boot on --------------------
 # (Systems without a signed bootloader, like Pop!_OS, boot with Secure Boot off.)
-if grep -q 'no signed bootloader' build.log; then
+if grep -qE 'no signed bootloader|Secure Boot off' build.log; then
     secure_boot=off
     code=/usr/share/OVMF/OVMF_CODE_4M.fd
     cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd

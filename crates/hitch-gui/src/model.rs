@@ -360,8 +360,10 @@ impl Wizard {
     }
 
     pub fn can_download(&self) -> bool {
-        self.picked_entry()
-            .is_none_or(|e| e.family != Family::Windows && e.download.is_some())
+        self.picked_entry().is_none_or(|e| {
+            e.family != Family::Windows
+                && (e.download.is_some() || e.source == hitch_core::catalog::SourceKind::BootcImage)
+        })
     }
 
     /// Replace the drive list (drives come and go); drop selections that are gone.

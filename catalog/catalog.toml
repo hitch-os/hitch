@@ -1660,13 +1660,153 @@ estimated_install_gb = 10
 homepage = "https://nixos.org/download/"
 
 [[entry]]
+id = "fedora-silverblue"
+group = "fedora"
+name = "Fedora {version} Silverblue (Atomic)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/silverblue/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = []
+
+[[entry]]
+id = "fedora-kinoite"
+group = "fedora"
+name = "Fedora {version} Kinoite (Atomic)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/kinoite/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = []
+
+[[entry]]
+id = "fedora-sway-atomic"
+group = "fedora"
+name = "Fedora {version} Sway Atomic"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/sway/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = []
+
+[[entry]]
+id = "fedora-budgie-atomic"
+group = "fedora"
+name = "Fedora {version} Budgie Atomic"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/budgie/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = []
+
+[[entry]]
+id = "fedora-cosmic-atomic"
+group = "fedora"
+name = "Fedora {version} COSMIC Atomic"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "experimental"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/cosmic/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44"]
+tested = []
+
+[[entry]]
 id = "bazzite"
-name = "Bazzite"
+group = "bazzite"
+name = "Bazzite (KDE Plasma)"
+setup_creates_account = false
 family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
 support = "experimental"
-estimated_install_gb = 15
+estimated_install_gb = 18
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "bazzite-gnome"
+group = "bazzite"
+name = "Bazzite (GNOME)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "experimental"
+estimated_install_gb = 18
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "bazzite-nvidia"
+group = "bazzite"
+name = "Bazzite (NVIDIA KDE)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "experimental"
+estimated_install_gb = 18
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "bazzite-gnome-nvidia"
+group = "bazzite"
+name = "Bazzite (NVIDIA GNOME)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "experimental"
+estimated_install_gb = 18
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "bazzite-deck"
+group = "bazzite"
+name = "Bazzite (Deck / Handheld)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "experimental"
+estimated_install_gb = 18
 homepage = "https://bazzite.gg/"
 
 [[entry]]

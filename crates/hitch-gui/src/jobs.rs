@@ -111,6 +111,7 @@ fn builder_subcommand(family: Family) -> Option<&'static str> {
         Family::FedoraLive => Some("fedora"),
         Family::OpenSuse => Some("opensuse"),
         Family::Arch => Some("arch"),
+        Family::Atomic => Some("atomic"),
         _ => None,
     }
 }
@@ -124,14 +125,19 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
     }
     std::fs::create_dir_all(&job.work).map_err(|e| format!("{}: {e}", job.work.display()))?;
     let downloaded;
-    let iso = match (&job.iso, &job.download) {
-        (Some(iso), _) => iso,
-        (None, Some(spec)) => {
-            downloaded = download(spec, &job.work, tx).await?;
-            &downloaded
-        }
-        (None, None) => {
-            return Err("This system can't be downloaded yet: choose \"Use my ISO\".".into());
+    let empty_iso = PathBuf::new();
+    let iso = if job.family == Family::Atomic {
+        &empty_iso
+    } else {
+        match (&job.iso, &job.download) {
+            (Some(iso), _) => iso,
+            (None, Some(spec)) => {
+                downloaded = download(spec, &job.work, tx).await?;
+                &downloaded
+            }
+            (None, None) => {
+                return Err("This system can't be downloaded yet: choose \"Use my ISO\".".into());
+            }
         }
     };
     let image = job.work.join("os.img");
@@ -275,19 +281,33 @@ async fn build_image(
             alpine.display().to_string(),
         ]
     };
-    build.extend([
-        "--iso".into(),
-        iso.display().to_string(),
-        "--out".into(),
-        image.display().to_string(),
-        "--force".into(),
-        "--lang".into(),
-        job.language.locale.into(),
-        "--keyboard".into(),
-        job.keyboard.into(),
-    ]);
-    if job.family == Family::Arch {
-        build.extend(["--source".into(), job.entry_id.clone()]);
+    if job.family == Family::Atomic {
+        build.extend([
+            "--source".into(),
+            job.entry_id.clone(),
+            "--out".into(),
+            image.display().to_string(),
+            "--force".into(),
+            "--lang".into(),
+            job.language.locale.into(),
+            "--keyboard".into(),
+            job.keyboard.into(),
+        ]);
+    } else {
+        build.extend([
+            "--iso".into(),
+            iso.display().to_string(),
+            "--out".into(),
+            image.display().to_string(),
+            "--force".into(),
+            "--lang".into(),
+            job.language.locale.into(),
+            "--keyboard".into(),
+            job.keyboard.into(),
+        ]);
+        if job.family == Family::Arch {
+            build.extend(["--source".into(), job.entry_id.clone()]);
+        }
     }
     let _ = tx
         .send(Event::Note(format!("building from {}", iso.display())))
@@ -1072,6 +1092,7 @@ mod tests {
         assert_eq!(builder_subcommand(Family::FedoraLive), Some("fedora"));
         assert_eq!(builder_subcommand(Family::OpenSuse), Some("opensuse"));
         assert_eq!(builder_subcommand(Family::Arch), Some("arch"));
+        assert_eq!(builder_subcommand(Family::Atomic), Some("atomic"));
         assert_eq!(builder_subcommand(Family::NixOs), None);
     }
 
