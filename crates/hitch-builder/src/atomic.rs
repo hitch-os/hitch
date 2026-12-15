@@ -326,11 +326,58 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
     }
     cx.run(Cmd::new("e2label").args([&root_part, togo::ROOT_LABEL]))?;
     cx.run(Cmd::new("tune2fs").args(["-O", "metadata_csum_seed", &root_part]))?;
+    let root_uuid = cx
+        .run(Cmd::new("blkid").args(["-o", "value", "-s", "UUID", &root_part]))?
+        .trim()
+        .to_string();
 
     // 5. Setting up for any PC
     cx.next_step();
     let root_mnt = req.work.join("root");
     cx.mount(&[&root_part], &root_mnt)?;
+
+    // Update ESP grub.cfg stubs so `hitch-helper personalize` rewrites the root UUID on every
+    // drive, and remove bootc's hardcoded `/boot/grub2/bootuuid.cfg` on the root partition so
+    // GRUB doesn't search for the pre-personalize build UUID.
+    if !root_uuid.is_empty() {
+        let esp_mnt = req.work.join("esp");
+        cx.mount(&[&esp_part], &esp_mnt)?;
+        let stub = format!(
+            "search --no-floppy --fs-uuid --set=root {root_uuid}\n\
+             set prefix=($root)/boot/grub2\n\
+             set hitch_root=\"root=UUID={root_uuid}\"\n\
+             export hitch_root\n\
+             configfile $prefix/grub.cfg\n"
+        );
+        for sub in ["EFI/BOOT", "EFI/fedora"] {
+            let d = esp_mnt.join(sub);
+            if cx.host.exists(&d) {
+                cx.host.write_file(&d.join("grub.cfg"), &stub, 0o644)?;
+            }
+        }
+        let _ = cx
+            .host
+            .remove_file(&root_mnt.join("boot/grub2/bootuuid.cfg"));
+        let grub_cfg_path = root_mnt.join("boot/grub2/grub.cfg");
+        if let Some(grub_cfg) = cx.host.read_to_string(&grub_cfg_path)? {
+            let (cleaned, dropped) = togo::drop_root_searches(&grub_cfg);
+            if dropped > 0 {
+                cx.host.write_file(&grub_cfg_path, &cleaned, 0o644)?;
+            }
+        }
+        // Rewrite hardcoded build root UUID in BLS entries to `PARTLABEL=hitch-root` so
+        // per-drive ext4 UUID personalization doesn't break booting.
+        let _ = cx.run(Cmd::new("sh").args([
+            "-c",
+            "for f in \"$1\"/boot/loader/entries/*.conf; do \
+               [ -f \"$f\" ] || continue; \
+               sed -i \"s|root=UUID=$2|root=PARTLABEL=hitch-root|g\" \"$f\"; \
+             done",
+            "sh",
+            &s(&root_mnt),
+            &root_uuid,
+        ]));
+    }
 
     let deploy_rel = cx
         .run(Cmd::new("sh").args([
@@ -351,6 +398,8 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
     let deploy_dir = root_mnt.join(&deploy_rel);
     let var_dir = root_mnt.join(stateroot_rel).join("var");
 
+    cx.host
+        .write_file(&deploy_dir.join("etc/fstab"), &togo::fstab(), 0o644)?;
     cx.host
         .write_file(&deploy_dir.join("etc/hostname"), "hitch\n", 0o644)?;
     cx.host
