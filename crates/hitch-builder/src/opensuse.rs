@@ -818,6 +818,36 @@ fn install_firstboot(cx: &mut Ctx, root: &Path) -> Result<()> {
         "/etc/systemd/system/hitch-account.service",
         &root.join("etc/systemd/system/multi-user.target.wants/hitch-account.service"),
     )?;
+    // openSUSE Leap 16.0 runs SELinux enforcing: label Hitch's files and give
+    // our first-boot binaries `bin_t` so systemd transitions them to
+    // `unconfined_service_t` (otherwise `chpasswd` / ESP reads are denied).
+    if cx.host.exists(&root.join("etc/selinux/config")) {
+        let _ = cx.run(chroot(
+            root,
+            &[
+                "setfiles",
+                "-F",
+                "/etc/selinux/targeted/contexts/files/file_contexts",
+                "/etc/fstab",
+                "/etc/hostname",
+                "/etc/locale.conf",
+                "/etc/vconsole.conf",
+                "/etc/systemd/system",
+                "/usr/lib/hitch",
+                "/var/lib/hitch",
+                "/boot/grub2",
+            ],
+        ));
+        for bin in [
+            "/usr/lib/hitch/hitch-firstboot",
+            "/usr/lib/hitch/hitch-account",
+            "/usr/lib/hitch/hitch-setup",
+        ] {
+            if cx.host.exists(&root.join(bin.trim_start_matches('/'))) {
+                let _ = cx.run(chroot(root, &["chcon", "system_u:object_r:bin_t:s0", bin]));
+            }
+        }
+    }
     Ok(())
 }
 
