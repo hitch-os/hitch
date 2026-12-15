@@ -400,12 +400,6 @@ pub fn hitch_module_nix(kernel_args: &[String]) -> String {
 {{
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = false;
-  boot.loader.systemd-boot.extraInstallCommands = ''
-    mkdir -p /boot/EFI/BOOT
-    if [ -f /boot/EFI/systemd/systemd-bootx64.efi ]; then
-      cp -f /boot/EFI/systemd/systemd-bootx64.efi /boot/EFI/BOOT/BOOTX64.EFI
-    fi
-  '';
   boot.kernelParams = [ {kparams_str} ];
 
   users.mutableUsers = true;

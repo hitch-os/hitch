@@ -319,6 +319,8 @@ async fn build_image(
             iso.display().to_string(),
             "--out".into(),
             image.display().to_string(),
+            "--work".into(),
+            job.work.display().to_string(),
             "--force".into(),
             "--lang".into(),
             job.language.locale.into(),
