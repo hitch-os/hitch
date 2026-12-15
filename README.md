@@ -110,6 +110,7 @@ with Hitch to the public, check the distribution's trademark policy.
 - **Virtual disk support:** install directly to virtual disk images (`.vhd` / `.vhdx`, `.qcow2`, `.vmdk`, raw `.img`) or clone an existing virtual disk onto physical USB/secondary drives.
 - **Dual / multi-boot installation support:** install alongside an existing OS or place multiple full systems on one drive with a shared boot menu.
 - **Legacy BIOS installation support:** MBR + BIOS boot path alongside UEFI for older hardware.
+- **Standalone Hitch Live ISO:** bootable Hitch environment with Wi-Fi setup, lightweight browser, and torrent downloader so you can run Hitch on any PC without Windows or an installed Linux OS (and flash the Hitch Live ISO directly from the Hitch app).
 
 ## Testing
 
