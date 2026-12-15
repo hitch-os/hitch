@@ -3,11 +3,14 @@
 //! Package installs (`.deb`, `.rpm`, AUR) never self-update: on Linux, self-update is only
 //! active when running as an AppImage (`APPIMAGE` environment variable set).
 
+use iced::futures::channel::mpsc;
+use iced::futures::{SinkExt, Stream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const RELEASES_API: &str = "https://api.github.com/repos/hitch-os/hitch/releases?per_page=20";
 const CURRENT_VERSION: &str = match option_env!("HITCH_VERSION") {
@@ -130,11 +133,49 @@ pub struct Available {
     pub sig_url: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Checking,
+    Downloading,
+    Verifying,
+    Installing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Progress {
+    pub tag: String,
+    pub stage: Stage,
+    pub done: u64,
+    pub total: Option<u64>,
+}
+
+impl Progress {
+    pub fn fraction(&self) -> f32 {
+        match self.stage {
+            Stage::Checking => 0.05,
+            Stage::Downloading => match self.total {
+                Some(t) if t > 0 => {
+                    0.05 + 0.85 * ((self.done as f64 / t as f64).clamp(0.0, 1.0) as f32)
+                }
+                _ => 0.2,
+            },
+            Stage::Verifying => 0.93,
+            Stage::Installing => 0.98,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    Progress(Progress),
+    Finished(Result<Applied, String>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     Idle,
     Available(Available),
-    Updating(String),
+    Updating(Progress),
     RestartReady(String, PathBuf),
     Error(String),
 }
@@ -321,8 +362,36 @@ pub async fn check(channel: Channel, kind: InstallKind) -> Option<Available> {
     pick_update(&releases, &current, channel, &kind)
 }
 
-/// Download, verify (`SHA256SUMS` + minisign signature when configured), and apply `update`.
-pub async fn apply(update: Available, kind: InstallKind, work: PathBuf) -> Result<Applied, String> {
+/// Stream progress while downloading, verifying (`SHA256SUMS` + minisign signature when
+/// configured), and applying `update`.
+pub fn apply_stream(
+    update: Available,
+    kind: InstallKind,
+    work: PathBuf,
+) -> impl Stream<Item = Event> {
+    iced::stream::channel(32, move |mut tx: mpsc::Sender<Event>| async move {
+        let res = apply_inner(update, kind, work, &mut tx).await;
+        let _ = tx.send(Event::Finished(res)).await;
+    })
+}
+
+async fn apply_inner(
+    update: Available,
+    kind: InstallKind,
+    work: PathBuf,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<Applied, String> {
+    let mut send_progress = |stage: Stage, done: u64, total: Option<u64>| {
+        let ev = Event::Progress(Progress {
+            tag: update.tag.clone(),
+            stage,
+            done,
+            total,
+        });
+        let _ = tx.try_send(ev);
+    };
+
+    send_progress(Stage::Checking, 0, None);
     let http = reqwest::Client::builder()
         .user_agent(format!("hitch-os/{CURRENT_VERSION}"))
         .timeout(Duration::from_secs(300))
@@ -359,22 +428,47 @@ pub async fn apply(update: Available, kind: InstallKind, work: PathBuf) -> Resul
 
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let dest = work.join(format!("update-{}", update.asset_name));
-    let bytes = http
+    let mut resp = http
         .get(&update.asset_url)
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not download {}: {e}", update.asset_name))?
-        .bytes()
+        .map_err(|e| format!("could not download {}: {e}", update.asset_name))?;
+    let total = resp.content_length();
+    send_progress(Stage::Downloading, 0, total);
+
+    let mut file =
+        std::fs::File::create(&dest).map_err(|e| format!("creating {}: {e}", dest.display()))?;
+    let mut hasher = Sha256::new();
+    let mut done: u64 = 0;
+    let mut last_tick = Instant::now();
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| format!("downloading {}: {e}", update.asset_name))?;
-    let actual = format!("{:x}", Sha256::digest(&bytes));
+        .map_err(|e| format!("downloading {}: {e}", update.asset_name))?
+    {
+        file.write_all(&chunk)
+            .map_err(|e| format!("saving update: {e}"))?;
+        hasher.update(&chunk);
+        done += chunk.len() as u64;
+        if last_tick.elapsed() >= Duration::from_millis(120) {
+            send_progress(Stage::Downloading, done, total);
+            last_tick = Instant::now();
+        }
+    }
+    file.flush().map_err(|e| format!("saving update: {e}"))?;
+    drop(file);
+
+    send_progress(Stage::Verifying, done, total);
+    let actual = format!("{:x}", hasher.finalize());
     if actual != expected {
+        let _ = std::fs::remove_file(&dest);
         return Err(format!(
             "downloaded update did not match SHA256SUMS (expected {expected}, got {actual})"
         ));
     }
-    std::fs::write(&dest, &bytes).map_err(|e| format!("saving update: {e}"))?;
+
+    send_progress(Stage::Installing, done, total);
 
     match kind {
         InstallKind::LinuxAppImage(target) => {

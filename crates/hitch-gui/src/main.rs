@@ -110,7 +110,7 @@ pub enum Message {
     Resized(Size),
     UpdateFound(Option<update::Available>),
     ApplyUpdate,
-    UpdateApplied(Result<update::Applied, String>),
+    UpdateEvent(update::Event),
     ToggleUpdateChannel,
     DisableUpdates,
     DismissUpdate,
@@ -395,21 +395,29 @@ impl App {
             }
             Message::ApplyUpdate => {
                 if let update::State::Available(u) = self.update_state.clone() {
-                    self.update_state = update::State::Updating(u.tag.clone());
-                    return Task::perform(
-                        update::apply(u, self.update_kind.clone(), self.work.clone()),
-                        Message::UpdateApplied,
+                    self.update_state = update::State::Updating(update::Progress {
+                        tag: u.tag.clone(),
+                        stage: update::Stage::Checking,
+                        done: 0,
+                        total: None,
+                    });
+                    return Task::run(
+                        update::apply_stream(u, self.update_kind.clone(), self.work.clone()),
+                        Message::UpdateEvent,
                     );
                 }
             }
-            Message::UpdateApplied(res) => match res {
-                Ok(update::Applied::RestartReady(tag, path)) => {
+            Message::UpdateEvent(ev) => match ev {
+                update::Event::Progress(p) => {
+                    self.update_state = update::State::Updating(p);
+                }
+                update::Event::Finished(Ok(update::Applied::RestartReady(tag, path))) => {
                     self.update_state = update::State::RestartReady(tag, path);
                 }
-                Ok(update::Applied::ExitNow) => {
+                update::Event::Finished(Ok(update::Applied::ExitNow)) => {
                     return iced::exit();
                 }
-                Err(e) => {
+                update::Event::Finished(Err(e)) => {
                     self.update_state = update::State::Error(e);
                 }
             },

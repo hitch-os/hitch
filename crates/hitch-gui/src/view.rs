@@ -78,14 +78,42 @@ fn update_banner(app: &App) -> Option<E<'_>> {
         .spacing(8)
         .align_y(Alignment::Center)
         .into(),
-        State::Updating(tag) => row![
-            text(format!("Downloading and verifying Hitch {tag}…"))
-                .size(13)
-                .font(MEDIUM)
-                .color(INK),
-        ]
-        .align_y(Alignment::Center)
-        .into(),
+        State::Updating(p) => {
+            use crate::update::Stage;
+            let status_label = match p.stage {
+                Stage::Checking => format!("Checking Hitch {} release checksums…", p.tag),
+                Stage::Downloading => format!("Downloading Hitch {}…", p.tag),
+                Stage::Verifying => format!("Verifying Hitch {} SHA-256…", p.tag),
+                Stage::Installing => format!("Starting Hitch {} update…", p.tag),
+            };
+            let detail = match (p.stage, p.total) {
+                (Stage::Downloading, Some(t)) if t > 0 => {
+                    let pct = ((p.done as f64 / t as f64) * 100.0).clamp(0.0, 100.0) as u32;
+                    format!(
+                        "{:.1} / {:.1} MB ({pct}%)",
+                        p.done as f64 / (1024.0 * 1024.0),
+                        t as f64 / (1024.0 * 1024.0),
+                    )
+                }
+                (Stage::Downloading, None) if p.done > 0 => {
+                    format!("{:.1} MB", p.done as f64 / (1024.0 * 1024.0))
+                }
+                (Stage::Verifying, _) => "Checking integrity".into(),
+                (Stage::Installing, _) => "Almost ready".into(),
+                _ => String::new(),
+            };
+            column![
+                row![
+                    text(status_label).size(13).font(MEDIUM).color(INK),
+                    space::horizontal(),
+                    text(detail).size(12).color(MUTED),
+                ]
+                .align_y(Alignment::Center),
+                bar(p.fraction(), TEAL, 6.0),
+            ]
+            .spacing(6)
+            .into()
+        }
         State::RestartReady(tag, path) => row![
             text(format!("Hitch {tag} is ready — restart to use it"))
                 .size(13)
