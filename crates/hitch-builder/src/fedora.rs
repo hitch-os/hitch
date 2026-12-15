@@ -651,6 +651,13 @@ fn configure_language(cx: &mut Ctx, root: &Path, lang: &str, keyboard: Option<&s
 }
 
 fn rebuild_initramfs(cx: &mut Ctx, root: &Path) -> Result<()> {
+    // Persist hostonly="no" so future `dnf upgrade` kernel installs keep portable initramfs images.
+    cx.host.create_dir_all(&root.join("etc/dracut.conf.d"))?;
+    cx.host.write_file(
+        &root.join("etc/dracut.conf.d/99-hitch-portable.conf"),
+        "# Written by Hitch: keep initramfs portable across PCs after kernel updates.\nhostonly=\"no\"\n",
+        0o644,
+    )?;
     let kvers_out = cx.run(chroot(root, &["ls", "-1", "/usr/lib/modules"]))?;
     let kvers: Vec<&str> = kvers_out
         .lines()
@@ -710,6 +717,24 @@ fn install_bootloader(cx: &mut Ctx, root: &Path, fs_uuid: &str, rootless_mode: b
     if dropped > 0 {
         cx.host.write_file(&grub_cfg_path, &cleaned, 0o644)?;
     }
+
+    // Regenerate /boot/grub2/grub.cfg on future `dnf upgrade` kernel installs/removals
+    // (because Hitch sets GRUB_ENABLE_BLSCFG=false for portable root discovery).
+    cx.host.create_dir_all(&root.join("etc/kernel/install.d"))?;
+    cx.host.write_file(
+        &root.join("etc/kernel/install.d/99-hitch-grub.install"),
+        "#!/bin/sh\n\
+         # Written by Hitch: regenerate /boot/grub2/grub.cfg when kernels are added or removed.\n\
+         case \"${1:-}\" in\n\
+             add|remove)\n\
+                 if [ -x /usr/sbin/grub2-mkconfig ] && [ -d /boot/grub2 ]; then\n\
+                     /usr/sbin/grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1 || true\n\
+                 fi\n\
+                 ;;\n\
+         esac\n\
+         exit 0\n",
+        0o755,
+    )?;
     Ok(())
 }
 
@@ -1060,6 +1085,22 @@ mod tests {
             .unwrap();
         assert!(!grub_cfg.contains("search --no-floppy --fs-uuid"));
         assert!(grub_cfg.contains("${hitch_root}"));
+        assert!(
+            h.read_to_string(Path::new(
+                "/w/root/etc/dracut.conf.d/99-hitch-portable.conf"
+            ))
+            .unwrap()
+            .unwrap()
+            .contains("hostonly=\"no\"")
+        );
+        assert!(
+            h.read_to_string(Path::new(
+                "/w/root/etc/kernel/install.d/99-hitch-grub.install"
+            ))
+            .unwrap()
+            .unwrap()
+            .contains("grub2-mkconfig -o /boot/grub2/grub.cfg")
+        );
     }
 
     #[test]
