@@ -38,23 +38,7 @@ probe_src=$(realpath "$(dirname "$0")/first-start-probe.sh")
 account=${HITCH_ACCOUNT:-preset}
 twin=${HITCH_TWIN:-no}
 guest_bin=
-if [[ $distro == fedora-atomic || $distro == bazzite ]]; then
-    if [[ $distro == fedora-atomic ]]; then
-        ver=${release:-44}
-        flav=${flavour:-silverblue}
-        atomic_source="fedora-${flav}@${ver}"
-    else
-        case "${flavour:-kde}" in
-            kde|default|"") atomic_source="bazzite" ;;
-            *)              atomic_source="bazzite-${flavour}" ;;
-        esac
-    fi
-    say "Building os.img from bootc OCI image ($atomic_source)"
-    sudo "$build_bin" atomic --source "$atomic_source" --out os.img --force \
-        --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
-    grep -q '"event":"done"' build.log
-    sudo chown "$(id -u):$(id -g)" os.img
-elif [[ ${BUILDER:-native} == vm ]]; then
+if [[ ${BUILDER:-native} == vm ]]; then
     guest_bin=$(realpath "${GUEST:?BUILDER=vm needs GUEST, a static hitch-build}")
 fi
 distro=${3:-ubuntu}
