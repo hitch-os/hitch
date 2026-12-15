@@ -56,7 +56,7 @@ pub fn resolve_image(source: Option<&str>, explicit: Option<&str>) -> (String, S
     const GIB: u64 = 1 << 30;
     if let Some(img) = explicit.filter(|s| !s.is_empty()) {
         let is_bazzite = img.contains("bazzite");
-        let size = if is_bazzite { 18 * GIB } else { 14 * GIB };
+        let size = if is_bazzite { 24 * GIB } else { 14 * GIB };
         let title = if is_bazzite {
             "Bazzite".to_string()
         } else {
@@ -98,27 +98,27 @@ pub fn resolve_image(source: Option<&str>, explicit: Option<&str>) -> (String, S
         "bazzite" | "bazzite-kde" => (
             "ghcr.io/ublue-os/bazzite:stable".to_string(),
             "Bazzite (KDE Plasma)".to_string(),
-            18 * GIB,
+            24 * GIB,
         ),
         "bazzite-gnome" => (
             "ghcr.io/ublue-os/bazzite-gnome:stable".to_string(),
             "Bazzite (GNOME)".to_string(),
-            18 * GIB,
+            24 * GIB,
         ),
         "bazzite-nvidia" => (
             "ghcr.io/ublue-os/bazzite-nvidia:stable".to_string(),
             "Bazzite (NVIDIA KDE)".to_string(),
-            18 * GIB,
+            24 * GIB,
         ),
         "bazzite-gnome-nvidia" => (
             "ghcr.io/ublue-os/bazzite-gnome-nvidia:stable".to_string(),
             "Bazzite (NVIDIA GNOME)".to_string(),
-            18 * GIB,
+            24 * GIB,
         ),
         "bazzite-deck" => (
             "ghcr.io/ublue-os/bazzite-deck:stable".to_string(),
             "Bazzite (Deck / Handheld)".to_string(),
-            18 * GIB,
+            24 * GIB,
         ),
         other => (
             format!("quay.io/fedora/{other}:{ver}"),

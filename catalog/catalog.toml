@@ -1760,7 +1760,7 @@ family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
 support = "experimental"
-estimated_install_gb = 18
+estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
 [[entry]]
@@ -1772,7 +1772,7 @@ family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
 support = "experimental"
-estimated_install_gb = 18
+estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
 [[entry]]
@@ -1784,7 +1784,7 @@ family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
 support = "experimental"
-estimated_install_gb = 18
+estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
 [[entry]]
@@ -1796,7 +1796,7 @@ family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
 support = "experimental"
-estimated_install_gb = 18
+estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
 [[entry]]
@@ -1808,7 +1808,7 @@ family = "atomic"
 source = "bootc-image"
 secure_boot = "needs-key-enrollment"
 support = "experimental"
-estimated_install_gb = 18
+estimated_install_gb = 24
 homepage = "https://bazzite.gg/"
 
 [[entry]]
