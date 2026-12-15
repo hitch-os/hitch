@@ -225,11 +225,14 @@ fn header(app: &App) -> E<'_> {
             .color(FAINT),
     );
     row![
-        row![wordmark(), steps]
-            .spacing(if app.narrow { 28 } else { 40 })
-            .align_y(Alignment::End),
+        row![
+            container(wordmark()).padding(Padding::new(0.0).bottom(8)),
+            steps
+        ]
+        .spacing(if app.narrow { 28 } else { 40 })
+        .align_y(Alignment::End),
         space::horizontal(),
-        right
+        container(right).padding(Padding::new(0.0).bottom(8))
     ]
     .align_y(Alignment::End)
     .padding(Padding::new(0.0).top(20).left(28).right(12))
