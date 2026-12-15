@@ -94,7 +94,9 @@ pub fn build(
     };
     if result.is_err() {
         let _ = cx.undo.unwind_to(0, cx.host, cx.emit, false);
-        let _ = cx.host.remove_file(&req.out);
+        if parse_physical_drive_number(&req.out).is_none() {
+            let _ = cx.host.remove_file(&req.out);
+        }
     }
     result
 }
@@ -227,35 +229,66 @@ fn build_on_windows(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
         "selected Windows edition [{index}]: {edition_name}"
     ));
 
-    // 2. Creating the disk image (fixed VHD via diskpart)
+    // 2. Creating the disk image (direct to physical drive, or fixed VHD via diskpart)
     cx.next_step();
-    let _ = cx.host.remove_file(&vhd_path);
+    let direct_disk = parse_physical_drive_number(&req.out);
     let (esp_letter, win_letter) = pick_free_drive_letters(cx)?;
     let dp_create = req.work.join("create.txt");
     let dp_detach = req.work.join("detach.txt");
     let vhd_s = vhd_path.to_string_lossy().to_string();
-    cx.host.write_file(
-        &dp_create,
-        &format!(
-            "create vdisk file=\"{vhd_s}\" maximum={size_mib} type=fixed\r\n\
-             select vdisk file=\"{vhd_s}\"\r\n\
-             attach vdisk\r\n\
-             convert gpt\r\n\
-             create partition efi size=512\r\n\
-             format quick fs=fat32 label=\"HITCH-ESP\"\r\n\
-             assign letter={esp_letter}\r\n\
-             create partition msr size=16\r\n\
-             create partition primary\r\n\
-             format quick fs=ntfs label=\"HITCH-WIN\"\r\n\
-             assign letter={win_letter}\r\n"
-        ),
-        0o644,
-    )?;
-    cx.host.write_file(
-        &dp_detach,
-        &format!("select vdisk file=\"{vhd_s}\"\r\ndetach vdisk\r\n"),
-        0o644,
-    )?;
+    if let Some(disk_num) = direct_disk {
+        cx.log(format!(
+            "writing Windows To Go directly to PhysicalDrive{disk_num} (no temp image)"
+        ));
+        cx.host.write_file(
+            &dp_create,
+            &format!(
+                "select disk {disk_num}\r\n\
+                 clean\r\n\
+                 convert gpt\r\n\
+                 create partition efi size=512\r\n\
+                 format quick fs=fat32 label=\"HITCH-ESP\"\r\n\
+                 assign letter={esp_letter}\r\n\
+                 create partition msr size=16\r\n\
+                 create partition primary\r\n\
+                 format quick fs=ntfs label=\"HITCH-WIN\"\r\n\
+                 assign letter={win_letter}\r\n"
+            ),
+            0o644,
+        )?;
+        cx.host.write_file(
+            &dp_detach,
+            &format!(
+                "select volume {esp_letter}\r\nremove letter={esp_letter}\r\n\
+                 select volume {win_letter}\r\nremove letter={win_letter}\r\n"
+            ),
+            0o644,
+        )?;
+    } else {
+        let _ = cx.host.remove_file(&vhd_path);
+        cx.host.write_file(
+            &dp_create,
+            &format!(
+                "create vdisk file=\"{vhd_s}\" maximum={size_mib} type=fixed\r\n\
+                 select vdisk file=\"{vhd_s}\"\r\n\
+                 attach vdisk\r\n\
+                 convert gpt\r\n\
+                 create partition efi size=512\r\n\
+                 format quick fs=fat32 label=\"HITCH-ESP\"\r\n\
+                 assign letter={esp_letter}\r\n\
+                 create partition msr size=16\r\n\
+                 create partition primary\r\n\
+                 format quick fs=ntfs label=\"HITCH-WIN\"\r\n\
+                 assign letter={win_letter}\r\n"
+            ),
+            0o644,
+        )?;
+        cx.host.write_file(
+            &dp_detach,
+            &format!("select vdisk file=\"{vhd_s}\"\r\ndetach vdisk\r\n"),
+            0o644,
+        )?;
+    }
     cx.run(Cmd::new("diskpart").args(["/s", &dp_create.to_string_lossy()]))?;
     cx.undo
         .push(Cmd::new("diskpart").args(["/s", &dp_detach.to_string_lossy()]));
@@ -304,21 +337,23 @@ fn build_on_windows(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
         "UEFI",
     ]))?;
 
-    // 6. Finishing the disk image: detach VHD, strip 512-byte VHD footer -> raw os.img
+    // 6. Finishing the disk image: detach VHD (or unassign letters on direct drive)
     cx.next_step();
     cx.undo.unwind_to(0, cx.host, cx.emit, true)?;
     let raw_size = size_mib * 1024 * 1024;
-    let strip_ps = format!(
-        "$fs = [System.IO.File]::Open('{}', 'Open', 'ReadWrite'); \
-         try {{ if ($fs.Length -gt {}) {{ $fs.SetLength({}) }} }} finally {{ $fs.Close() }}; \
-         Move-Item -Force '{}' '{}'",
-        ps_escape(&vhd_s),
-        raw_size,
-        raw_size,
-        ps_escape(&vhd_s),
-        ps_escape(&req.out.to_string_lossy()),
-    );
-    cx.run(Cmd::new("powershell").args(["-NoProfile", "-Command", &strip_ps]))?;
+    if direct_disk.is_none() {
+        let strip_ps = format!(
+            "$fs = [System.IO.File]::Open('{}', 'Open', 'ReadWrite'); \
+             try {{ if ($fs.Length -gt {}) {{ $fs.SetLength({}) }} }} finally {{ $fs.Close() }}; \
+             Move-Item -Force '{}' '{}'",
+            ps_escape(&vhd_s),
+            raw_size,
+            raw_size,
+            ps_escape(&vhd_s),
+            ps_escape(&req.out.to_string_lossy()),
+        );
+        cx.run(Cmd::new("powershell").args(["-NoProfile", "-Command", &strip_ps]))?;
+    }
 
     Ok(Built {
         image: req.out.clone(),
@@ -454,6 +489,17 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
         size_bytes,
         system: edition_name,
     })
+}
+
+/// Extract disk number `N` from a Windows physical drive path like `\\.\PhysicalDrive2`.
+pub fn parse_physical_drive_number(path: &Path) -> Option<u32> {
+    let raw = path.to_string_lossy();
+    let lower = raw.to_ascii_lowercase();
+    let rest = lower.strip_prefix(r"\\.\physicaldrive")?;
+    if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    rest.parse().ok()
 }
 
 fn pick_free_drive_letters(cx: &mut Ctx) -> Result<(String, String)> {

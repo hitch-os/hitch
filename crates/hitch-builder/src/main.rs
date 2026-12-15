@@ -845,11 +845,16 @@ fn run(cli: Cli) -> Result<ExitCode> {
             work,
             in_userns,
         } => {
-            if out.exists() && !force {
+            let direct_drive = windows::parse_physical_drive_number(&out).is_some();
+            if !direct_drive && out.exists() && !force {
                 bail!("{} exists; pass --force to replace it", out.display());
             }
             let iso = plain(std::fs::canonicalize(&iso)?);
-            let out = plain(absolute(&out)?);
+            let out = if direct_drive {
+                out
+            } else {
+                plain(absolute(&out)?)
+            };
             let work = match work {
                 Some(w) => plain(absolute(&w)?),
                 None => {

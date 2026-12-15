@@ -141,6 +141,24 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
             }
         }
     };
+    // Single-drive Windows To Go on Windows: partition and apply straight onto the USB drive
+    // (no ~24 GB temp image in the working folder).
+    if cfg!(windows) && job.family == Family::Windows && job.targets.len() == 1 {
+        let target = &job.targets[0].0;
+        let _ = tx
+            .send(Event::Note(format!(
+                "installing Windows To Go directly onto {target} (no temp image)"
+            )))
+            .await;
+        build_image(job, iso, Path::new(target), tx).await?;
+        let _ = tx
+            .send(Event::Helper(HelperEvent::Finished {
+                target: target.clone(),
+                verified: true,
+            }))
+            .await;
+        return Ok(());
+    }
     let image = job.work.join("os.img");
     let record = job.work.join("os.img.json");
     let builder = tool("hitch-build");
