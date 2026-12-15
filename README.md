@@ -32,7 +32,20 @@ from [hitch-os.github.io](https://hitch-os.github.io):
 - **Windows (x64):** `Setup.exe` installer or portable `.zip` — both bundle QEMU and the Linux
   builder VM (uses WHPX hardware acceleration when available, with software fallback; no WSL2
   needed).
-- **Linux (x86_64):** `AppImage`, `.deb`, `.rpm`, or `.tar.gz`.
+- **Linux (x86_64):** `AppImage`, `.deb`, `.rpm`, or `.tar.gz`, or install via the official APT / DNF repositories for automatic updates:
+
+  **Debian / Ubuntu / Mint / Zorin / Pop!\_OS / LMDE / Kali (`apt`):**
+  ```bash
+  curl -fsSL https://hitch-os.github.io/hitch/apt/hitch.gpg | sudo tee /usr/share/keyrings/hitch-archive-keyring.gpg >/dev/null
+  echo "deb [arch=amd64 signed-by=/usr/share/keyrings/hitch-archive-keyring.gpg] https://hitch-os.github.io/hitch/apt stable main" | sudo tee /etc/apt/sources.list.d/hitch.list >/dev/null
+  sudo apt update && sudo apt install hitch
+  ```
+
+  **Fedora / openSUSE (`dnf`):**
+  ```bash
+  sudo curl -fsSL https://hitch-os.github.io/hitch/rpm/hitch.repo -o /etc/yum.repos.d/hitch.repo
+  sudo dnf install hitch
+  ```
 
 Every release includes `SHA256SUMS`.
 

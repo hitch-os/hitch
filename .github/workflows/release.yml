@@ -419,3 +419,98 @@ jobs:
             --generate-notes \
             "${prerelease[@]}" \
             -- *
+
+  publish-repos:
+    name: Publish APT & DNF repositories (GitHub Pages)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-linux
+          path: release-linux
+      - name: Install repo tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils createrepo-c rpm gnupg
+      - name: Update APT & DNF repos on gh-pages
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.REPO_GPG_PRIVATE_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GPG_PRIVATE_KEY}" ]]; then
+            echo "REPO_GPG_PRIVATE_KEY secret is not set; skipping APT/DNF repo publish"
+            exit 0
+          fi
+          export GNUPGHOME="$(mktemp -d)"
+          chmod 700 "$GNUPGHOME"
+          printf '%s' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ { print $10; exit }')
+          echo "Using GPG key $KEY_ID"
+
+          # Clone existing gh-pages branch or initialize an orphan branch.
+          repo_dir="$(mktemp -d)"
+          git clone --depth 1 --branch gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$repo_dir" 2>/dev/null || {
+            git init "$repo_dir"
+            git -C "$repo_dir" checkout --orphan gh-pages
+            git -C "$repo_dir" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          }
+          cd "$repo_dir"
+
+          # 1. APT repository (Debian / Ubuntu / Mint / Zorin / Pop!_OS / LMDE / Kali)
+          mkdir -p apt/pool/main apt/dists/stable/main/binary-amd64
+          cp "$GITHUB_WORKSPACE"/release-linux/hitch_*_amd64.deb apt/pool/main/
+          gpg --armor --export "$KEY_ID" > apt/hitch.asc
+          gpg --export "$KEY_ID" > apt/hitch.gpg
+          (
+            cd apt
+            dpkg-scanpackages --multiversion pool/main > dists/stable/main/binary-amd64/Packages
+            gzip -9c dists/stable/main/binary-amd64/Packages > dists/stable/main/binary-amd64/Packages.gz
+            apt-ftparchive \
+              -o APT::FTPArchive::Release::Origin="Hitch" \
+              -o APT::FTPArchive::Release::Label="Hitch" \
+              -o APT::FTPArchive::Release::Suite="stable" \
+              -o APT::FTPArchive::Release::Codename="stable" \
+              -o APT::FTPArchive::Release::Architectures="amd64" \
+              -o APT::FTPArchive::Release::Components="main" \
+              release dists/stable > dists/stable/Release
+            gpg --batch --yes --digest-algo SHA256 --default-key "$KEY_ID" --clearsign -o dists/stable/InRelease dists/stable/Release
+            gpg --batch --yes --digest-algo SHA256 --default-key "$KEY_ID" -abs -o dists/stable/Release.gpg dists/stable/Release
+          )
+
+          # 2. DNF / YUM repository (Fedora / openSUSE)
+          mkdir -p rpm/x86_64
+          cp "$GITHUB_WORKSPACE"/release-linux/hitch-*.rpm rpm/x86_64/
+          gpg --armor --export "$KEY_ID" > rpm/hitch.asc
+          cat > ~/.rpmmacros <<EOF
+          %_signature gpg
+          %_gpg_name $KEY_ID
+          %__gpg /usr/bin/gpg
+          %_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback
+          EOF
+          rpmsign --addsign rpm/x86_64/hitch-*.rpm
+          createrepo_c --update rpm/x86_64
+          gpg --batch --yes --detach-sign --armor --default-key "$KEY_ID" \
+            -o rpm/x86_64/repodata/repomd.xml.asc rpm/x86_64/repodata/repomd.xml
+          cat > rpm/hitch.repo <<'REPO'
+          [hitch]
+          name=Hitch
+          baseurl=https://hitch-os.github.io/hitch/rpm/x86_64
+          enabled=1
+          gpgcheck=1
+          repo_gpgcheck=1
+          gpgkey=https://hitch-os.github.io/hitch/rpm/hitch.asc
+          REPO
+
+          touch .nojekyll
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish APT and DNF repositories for ${GITHUB_REF_NAME}"
+            git push origin gh-pages
+          fi

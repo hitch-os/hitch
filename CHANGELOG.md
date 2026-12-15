@@ -2,6 +2,19 @@
 
 All notable changes to Hitch are documented in this file.
 
+## [0.1.0-rc.3] - 2026-12-15
+
+### Added
+- **Graphical first-boot account setup (`hitch-setup`):** fullscreen Paper (Light) framebuffer GUI shown before the login screen on systems that don't create the first user themselves (KDE, Xfce, Cinnamon, MATE, COSMIC, Pop!_OS, Fedora Spins/Labs, Debian, Mint, Zorin, Kali, etc.). Supports **Your name**, live **Username** suggestion, **Computer name** (pre-filled from the drive's hostname), **Password** (with Show/Hide toggle), **Confirm password**, and both keyboard and mouse input. Automatically falls back to plain text on serial consoles and headless servers.
+- **Pop!_OS native `systemd-boot` + `kernelstub` + 4 GiB Recovery partition:** Pop!_OS 24.04 & 26.04 now install with a 1 GiB ESP (`systemd-boot` on `EFI/BOOT/BOOTX64.EFI`), a 4 GiB FAT32 Recovery partition (`/recovery`), and `kernelstub` configuration so `apt` kernel updates and `Pop_OS-oldkern` rollback work natively like a standard full install. Both 24.04 (twin-drive) and 26.04 boot-tested.
+- **Official APT & DNF repositories:** GPG-signed `apt` (Debian/Ubuntu/Mint/Zorin/Pop!_OS/LMDE/Kali) and `dnf` (Fedora/openSUSE) repositories published automatically on GitHub Pages for native package-manager updates.
+- **Visible app version:** displays the running version (`v0.1.0-rc.3`) in the top-right header.
+
+### Fixed
+- **Self-updater version detection:** stamped `HITCH_VERSION` from the release tag in CI so release-candidate builds default to the Beta channel and properly detect newer RCs.
+- **Fedora future kernel updates:** persisted `hostonly="no"` in `/etc/dracut.conf.d/99-hitch-portable.conf` and added `/etc/kernel/install.d/99-hitch-grub.install` so `dnf upgrade` keeps initramfs images portable and regenerates `/boot/grub2/grub.cfg` automatically.
+- **`hitch-helper` multi-drive personalization:** extended ESP UUID rewriting to also update `loader/entries/*.conf` and rename `EFI/Pop_OS-<uuid>` per drive.
+
 ## [0.1.0-rc.2] - 2026-12-15
 
 ### Added
