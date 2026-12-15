@@ -224,7 +224,13 @@ grep -q '"event":"personalized"' personalize.log
 say "Adding the first-start probe (test image only)"
 loop=$(sudo losetup --find --show --partscan os.img)
 mkdir -p mnt
-root_part=$(lsblk -lnpo NAME,PARTLABEL "$loop" | awk '$2 == "hitch-root" { print $1; exit }')
+root_part=""
+for p in "${loop}p"*; do
+    if [[ $(sudo blkid -o value -s LABEL "$p" 2>/dev/null) == hitch-root ]]; then
+        root_part=$p
+        break
+    fi
+done
 root_part=${root_part:-${loop}p2}
 sudo mount "$root_part" mnt
 sudo install -D -m 755 "$probe_src" mnt/usr/lib/hitch/ci-first-start-probe
@@ -263,7 +269,13 @@ if [[ $twin == yes ]]; then
     # ESPs' grub.cfg files search for.
     for img in os.img twin.img; do
         l=$(sudo losetup --find --show --partscan "$img")
-        rp=$(lsblk -lnpo NAME,PARTLABEL "$l" | awk '$2 == "hitch-root" { print $1; exit }')
+        rp=""
+        for p in "${l}p"*; do
+            if [[ $(sudo blkid -o value -s LABEL "$p" 2>/dev/null) == hitch-root ]]; then
+                rp=$p
+                break
+            fi
+        done
         rp=${rp:-${l}p2}
         say "$img root: $(sudo blkid -o value -s UUID "$rp")"
         sudo mount -o ro "${l}p1" mnt
