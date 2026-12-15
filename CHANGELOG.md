@@ -2,6 +2,19 @@
 
 All notable changes to Hitch are documented in this file.
 
+## [0.1.0-rc.4] - 2026-12-15
+
+### Added
+- **openSUSE Tumbleweed Live builder (`open-suse`):** full support for **openSUSE Tumbleweed** across **KDE Plasma**, **GNOME**, and **Xfce** with automatic ISO download + SHA-256 verification, signed `shim.efi` + `grub.efi` (**Secure Boot on**), persistent `dracut` `hostonly="no"` for portable `zypper dup` kernel updates, and live-session cleanup. Boot-tested on native Linux (`de_DE`), rootless Linux, Windows builder VM, and twin-drive.
+- **Arch Linux & CachyOS builder (`arch`):** installs fresh rolling systems directly from Arch's official `archlinux-bootstrap-x86_64.tar.zst` via `pacstrap` — no live ISO required:
+  - **Arch Linux:** KDE Plasma, GNOME, Xfce, and Minimal (boot-tested on native Linux `de_DE` and Windows builder VM).
+  - **CachyOS:** KDE Plasma, GNOME, and Xfce with the official CachyOS repository, signing key, `linux-cachyos` kernel, and desktop settings preconfigured (boot-tested on native Linux and twin-drive).
+  - Strips `autodetect` from `/etc/mkinitcpio.conf` for cross-PC portability, installs `systemd-boot` on the removable UEFI path (`EFI/BOOT/BOOTX64.EFI`), and adds a pacman hook (`/etc/pacman.d/hooks/95-hitch-kernel-sync.hook`) so future `pacman -Syu` kernel updates sync automatically to the ESP.
+- **Pop!_OS promoted to supported:** both **Pop!_OS 24.04** and **26.04** (Intel/AMD & NVIDIA) are now promoted from Experimental to Supported after passing automated boot tests (including twin-drive) and real-hardware verification.
+
+### Changed
+- **Header & title-bar polish:** tightened top bar spacing, top-aligned window control glyphs with the `hitch` wordmark, and middle-aligned the step strip (`1 System`, `2 Drives`, …) alongside the branding.
+
 ## [0.1.0-rc.3] - 2026-12-15
 
 ### Added

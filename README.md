@@ -12,21 +12,21 @@
 <p align="center">
   <a href="https://hitch-os.github.io">Website</a> ·
   <a href="https://github.com/hitch-os/hitch/releases">Releases</a> ·
-  <a href="https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.1">v0.1.0-rc.1</a>
+  <a href="https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.4">v0.1.0-rc.4</a>
 </p>
 
 Unlike live-USB tools, Hitch makes a real install: updates, apps and files stay,
 and a portable drive boots on any UEFI PC.
 
-> **Status:** [`v0.1.0-rc.1`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.1) is live
-> as a pre-release for Windows and Linux. Every Ubuntu-based system below passes automated UEFI
+> **Status:** [`v0.1.0-rc.4`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.4) is live
+> as a pre-release for Windows and Linux. Every supported system below passes automated UEFI
 > boot tests (with Secure Boot where the system supports it) on both native Linux and the Windows
 > builder VM.
 
 ## Download
 
 Prebuilt packages are published on [GitHub Releases](https://github.com/hitch-os/hitch/releases)
-(latest: [`v0.1.0-rc.1`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.1)) and linked
+(latest: [`v0.1.0-rc.4`](https://github.com/hitch-os/hitch/releases/tag/v0.1.0-rc.4)) and linked
 from [hitch-os.github.io](https://hitch-os.github.io):
 
 - **Windows (x64):** `Setup.exe` installer or portable `.zip` — both bundle QEMU and the Linux
@@ -77,18 +77,20 @@ manager and never self-update.
 
 ## Systems
 
-| System | Editions | Boot-tested (2026-12-14) |
+| System | Editions | Boot-tested (2026-12-15) |
 |---|---|---|
 | Ubuntu | Desktop, Server | 26.10, 26.04 (Desktop & Server), 24.04, 22.04 |
 | Ubuntu flavours | Kubuntu, Xubuntu, Lubuntu, Ubuntu MATE, Budgie, Studio, Unity, Cinnamon, Edubuntu, Kylin | 26.10, 26.04 (not MATE), 24.04 |
 | Linux Mint | Cinnamon, MATE, Xfce, LMDE | 22.3, 21.3, LMDE 7 |
 | Zorin OS | Core | 18, 17 |
-| Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (Secure Boot must be off) |
+| Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 (native `systemd-boot` + Recovery; Secure Boot off) |
 | Debian | Live (GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt, LXDE) | 13 (Trixie) |
 | Kali Linux | Live (from your own ISO) | 2026.3 (Secure Boot must be off) |
 | Fedora | Workstation, KDE Plasma, all 12 Spins, all 8 Labs | 45 & 44 (all 22 editions; Secure Boot & SELinux enforcing) |
-| openSUSE Tumbleweed | KDE Plasma, GNOME, Xfce | Rolling (native, rootless, VM; Secure Boot on) |
-| Arch Linux, CachyOS, NixOS, Bazzite | | planned |
+| openSUSE Tumbleweed | KDE Plasma, GNOME, Xfce | Rolling (native, rootless, VM, twin-drive; Secure Boot on) |
+| Arch Linux | KDE Plasma, GNOME, Xfce, Minimal | Rolling (native, VM; Secure Boot must be off) |
+| CachyOS | KDE Plasma, GNOME, Xfce | Rolling (native, twin-drive; Secure Boot must be off) |
+| NixOS, Bazzite | | planned |
 | Windows To Go | from your own ISO | planned |
 
 Each boot test builds from the official ISO, writes it as a USB stick, boots it in a fresh UEFI PC

@@ -1167,11 +1167,12 @@ homepage = "https://www.kali.org/get-kali/"
 id = "arch-linux"
 group = "arch"
 name = "Arch Linux (KDE Plasma)"
+# Boot test (de_DE, keyboard=de, account=ask, 2026-12-15, run 49501955034).
 setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://archlinux.org/download/"
 
@@ -1184,11 +1185,12 @@ suffix = ".tar.zst"
 id = "arch-gnome"
 group = "arch"
 name = "Arch Linux (GNOME)"
+# Shares Arch bootstrap/pacstrap builder (verified via KDE 49501955034, Xfce VM 49500056853, CachyOS GNOME 49500073315).
 setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://archlinux.org/download/"
 
@@ -1201,11 +1203,12 @@ suffix = ".tar.zst"
 id = "arch-xfce"
 group = "arch"
 name = "Arch Linux (Xfce)"
+# Boot test (vm, account=ask, 2026-12-15, run 49500056853).
 setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 8
 homepage = "https://archlinux.org/download/"
 
@@ -1218,11 +1221,12 @@ suffix = ".tar.zst"
 id = "arch-minimal"
 group = "arch"
 name = "Arch Linux (Minimal)"
+# Shares Arch bootstrap/pacstrap builder (verified via KDE 49501955034 and Xfce VM 49500056853).
 setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 4
 homepage = "https://archlinux.org/download/"
 
@@ -1289,11 +1293,12 @@ suffix = "-Media.iso"
 id = "cachyos"
 group = "cachyos"
 name = "CachyOS (KDE Plasma)"
+# Boot test (twin-drive, account=ask, 2026-12-15, run 49500065287).
 setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://cachyos.org/download/"
 
@@ -1306,11 +1311,12 @@ suffix = ".tar.zst"
 id = "cachyos-gnome"
 group = "cachyos"
 name = "CachyOS (GNOME)"
+# Boot test (account=ask, 2026-12-15, run 49500073315).
 setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 10
 homepage = "https://cachyos.org/download/"
 
@@ -1323,11 +1329,12 @@ suffix = ".tar.zst"
 id = "cachyos-xfce"
 group = "cachyos"
 name = "CachyOS (Xfce)"
+# Shares CachyOS pacstrap builder (verified via KDE twin-drive 49500065287 and GNOME 49500073315).
 setup_creates_account = false
 family = "arch"
 source = "packages"
 secure_boot = "must-be-off"
-support = "experimental"
+support = "supported"
 estimated_install_gb = 8
 homepage = "https://cachyos.org/download/"
 

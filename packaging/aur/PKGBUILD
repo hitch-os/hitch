@@ -1,13 +1,13 @@
 # Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
 pkgname=hitch-bin
-pkgver=0.1.0rc3
-_tag=v0.1.0-rc.3
+pkgver=0.1.0rc4
+_tag=v0.1.0-rc.4
 pkgrel=1
 pkgdesc="Install full, persistent Linux systems onto USB drives"
 arch=('x86_64')
 url="https://github.com/hitch-os/hitch"
 license=('Apache-2.0')
-depends=('gptfdisk' 'dosfstools' 'e2fsprogs' 'squashfs-tools' 'shadow' 'util-linux' 'libxkbcommon' 'libxkbcommon-x11' 'fontconfig')
+depends=('gptfdisk' 'dosfstools' 'e2fsprogs' 'squashfs-tools' 'zstd' 'shadow' 'util-linux' 'libxkbcommon' 'libxkbcommon-x11' 'fontconfig')
 optdepends=(
   'udisks2: write drives without root via polkit'
   'polkit: graphical permission prompt when writing drives'
