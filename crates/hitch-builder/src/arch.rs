@@ -372,7 +372,7 @@ fn build_inner(req: &ArchBuild, profile: ArchProfile, cx: &mut Ctx) -> Result<Bu
     cx.host.create_dir_all(&bs_parent)?;
     cx.run(Cmd::new("sh").args([
         "-c",
-        "zstd -dc \"$1\" | tar -xf - -C \"$2\"",
+        "zstd -dc < \"$1\" | tar -xf - -C \"$2\"",
         "sh",
         &s(&req.bootstrap),
         &s(&bs_parent),
@@ -519,6 +519,14 @@ fn build_inner(req: &ArchBuild, profile: ArchProfile, cx: &mut Ctx) -> Result<Bu
     let mut pacstrap_args = vec!["pacstrap", "-K", "/mnt"];
     pacstrap_args.extend(pkgs.iter().copied());
     cx.run(chroot(&bs_root, &pacstrap_args))?;
+
+    // Mount API filesystems onto the installed target so `pacman-key`,
+    // `locale-gen`, and `mkinitcpio -P` see `/proc`, `/sys`, `/dev`, `/run`.
+    cx.mount_api(&["--bind", "/dev"], &target_mnt.join("dev"))?;
+    cx.mount_api(&["--bind", "/dev/pts"], &target_mnt.join("dev/pts"))?;
+    cx.mount_api(&["-t", "proc", "proc"], &target_mnt.join("proc"))?;
+    cx.mount_api(&["-t", "sysfs", "sysfs"], &target_mnt.join("sys"))?;
+    cx.mount_api(&["-t", "tmpfs", "tmpfs"], &target_mnt.join("run"))?;
 
     if profile.is_cachy() {
         // Persist CachyOS repo config into the installed system so `pacman -Syu` keeps working.
