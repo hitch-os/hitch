@@ -105,6 +105,8 @@ pub struct Wizard {
     /// "lab" becomes lab-1, lab-2, ... (just "lab" for one drive). Empty: the distro's default.
     pub hostname_base: String,
     pub backed_up: bool,
+    /// Typed model name confirming an internal drive on the Review screen.
+    pub internal_confirm: String,
     /// Free bytes in the work folder, once known.
     pub work_free: Option<u64>,
     /// Write straight to the target drive without a temporary image (when supported).
@@ -224,6 +226,7 @@ impl Wizard {
             rows: Vec::new(),
             hostname_base: String::new(),
             backed_up: false,
+            internal_confirm: String::new(),
             work_free: None,
             direct_to_drive: true,
             windows_editions: Vec::new(),
@@ -406,6 +409,7 @@ impl Wizard {
             self.selected.push(id.clone());
         }
         self.backed_up = false; // the set of drives to erase changed
+        self.internal_confirm.clear();
         self.sync_rows();
     }
 
@@ -430,6 +434,7 @@ impl Wizard {
             }
         }
         self.backed_up = false;
+        self.internal_confirm.clear();
         self.sync_rows();
     }
 
@@ -522,10 +527,43 @@ impl Wizard {
                 .then(|| "Pick at least one drive.".into()),
             Screen::Options => self.options_blocker(),
             Screen::Review => {
-                (!self.backed_up).then(|| "Confirm that you've backed up these drives.".into())
+                if !self.backed_up {
+                    Some("Confirm that you've backed up these drives.".into())
+                } else if let Some(t) = self.internal_confirm_target()
+                    && !self.internal_confirm.trim().eq_ignore_ascii_case(&t)
+                {
+                    Some(format!(
+                        "Type \"{t}\" to confirm erasing this internal drive."
+                    ))
+                } else {
+                    None
+                }
             }
             Screen::Progress | Screen::Done => None,
         }
+    }
+
+    /// Name the user must type on the Review screen when any selected drive is internal.
+    pub fn internal_confirm_target(&self) -> Option<String> {
+        self.selected_drives()
+            .into_iter()
+            .find(|d| d.bus != hitch_core::Bus::Usb)
+            .map(|d| {
+                let m = d.model.trim();
+                if m.is_empty() {
+                    d.id.0.clone()
+                } else {
+                    m.to_string()
+                }
+            })
+    }
+
+    /// True when every Review confirmation (backup checkbox + typed internal drive name) is met.
+    pub fn review_ready(&self) -> bool {
+        self.backed_up
+            && self
+                .internal_confirm_target()
+                .is_none_or(|t| self.internal_confirm.trim().eq_ignore_ascii_case(&t))
     }
 
     /// True when the current pick and drive count support writing directly to the target drive

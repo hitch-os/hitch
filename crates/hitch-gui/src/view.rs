@@ -1411,6 +1411,27 @@ fn review(app: &App) -> E<'_> {
     {
         notes = notes.push(text(e.secure_boot.badge()).size(13).color(MUTED));
     }
+    if let Some(target) = w.internal_confirm_target() {
+        notes = notes.push(
+            container(
+                row![
+                    text(format!("Internal drive — type \"{target}\" to confirm:"))
+                        .size(13)
+                        .font(MEDIUM)
+                        .color(style::DANGER),
+                    text_input(&target, &w.internal_confirm)
+                        .on_input(Message::InternalConfirm)
+                        .padding([7, 12])
+                        .width(220)
+                        .style(style::input),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 14])
+            .style(style::panel),
+        );
+    }
     if let Some(e) = &app.drives_error {
         notes = notes.push(text(e).size(13).color(style::DANGER));
     }
@@ -1424,7 +1445,7 @@ fn review(app: &App) -> E<'_> {
     let erase = button(text("Erase and install").size(14).font(SEMIBOLD))
         .padding([11, 22])
         .style(style::danger_waking(app.motion.erase.value(app.motion.now)))
-        .on_press_maybe(w.backed_up.then_some(Message::Start));
+        .on_press_maybe(w.review_ready().then_some(Message::Start));
 
     let body = column![
         column![

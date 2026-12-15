@@ -92,6 +92,7 @@ pub enum Message {
     Timezone(&'static str),
     Keyboard(hitch_core::lang::Keyboard),
     BackedUp(bool),
+    InternalConfirm(String),
     Next,
     Back,
     Start,
@@ -392,6 +393,7 @@ impl App {
                 });
             }
             Message::BackedUp(b) => w.backed_up = b,
+            Message::InternalConfirm(s) => w.internal_confirm = s,
             Message::Next => {
                 w.next();
                 if w.screen == Screen::Options {
