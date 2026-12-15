@@ -105,9 +105,6 @@ pub fn build(
     host: &mut dyn Host,
     emit: &mut dyn FnMut(BuildEvent),
 ) -> Result<Built> {
-    if req.out_device {
-        bail!("NixOS builds write to a disk image file first");
-    }
     for a in &req.kernel_args {
         if !togo::valid_kernel_arg(a) {
             bail!("invalid kernel argument: {a:?}");
@@ -123,7 +120,7 @@ pub fn build(
     let result = build_inner(req, &profile, &mut cx);
     if result.is_err() {
         let _ = cx.undo.unwind_to(0, cx.host, cx.emit, false);
-        if !req.out.to_string_lossy().starts_with("/dev/") {
+        if !req.out_device && !req.out.to_string_lossy().starts_with("/dev/") {
             let _ = cx.host.remove_file(&req.out);
         }
     }
@@ -213,7 +210,7 @@ fn build_inner(req: &NixBuild, profile: &NixProfile, cx: &mut Ctx) -> Result<Bui
 
     // 1. Creating the disk image
     cx.next_step();
-    let is_block = req.out.to_string_lossy().starts_with("/dev/");
+    let is_block = req.out_device || req.out.to_string_lossy().starts_with("/dev/");
     if !is_block {
         if let Some(parent) = req.out.parent() {
             cx.host.create_dir_all(parent)?;

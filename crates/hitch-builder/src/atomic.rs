@@ -133,9 +133,6 @@ pub fn build(
     host: &mut dyn Host,
     emit: &mut dyn FnMut(BuildEvent),
 ) -> Result<Built> {
-    if req.out_device {
-        bail!("atomic/bootc builds write to a disk image file first");
-    }
     for a in &req.kernel_args {
         if !togo::valid_kernel_arg(a) {
             bail!("invalid kernel argument: {a:?}");
@@ -150,7 +147,7 @@ pub fn build(
     let result = build_inner(req, &mut cx);
     if result.is_err() {
         let _ = cx.undo.unwind_to(0, cx.host, cx.emit, false);
-        if !req.out.to_string_lossy().starts_with("/dev/") {
+        if !req.out_device && !req.out.to_string_lossy().starts_with("/dev/") {
             let _ = cx.host.remove_file(&req.out);
         }
     }
@@ -258,7 +255,7 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
     // 2. Creating the disk image
     cx.next_step();
     let out_abs = req.out.clone();
-    let is_block = out_abs.to_string_lossy().starts_with("/dev/");
+    let is_block = req.out_device || out_abs.to_string_lossy().starts_with("/dev/");
     if !is_block {
         if let Some(parent) = out_abs.parent() {
             cx.host.create_dir_all(parent)?;
