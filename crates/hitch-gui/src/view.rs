@@ -231,8 +231,8 @@ fn header(app: &App) -> E<'_> {
         space::horizontal(),
         right
     ]
-    .align_y(Alignment::Center)
-    .padding(Padding::new(0.0).top(12).left(28).right(12))
+    .align_y(Alignment::End)
+    .padding(Padding::new(0.0).top(20).left(28).right(12))
     .into()
 }
 

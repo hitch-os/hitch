@@ -57,9 +57,9 @@ pub fn title_bar<'a>(header: E<'a>, maximized: bool) -> E<'a> {
             control(CLOSE, Chrome::Close, true),
         ]
         .spacing(2)
-        .padding(Padding::new(0.0).top(10).right(12)),
+        .padding(Padding::new(0.0).top(20).right(16)),
     ]
-    .align_y(Alignment::Center)
+    .align_y(Alignment::Start)
     .into()
 }
 
