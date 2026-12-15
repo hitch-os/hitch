@@ -250,10 +250,13 @@ fn header(app: &App) -> E<'_> {
         );
     }
     right = right.push(
-        text(format!("v{}", crate::update::current_version()))
-            .size(12)
-            .font(MEDIUM)
-            .color(FAINT),
+        container(
+            text(format!("v{}", crate::update::current_version()))
+                .size(12)
+                .font(MEDIUM)
+                .color(FAINT),
+        )
+        .padding(Padding::new(0.0).top(3)),
     );
     row![
         row![wordmark(), steps]
