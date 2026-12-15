@@ -715,7 +715,7 @@ fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
     };
     let sb = match e.secure_boot {
         SecureBoot::Works => "Secure Boot ✓",
-        SecureBoot::NeedsKeyEnrollment => "Key per PC",
+        SecureBoot::NeedsKeyEnrollment => "MOK key / SB off",
         SecureBoot::MustBeOff => "Secure Boot off",
     };
     let mut chips = Row::new().spacing(6).push(chip(sb));

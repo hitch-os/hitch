@@ -45,7 +45,7 @@ read_conf() {
         key=${line%%=*}
         value=${line#*=}
         case $key in
-            hostname|username|password_hash|admin|force_password_change|full_name|account|timezone) CONF[$key]=$value ;;
+            hostname|username|password_hash|admin|force_password_change|full_name|account|timezone|boot_label) CONF[$key]=$value ;;
             *) log "ignoring unknown key '$key'" ;;
         esac
     done < "$file"

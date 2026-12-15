@@ -233,7 +233,9 @@ impl SecureBoot {
     pub fn badge(self) -> &'static str {
         match self {
             SecureBoot::Works => "Works with Secure Boot",
-            SecureBoot::NeedsKeyEnrollment => "Secure Boot: key enrollment on each PC",
+            SecureBoot::NeedsKeyEnrollment => {
+                "Secure Boot: boot once with Secure Boot off, then enroll the MOK key (e.g. ujust enroll-secure-boot-key, password: universalblue) to re-enable Secure Boot."
+            }
             SecureBoot::MustBeOff => "Needs Secure Boot off",
         }
     }
