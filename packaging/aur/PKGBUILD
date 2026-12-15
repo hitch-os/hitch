@@ -22,6 +22,7 @@ package() {
   install -Dm755 hitch-os     "${pkgdir}/usr/bin/hitch-os"
   install -Dm755 hitch-build  "${pkgdir}/usr/bin/hitch-build"
   install -Dm755 hitch-helper "${pkgdir}/usr/bin/hitch-helper"
+  install -Dm755 hitch-setup  "${pkgdir}/usr/bin/hitch-setup"
   install -Dm644 share/applications/hitch-os.desktop "${pkgdir}/usr/share/applications/hitch-os.desktop"
   install -d "${pkgdir}/usr/share/icons"
   cp -r share/icons/hicolor "${pkgdir}/usr/share/icons/"

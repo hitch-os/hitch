@@ -236,6 +236,17 @@ pub fn write_config_disk(b: &VmBuild, path: &Path) -> Result<()> {
     let guest = std::fs::read(&b.guest)
         .with_context(|| format!("reading the guest builder {}", b.guest.display()))?;
     put("hitch-build", &guest)?;
+    if let Some(dir) = b.guest.parent() {
+        for name in ["hitch-setup-linux", "hitch-setup"] {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                if let Ok(setup) = std::fs::read(&candidate) {
+                    put("hitch-setup", &setup)?;
+                }
+                break;
+            }
+        }
+    }
     put("builder", format!("{}\n", b.builder).as_bytes())?;
     put("job", job_file(&b.args)?.as_bytes())?;
     put(

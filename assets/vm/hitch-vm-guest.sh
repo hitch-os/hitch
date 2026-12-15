@@ -63,6 +63,9 @@ for m in loop squashfs erofs overlay isofs ext4 vfat; do
 done
 
 install -m 0755 /mnt/hitch/hitch-build /usr/local/bin/hitch-build
+if [ -r /mnt/hitch/hitch-setup ]; then
+    install -m 0755 /mnt/hitch/hitch-setup /usr/local/bin/hitch-setup
+fi
 set --
 while IFS= read -r arg; do
     set -- "$@" "$arg"

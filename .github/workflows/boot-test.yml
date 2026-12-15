@@ -58,8 +58,13 @@ jobs:
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Build hitch-build and hitch-helper
-        run: cargo build --release -p hitch-builder -p hitch-helper
+      - name: Build hitch-build, hitch-helper, and hitch-setup
+        run: |
+          sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release -p hitch-builder -p hitch-helper
+          cargo build --release -p hitch-setup --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/hitch-setup target/release/hitch-setup
       - name: Prepare runner for rootless build
         if: inputs.builder == 'rootless'
         run: |
@@ -77,8 +82,6 @@ jobs:
       - name: Build the static hitch-build for the builder VM
         if: inputs.builder == 'vm'
         run: |
-          sudo apt-get install -y --no-install-recommends musl-tools
-          rustup target add x86_64-unknown-linux-musl
           cargo build --release -p hitch-builder --target x86_64-unknown-linux-musl
       - name: Build and boot
         env:

@@ -306,6 +306,23 @@ pub fn pick_suite(dists: &[String]) -> Option<String> {
     v.first().map(|s| s.to_string())
 }
 
+/// Locate the optional static Linux `hitch-setup` binary to embed in built OS images.
+/// Checks `HITCH_SETUP_BIN` first, then a sibling `hitch-setup` binary next to `hitch-build`.
+pub fn find_setup_binary() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("HITCH_SETUP_BIN") {
+        let pb = std::path::PathBuf::from(p);
+        if pb.is_file() {
+            return Some(pb);
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let sibling = exe.parent()?.join("hitch-setup");
+    if sibling.is_file() {
+        return Some(sibling);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

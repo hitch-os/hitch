@@ -552,6 +552,16 @@ fn configure_system(
                 "/usr/lib/hitch/hitch-account",
             ],
         ));
+        if cx.host.exists(&root.join("usr/lib/hitch/hitch-setup")) {
+            let _ = cx.run(chroot(
+                root,
+                &[
+                    "chcon",
+                    "system_u:object_r:bin_t:s0",
+                    "/usr/lib/hitch/hitch-setup",
+                ],
+            ));
+        }
     } else {
         cx.log("setfiles unavailable; marking /.autorelabel for first boot");
         cx.host.write_file(&root.join(".autorelabel"), "", 0o644)?;
@@ -760,6 +770,15 @@ fn install_firstboot(cx: &mut Ctx, root: &Path) -> Result<()> {
 
     let acc = root.join("usr/lib/hitch/hitch-account");
     cx.host.write_file(&acc, ACCOUNT_SH, 0o755)?;
+    if let Some(setup_bin) = togo::find_setup_binary() {
+        let dst = root.join("usr/lib/hitch/hitch-setup");
+        let _ = cx.run(
+            Cmd::new("install")
+                .args(["-m", "755"])
+                .arg(&setup_bin)
+                .arg(&dst),
+        );
+    }
     cx.host.write_file(
         &root.join("etc/systemd/system/hitch-account.service"),
         ACCOUNT_UNIT,

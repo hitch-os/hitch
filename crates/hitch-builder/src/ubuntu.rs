@@ -1088,6 +1088,16 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
         ACCOUNT_SH,
         0o755,
     )?;
+    if let Some(setup_bin) = togo::find_setup_binary() {
+        let dst = join(&root, "usr/lib/hitch/hitch-setup");
+        let _ = cx.run(
+            Cmd::new("install")
+                .args(["-m", "755"])
+                .arg(&setup_bin)
+                .arg(&dst),
+        );
+    }
+    let h = &mut *cx.host;
     // hitch-account asks for the first account on screen when firstboot.conf says so.
     for (name, text) in [
         ("hitch-firstboot.service", FIRSTBOOT_UNIT),

@@ -1,0 +1,522 @@
+//! Linux framebuffer (`/dev/fb0`), VT raw keyboard, `/dev/input/mice`, and account creation.
+
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use anyhow::{Context, Result, bail};
+use tiny_skia::Pixmap;
+
+use crate::state::Key;
+
+// Linux fbdev ioctl numbers (x86_64)
+const FBIOGET_VSCREENINFO: libc::c_ulong = 0x4600;
+const FBIOGET_FSCREENINFO: libc::c_ulong = 0x4602;
+
+// Linux VT kd.h ioctl numbers
+const KDSETMODE: libc::c_ulong = 0x4B3A;
+const KD_TEXT: libc::c_ulong = 0x00;
+const KD_GRAPHICS: libc::c_ulong = 0x01;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct FbBitfield {
+    offset: u32,
+    length: u32,
+    msb_right: u32,
+}
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+struct FbVarScreeninfo {
+    xres: u32,
+    yres: u32,
+    xres_virtual: u32,
+    yres_virtual: u32,
+    xoffset: u32,
+    yoffset: u32,
+    bits_per_pixel: u32,
+    grayscale: u32,
+    red: FbBitfield,
+    green: FbBitfield,
+    blue: FbBitfield,
+    transp: FbBitfield,
+    nonstd: u32,
+    activate: u32,
+    height: u32,
+    width: u32,
+    accel_flags: u32,
+    pixclock: u32,
+    left_margin: u32,
+    right_margin: u32,
+    upper_margin: u32,
+    lower_margin: u32,
+    hsync_len: u32,
+    vsync_len: u32,
+    sync: u32,
+    vmode: u32,
+    rotate: u32,
+    colorspace: u32,
+    reserved: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FbFixScreeninfo {
+    id: [u8; 16],
+    smem_start: libc::c_ulong,
+    smem_len: u32,
+    fb_type: u32,
+    type_aux: u32,
+    visual: u32,
+    xpanstep: u16,
+    ypanstep: u16,
+    ywrapstep: u16,
+    line_length: u32,
+    mmio_start: libc::c_ulong,
+    mmio_len: u32,
+    accel: u32,
+    capabilities: u16,
+    reserved: [u16; 2],
+}
+
+impl Default for FbFixScreeninfo {
+    fn default() -> Self {
+        Self {
+            id: [0; 16],
+            smem_start: 0,
+            smem_len: 0,
+            fb_type: 0,
+            type_aux: 0,
+            visual: 0,
+            xpanstep: 0,
+            ypanstep: 0,
+            ywrapstep: 0,
+            line_length: 0,
+            mmio_start: 0,
+            mmio_len: 0,
+            accel: 0,
+            capabilities: 0,
+            reserved: [0; 2],
+        }
+    }
+}
+
+pub struct Framebuffer {
+    _file: File,
+    ptr: *mut u8,
+    len: usize,
+    pub width: u32,
+    pub height: u32,
+    stride: usize,
+    bpp: u32,
+    r_off: u32,
+    g_off: u32,
+    b_off: u32,
+}
+
+impl Framebuffer {
+    pub fn open() -> Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/fb0")
+            .context("could not open /dev/fb0")?;
+        let fd = file.as_raw_fd();
+
+        let mut vinfo = FbVarScreeninfo::default();
+        let mut finfo = FbFixScreeninfo::default();
+        unsafe {
+            if libc::ioctl(fd, FBIOGET_VSCREENINFO as _, &mut vinfo) < 0 {
+                bail!("FBIOGET_VSCREENINFO failed");
+            }
+            if libc::ioctl(fd, FBIOGET_FSCREENINFO as _, &mut finfo) < 0 {
+                bail!("FBIOGET_FSCREENINFO failed");
+            }
+        }
+        if vinfo.xres == 0 || vinfo.yres == 0 {
+            bail!("framebuffer has zero resolution");
+        }
+        if vinfo.bits_per_pixel != 32 && vinfo.bits_per_pixel != 16 {
+            bail!("unsupported framebuffer bpp: {}", vinfo.bits_per_pixel);
+        }
+        let len = finfo.smem_len as usize;
+        if len == 0 {
+            bail!("framebuffer smem_len is 0");
+        }
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                fd,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            bail!("mmap /dev/fb0 failed");
+        }
+        Ok(Self {
+            _file: file,
+            ptr: ptr.cast::<u8>(),
+            len,
+            width: vinfo.xres,
+            height: vinfo.yres,
+            stride: finfo.line_length as usize,
+            bpp: vinfo.bits_per_pixel,
+            r_off: vinfo.red.offset,
+            g_off: vinfo.green.offset,
+            b_off: vinfo.blue.offset,
+        })
+    }
+
+    pub fn present(&mut self, pixmap: &Pixmap) {
+        let w = (self.width as usize).min(pixmap.width() as usize);
+        let h = (self.height as usize).min(pixmap.height() as usize);
+        let src = pixmap.data();
+        let src_stride = pixmap.width() as usize * 4;
+        let dst = unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) };
+
+        if self.bpp == 32 {
+            let r_byte = (self.r_off / 8) as usize;
+            let g_byte = (self.g_off / 8) as usize;
+            let b_byte = (self.b_off / 8) as usize;
+            for y in 0..h {
+                let srow = &src[y * src_stride..y * src_stride + w * 4];
+                let dstart = y * self.stride;
+                if dstart + w * 4 > dst.len() {
+                    break;
+                }
+                let drow = &mut dst[dstart..dstart + w * 4];
+                for x in 0..w {
+                    let si = x * 4;
+                    let di = x * 4;
+                    let mut px = [0u8; 4];
+                    if r_byte < 4 {
+                        px[r_byte] = srow[si];
+                    }
+                    if g_byte < 4 {
+                        px[g_byte] = srow[si + 1];
+                    }
+                    if b_byte < 4 {
+                        px[b_byte] = srow[si + 2];
+                    }
+                    drow[di..di + 4].copy_from_slice(&px);
+                }
+            }
+        } else if self.bpp == 16 {
+            for y in 0..h {
+                let srow = &src[y * src_stride..y * src_stride + w * 4];
+                let dstart = y * self.stride;
+                if dstart + w * 2 > dst.len() {
+                    break;
+                }
+                let drow = &mut dst[dstart..dstart + w * 2];
+                for x in 0..w {
+                    let si = x * 4;
+                    let r = (srow[si] as u16) >> 3;
+                    let g = (srow[si + 1] as u16) >> 2;
+                    let b = (srow[si + 2] as u16) >> 3;
+                    let v: u16 = (r << 11) | (g << 5) | b;
+                    let bytes = v.to_le_bytes();
+                    drow[x * 2] = bytes[0];
+                    drow[x * 2 + 1] = bytes[1];
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Framebuffer {
+    fn drop(&mut self) {
+        unsafe {
+            libc::munmap(self.ptr.cast(), self.len);
+        }
+    }
+}
+
+/// RAII guard for raw tty mode + `KD_GRAPHICS` on stdin (fd 0).
+pub struct TtyGuard {
+    fd: i32,
+    orig: libc::termios,
+    graphics_set: bool,
+}
+
+impl TtyGuard {
+    pub fn enter(fd: i32) -> Result<Self> {
+        let mut orig = unsafe { std::mem::zeroed::<libc::termios>() };
+        if unsafe { libc::tcgetattr(fd, &mut orig) } != 0 {
+            bail!("stdin is not a tty");
+        }
+        let mut raw = orig;
+        raw.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN);
+        raw.c_iflag &= !(libc::IXON | libc::ICRNL);
+        raw.c_cc[libc::VMIN] = 0;
+        raw.c_cc[libc::VTIME] = 0;
+        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw) } != 0 {
+            bail!("tcsetattr raw failed");
+        }
+        let graphics_set = unsafe { libc::ioctl(fd, KDSETMODE as _, KD_GRAPHICS) } == 0;
+        Ok(Self {
+            fd,
+            orig,
+            graphics_set,
+        })
+    }
+}
+
+impl Drop for TtyGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if self.graphics_set {
+                libc::ioctl(self.fd, KDSETMODE as _, KD_TEXT);
+            }
+            libc::tcsetattr(self.fd, libc::TCSANOW, &self.orig);
+        }
+    }
+}
+
+pub enum InputEvent {
+    Key(Key),
+    MouseMove(i32, i32),
+    MouseLeftClick,
+}
+
+pub struct Input {
+    tty_fd: i32,
+    mice: Option<File>,
+    left_down: bool,
+}
+
+impl Input {
+    pub fn open(tty_fd: i32) -> Self {
+        let mice = OpenOptions::new().read(true).open("/dev/input/mice").ok();
+        if let Some(ref f) = mice {
+            unsafe {
+                let flags = libc::fcntl(f.as_raw_fd(), libc::F_GETFL);
+                if flags >= 0 {
+                    libc::fcntl(f.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+                }
+            }
+        }
+        Self {
+            tty_fd,
+            mice,
+            left_down: false,
+        }
+    }
+
+    pub fn next_events(&mut self, timeout_ms: i32) -> Vec<InputEvent> {
+        let mut fds = vec![libc::pollfd {
+            fd: self.tty_fd,
+            events: libc::POLLIN,
+            revents: 0,
+        }];
+        if let Some(ref m) = self.mice {
+            fds.push(libc::pollfd {
+                fd: m.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+        if ready <= 0 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if (fds[0].revents & libc::POLLIN) != 0 {
+            let mut buf = [0u8; 64];
+            let n = unsafe { libc::read(self.tty_fd, buf.as_mut_ptr().cast(), buf.len()) };
+            if n > 0 {
+                parse_tty_bytes(&buf[..n as usize], &mut out);
+            }
+        }
+        if fds.len() > 1 && (fds[1].revents & libc::POLLIN) != 0 {
+            if let Some(ref mut m) = self.mice {
+                let mut pkt = [0u8; 3];
+                while m.read_exact(&mut pkt).is_ok() {
+                    let left = (pkt[0] & 0x01) != 0;
+                    let dx = (pkt[1] as i8) as i32;
+                    let dy = -((pkt[2] as i8) as i32);
+                    if dx != 0 || dy != 0 {
+                        out.push(InputEvent::MouseMove(dx, dy));
+                    }
+                    if left && !self.left_down {
+                        out.push(InputEvent::MouseLeftClick);
+                    }
+                    self.left_down = left;
+                }
+            }
+        }
+        out
+    }
+}
+
+fn parse_tty_bytes(bytes: &[u8], out: &mut Vec<InputEvent>) {
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\t' => {
+                out.push(InputEvent::Key(Key::Tab));
+                i += 1;
+            }
+            b'\r' | b'\n' => {
+                out.push(InputEvent::Key(Key::Enter));
+                i += 1;
+            }
+            0x7f | 0x08 => {
+                out.push(InputEvent::Key(Key::Backspace));
+                i += 1;
+            }
+            0x13 => {
+                // Ctrl+S toggles password visibility
+                out.push(InputEvent::Key(Key::TogglePassword));
+                i += 1;
+            }
+            0x1b => {
+                if i + 2 < bytes.len() && bytes[i + 1] == b'[' {
+                    match bytes[i + 2] {
+                        b'Z' => out.push(InputEvent::Key(Key::BackTab)),
+                        b'A' => out.push(InputEvent::Key(Key::Up)),
+                        b'B' => out.push(InputEvent::Key(Key::Down)),
+                        _ => {}
+                    }
+                    i += 3;
+                } else {
+                    i += 1;
+                }
+            }
+            _ => {
+                // Decode one UTF-8 character
+                let s = std::str::from_utf8(&bytes[i..]);
+                if let Ok(text) = s {
+                    if let Some(ch) = text.chars().next() {
+                        out.push(InputEvent::Key(Key::Char(ch)));
+                        i += ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+pub fn user_exists(username: &str) -> bool {
+    Command::new("id")
+        .arg(username)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+pub fn apply_hostname(new_host: &str, old_host: &str) {
+    if new_host.is_empty() || new_host == old_host {
+        return;
+    }
+    log_line(&format!("setting hostname to {new_host}"));
+    let _ = Command::new("hostnamectl")
+        .args(["set-hostname", new_host])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = std::fs::write("/etc/hostname", format!("{new_host}\n"));
+
+    if let Ok(hosts) = std::fs::read_to_string("/etc/hosts") {
+        let mut replaced = false;
+        let mut lines: Vec<String> = hosts
+            .lines()
+            .map(|l| {
+                if l.starts_with("127.0.1.1") {
+                    replaced = true;
+                    format!("127.0.1.1\t{new_host}")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect();
+        if !replaced {
+            lines.push(format!("127.0.1.1\t{new_host}"));
+        }
+        let mut out = lines.join("\n");
+        out.push('\n');
+        let _ = std::fs::write("/etc/hosts", out);
+    }
+}
+
+pub fn create_account(full_name: &str, username: &str, password: &str) -> Result<()> {
+    log_line(&format!("creating user {username}"));
+    let groups = available_groups();
+    let mut cmd = Command::new("useradd");
+    cmd.args(["--create-home", "--shell", "/bin/bash"]);
+    if !full_name.is_empty() {
+        cmd.args(["--comment", full_name]);
+    }
+    if !groups.is_empty() {
+        cmd.args(["--groups", &groups]);
+    }
+    cmd.arg(username);
+    let status = cmd.status().context("failed to run useradd")?;
+    if !status.success() {
+        bail!("useradd exited with {status}");
+    }
+
+    let mut child = Command::new("chpasswd")
+        .stdin(Stdio::piped())
+        .spawn()
+        .context("failed to run chpasswd")?;
+    if let Some(mut stdin) = child.stdin.take() {
+        writeln!(stdin, "{username}:{password}")?;
+    }
+    let ch_status = child.wait()?;
+    if !ch_status.success() {
+        bail!("chpasswd exited with {ch_status}");
+    }
+
+    let _ = std::fs::remove_file("/var/lib/hitch/ask-account");
+    log_line(&format!("created user {username}"));
+    Ok(())
+}
+
+fn available_groups() -> String {
+    let candidates = [
+        "sudo",
+        "wheel",
+        "adm",
+        "cdrom",
+        "dip",
+        "plugdev",
+        "lpadmin",
+        "sambashare",
+    ];
+    let mut found = Vec::new();
+    for g in candidates {
+        if Command::new("getent")
+            .args(["group", g])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            found.push(g);
+        }
+    }
+    found.join(",")
+}
+
+pub fn log_line(msg: &str) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(Path::new("/var/log/hitch-firstboot.log"))
+    {
+        let _ = writeln!(f, "hitch-setup: {msg}");
+    }
+}

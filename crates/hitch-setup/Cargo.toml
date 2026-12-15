@@ -1,0 +1,23 @@
+[package]
+name = "hitch-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Fullscreen framebuffer first-boot account setup for Hitch drives"
+
+[[bin]]
+name = "hitch-setup"
+path = "src/main.rs"
+
+[dependencies]
+ab_glyph = "0.2"
+anyhow.workspace = true
+tiny-skia = "0.11"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+png = "0.17"

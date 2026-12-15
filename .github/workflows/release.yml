@@ -23,11 +23,13 @@ jobs:
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
-      - run: cargo build --release -p hitch-builder --target x86_64-unknown-linux-musl
+      - run: cargo build --release -p hitch-builder -p hitch-setup --target x86_64-unknown-linux-musl
       - uses: actions/upload-artifact@v7
         with:
           name: guest
-          path: target/x86_64-unknown-linux-musl/release/hitch-build
+          path: |
+            target/x86_64-unknown-linux-musl/release/hitch-build
+            target/x86_64-unknown-linux-musl/release/hitch-setup
           retention-days: 1
 
   windows:
@@ -132,6 +134,7 @@ jobs:
           out=dist/hitch-windows-x64
           cp target/release/{hitch-os,hitch-build,hitch-helper}.exe "$out/"
           cp guest/hitch-build "$out/hitch-build-linux"
+          cp guest/hitch-setup "$out/hitch-setup-linux"
           cp LICENSE NOTICE "$out/"
           version=$(head -n1 qemu-version.txt)
           pkg=$(pacman -Q mingw-w64-ucrt-x86_64-qemu)
@@ -214,6 +217,7 @@ jobs:
 
   linux:
     name: Linux packages (tar.gz, deb, rpm, AppImage)
+    needs: guest
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -225,10 +229,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends rpm file xvfb xauth libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0
       - name: Build
         run: cargo build --release -p hitch-gui -p hitch-builder -p hitch-helper
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest
+          path: guest
       - name: Smoke-test binaries
         run: |
           ./target/release/hitch-build --version
           ./target/release/hitch-helper --version
+          ./guest/hitch-setup --version
           ./target/release/hitch-helper list | head -c 200
           echo
       - name: Assemble tarball, .deb, .rpm, and AppImage
@@ -247,7 +256,7 @@ jobs:
           # 1. Portable tarball
           tar_dir="dist/hitch-linux-x86_64"
           mkdir -p "$tar_dir/share/applications" "$tar_dir/share/icons"
-          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper "$tar_dir/"
+          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper guest/hitch-setup "$tar_dir/"
           cp LICENSE NOTICE "$tar_dir/"
           cp assets/linux/hitch-os.desktop "$tar_dir/share/applications/"
           cp -r assets/brand/linux/hicolor "$tar_dir/share/icons/"
@@ -260,7 +269,7 @@ jobs:
             "$deb_root/usr/share/applications" \
             "$deb_root/usr/share/icons" \
             "$deb_root/usr/share/doc/hitch"
-          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper "$deb_root/usr/bin/"
+          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper guest/hitch-setup "$deb_root/usr/bin/"
           install -m 644 assets/linux/hitch-os.desktop "$deb_root/usr/share/applications/"
           cp -r assets/brand/linux/hicolor "$deb_root/usr/share/icons/"
           install -m 644 LICENSE NOTICE "$deb_root/usr/share/doc/hitch/"
@@ -297,7 +306,7 @@ jobs:
           # 4. AppImage (self-updating Linux portable format)
           appdir="dist/Hitch.AppDir"
           mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/share/applications" "$appdir/usr/share/icons"
-          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper "$appdir/usr/bin/"
+          install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper guest/hitch-setup "$appdir/usr/bin/"
           # Bundle xkbcommon libs that winit dlopens on X11/Wayland (not always installed on minimal desktops).
           for lib in libxkbcommon.so.0 libxkbcommon-x11.so.0; do
             p=$(ldconfig -p | awk -v l="$lib" '$1 == l && /x86-64/ { print $NF; exit }')

@@ -32,6 +32,7 @@ mkdir -p %{buildroot}%{_bindir} \
 install -m 755 %{_src}/hitch-os     %{buildroot}%{_bindir}/hitch-os
 install -m 755 %{_src}/hitch-build  %{buildroot}%{_bindir}/hitch-build
 install -m 755 %{_src}/hitch-helper %{buildroot}%{_bindir}/hitch-helper
+install -m 755 %{_src}/hitch-setup  %{buildroot}%{_bindir}/hitch-setup
 install -m 644 %{_src}/share/applications/hitch-os.desktop %{buildroot}%{_datadir}/applications/hitch-os.desktop
 cp -r %{_src}/share/icons/hicolor %{buildroot}%{_datadir}/icons/
 install -m 644 %{_src}/LICENSE %{buildroot}%{_docdir}/%{name}/LICENSE
@@ -43,6 +44,7 @@ install -m 644 %{_src}/NOTICE  %{buildroot}%{_docdir}/%{name}/NOTICE
 %{_bindir}/hitch-os
 %{_bindir}/hitch-build
 %{_bindir}/hitch-helper
+%{_bindir}/hitch-setup
 %{_datadir}/applications/hitch-os.desktop
 %{_datadir}/icons/hicolor/*/apps/hitch-os.png
 %{_datadir}/icons/hicolor/scalable/apps/hitch-os.svg

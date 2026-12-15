@@ -53,6 +53,18 @@ ask_secret() {
 
 main() {
     [[ -e $MARK ]] || exit 0
+    # On a local virtual console with a framebuffer, launch the graphical setup screen.
+    # Serial consoles (headless servers, CI) and systems without /dev/fb0 fall through to text.
+    if [[ -x /usr/lib/hitch/hitch-setup && -c /dev/fb0 ]]; then
+        case "$(tty 2>/dev/null || true)" in
+            /dev/tty[0-9]*)
+                if /usr/lib/hitch/hitch-setup; then
+                    exit 0
+                fi
+                log "graphical setup unavailable; falling back to text prompt"
+                ;;
+        esac
+    fi
     local name user suggestion pass again
     printf '\033[2J\033[H'
     printf '%s\n\n' "Welcome. Create the account you will log in with."
