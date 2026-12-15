@@ -1637,7 +1637,7 @@ fn done(app: &App) -> E<'_> {
     ]
     .spacing(6);
 
-    let left = column![
+    let mut left = column![
         column![
             text("Finished").size(13).font(MEDIUM).color(TEAL),
             title(
@@ -1646,10 +1646,15 @@ fn done(app: &App) -> E<'_> {
                     if n == 1 { "drive is" } else { "drives are" }
                 ),
                 format!(
-                    "{name}, {}. Each one was checked after writing. Took {mins} minute{}.",
+                    "{name}, {}. {}. Took {mins} minute{}.",
                     match w.mode {
                         InstallMode::Portable => "portable",
                         InstallMode::ThisPc => "for this PC",
+                    },
+                    if w.direct_to_drive() {
+                        "Installed directly to the drive"
+                    } else {
+                        "Each one was checked after writing"
                     },
                     if mins == 1 { "" } else { "s" }
                 )
@@ -1658,10 +1663,12 @@ fn done(app: &App) -> E<'_> {
         .spacing(6),
         scroll(list).height(Length::Fill),
         text(account_line).size(13).color(MUTED),
-        keep,
     ]
     .spacing(16)
     .width(Length::FillPortion(3));
+    if !w.direct_to_drive() {
+        left = left.push(keep);
+    }
     let right = container(howto)
         .padding(18)
         .width(Length::FillPortion(2))

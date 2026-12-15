@@ -329,6 +329,7 @@ After=hitch-firstboot.service display-manager.service
 
 [Service]
 Type=oneshot
+Environment="PATH=/run/current-system/sw/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 ExecStart=$probe_bin_guest
 StandardOutput=journal+console
 

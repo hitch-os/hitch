@@ -504,7 +504,9 @@ impl App {
         let hostnames = (1..=plan.targets.len())
             .map(|n| self.wizard.hostname_for(n))
             .collect();
-        self.progress = Some(Progress::new(&self.wizard.selected_drives(), hostnames));
+        let mut progress = Progress::new(&self.wizard.selected_drives(), hostnames);
+        progress.direct = self.wizard.direct_to_drive();
+        self.progress = Some(progress);
         self.show_log = false;
         self.wizard.screen = Screen::Progress;
         Task::run(jobs::run(job), Message::Job)

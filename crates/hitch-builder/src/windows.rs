@@ -134,6 +134,34 @@ impl Ctx<'_> {
         self.host.run(&cmd)
     }
 
+    fn run_dism_progress(&mut self, cmd: Cmd) -> Result<String> {
+        (self.emit)(BuildEvent::Log {
+            line: format!("$ {}", cmd.line()),
+        });
+        let emit = &mut *self.emit;
+        let mut last: Option<u8> = None;
+        let mut buf = String::new();
+        self.host.run_with_progress(&cmd, &mut |chunk| {
+            buf.push_str(chunk);
+            while let Some(pos) = buf.find(['\r', '\n']) {
+                let line = &buf[..pos];
+                if let Some(pct) = parse_dism_percent(line)
+                    && last.is_none_or(|prev| pct > prev)
+                {
+                    last = Some(pct);
+                    emit(BuildEvent::Progress { percent: pct });
+                }
+                buf.drain(..=pos);
+            }
+            if let Some(pct) = parse_dism_percent(&buf)
+                && last.is_none_or(|prev| pct > prev)
+            {
+                last = Some(pct);
+                emit(BuildEvent::Progress { percent: pct });
+            }
+        })
+    }
+
     fn mount(&mut self, args: &[&str], target: &Path) -> Result<()> {
         self.host.create_dir_all(target)?;
         self.run(Cmd::new("mount").args(args).arg(s(target)))?;
@@ -295,7 +323,7 @@ fn build_on_windows(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
 
     // 3. Applying the Windows image
     cx.next_step();
-    cx.run(Cmd::new("dism").args([
+    cx.run_dism_progress(Cmd::new("dism").args([
         "/English",
         "/Apply-Image",
         &format!("/ImageFile:{}", wim_path.display()),
@@ -489,6 +517,22 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
         size_bytes,
         system: edition_name,
     })
+}
+
+/// Extract an integer percentage (`0..=100`) from a DISM progress line such as
+/// `[========================== 45.3%                          ]`.
+pub fn parse_dism_percent(text: &str) -> Option<u8> {
+    let pct_pos = text.rfind('%')?;
+    let before = &text[..pct_pos];
+    let start = before
+        .rfind(|c: char| !c.is_ascii_digit() && c != '.')
+        .map_or(0, |i| i + 1);
+    let num: f32 = before[start..].parse().ok()?;
+    if (0.0..=100.0).contains(&num) {
+        Some(num.floor() as u8)
+    } else {
+        None
+    }
 }
 
 /// Extract disk number `N` from a Windows physical drive path like `\\.\PhysicalDrive2`.

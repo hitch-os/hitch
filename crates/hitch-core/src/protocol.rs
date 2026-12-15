@@ -59,6 +59,8 @@ pub enum BuildEvent {
         total: u32,
         label: String,
     },
+    /// Sub-step progress within the current build step (`0..=100`).
+    Progress { percent: u8 },
     /// A line of detail for the log view.
     Log { line: String },
     /// The image is ready.

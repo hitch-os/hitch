@@ -101,6 +101,10 @@ pub struct Progress {
     pub step: u32,
     pub steps: u32,
     pub step_label: String,
+    /// Optional 0..=100 progress within the current build step (e.g. `dism /Apply-Image`).
+    pub step_percent: Option<u8>,
+    /// True when the builder writes straight to the target drive (no separate image-copy stage).
+    pub direct: bool,
     pub image_bytes: Option<u64>,
     /// (name, done, total, bytes/s) while the ISO downloads; stays once it is done.
     pub download: Option<(String, u64, u64, u64)>,
@@ -124,6 +128,8 @@ impl Progress {
             step: 0,
             steps: 0,
             step_label: "Starting".into(),
+            step_percent: None,
+            direct: false,
             image_bytes: None,
             download: None,
             drives: drives
@@ -175,8 +181,20 @@ impl Progress {
                 } => {
                     self.step = index;
                     self.steps = total;
+                    self.step_percent = None;
                     self.log("build", &label);
                     self.step_label = label;
+                }
+                BuildEvent::Progress { percent } => {
+                    let pct = percent.min(100);
+                    self.step_percent = Some(pct);
+                    if self.direct
+                        && let Some(d) = self.drives.first_mut()
+                    {
+                        d.state = DriveState::Writing;
+                        d.done_bytes = u64::from(pct);
+                        d.total_bytes = 100;
+                    }
                 }
                 BuildEvent::Log { line } => self.log("build", line),
                 BuildEvent::Done { image, size_bytes } => {
@@ -338,11 +356,35 @@ impl Progress {
         if self.finished {
             return 1.0;
         }
+        let sub = f32::from(self.step_percent.unwrap_or(0)) / 100.0;
+        if self.direct {
+            let frac = if !self.building() {
+                1.0
+            } else if self.steps == 6 {
+                // Direct Windows To Go: step 3 (DISM /Apply-Image) is ~80% of wall-clock time.
+                const BOUNDS: [(f32, f32); 6] = [
+                    (0.00, 0.05),
+                    (0.05, 0.10),
+                    (0.10, 0.90),
+                    (0.90, 0.94),
+                    (0.94, 0.98),
+                    (0.98, 1.00),
+                ];
+                let idx = (self.step.saturating_sub(1) as usize).min(BOUNDS.len() - 1);
+                let (lo, hi) = BOUNDS[idx];
+                lo + (hi - lo) * sub
+            } else if self.steps == 0 {
+                0.0
+            } else {
+                ((self.step.saturating_sub(1) as f32) + sub) / self.steps as f32
+            };
+            return frac.clamp(0.0, 1.0);
+        }
         let build = if self.building() {
             if self.steps == 0 {
                 0.0
             } else {
-                (self.step.saturating_sub(1)) as f32 / self.steps as f32
+                ((self.step.saturating_sub(1) as f32) + sub) / self.steps as f32
             }
         } else {
             1.0
@@ -420,8 +462,12 @@ impl Progress {
         }
         if self.building() {
             if self.steps > 0 {
+                let pct = self
+                    .step_percent
+                    .map(|p| format!(" ({p}%)"))
+                    .unwrap_or_default();
                 return format!(
-                    "Step {} of {}: {}. You can keep using your PC.",
+                    "Step {} of {}: {}{pct}. You can keep using your PC.",
                     self.step, self.steps, self.step_label
                 );
             }

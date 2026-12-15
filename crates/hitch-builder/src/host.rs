@@ -68,6 +68,15 @@ impl Cmd {
 pub trait Host {
     /// Run a command to completion; its stdout on success, an error on a non-zero exit.
     fn run(&mut self, cmd: &Cmd) -> Result<String>;
+    /// Like [`run`](Self::run), but streams stdout chunks to `on_chunk` as they arrive
+    /// (used for long-running commands like `dism /Apply-Image` that report percentage progress).
+    fn run_with_progress(&mut self, cmd: &Cmd, on_chunk: &mut dyn FnMut(&str)) -> Result<String> {
+        let out = self.run(cmd)?;
+        if !out.is_empty() {
+            on_chunk(&out);
+        }
+        Ok(out)
+    }
     /// Names in a directory, sorted.
     fn read_dir(&mut self, path: &Path) -> Result<Vec<String>>;
     /// A file's text, or `None` when it does not exist.
@@ -142,6 +151,62 @@ impl Host for System {
             );
         }
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn run_with_progress(&mut self, cmd: &Cmd, on_chunk: &mut dyn FnMut(&str)) -> Result<String> {
+        use std::io::{Read, Write};
+        use std::process::{Command, Stdio};
+        let mut c = Command::new(&cmd.program);
+        c.args(&cmd.args)
+            .envs(cmd.env.iter().map(|(k, v)| (k, v)))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(if cmd.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+        let mut child = c
+            .spawn()
+            .with_context(|| format!("starting {} (is it installed?)", cmd.program))?;
+        if let Some(input) = &cmd.stdin {
+            let mut pipe = child.stdin.take().expect("stdin was piped");
+            pipe.write_all(input.as_bytes())?;
+        }
+        let mut stdout = child.stdout.take().expect("stdout was piped");
+        let stderr = child.stderr.take().expect("stderr was piped");
+        let stderr_task = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let mut r = stderr;
+            let _ = r.read_to_end(&mut buf);
+            buf
+        });
+        let mut collected = Vec::new();
+        let mut chunk = [0u8; 512];
+        loop {
+            let n = stdout.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            collected.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&chunk[..n]);
+            on_chunk(&text);
+        }
+        let status = child.wait()?;
+        let err_bytes = stderr_task.join().unwrap_or_default();
+        if !status.success() {
+            let err = String::from_utf8_lossy(&err_bytes);
+            let mut tail: Vec<&str> = err.lines().rev().take(15).collect();
+            if tail.is_empty() {
+                let out_str = String::from_utf8_lossy(&collected);
+                tail = out_str.lines().rev().take(15).collect();
+                tail.reverse();
+                bail!("`{}` failed ({}):\n{}", cmd.line(), status, tail.join("\n"));
+            }
+            tail.reverse();
+            bail!("`{}` failed ({}):\n{}", cmd.line(), status, tail.join("\n"));
+        }
+        Ok(String::from_utf8_lossy(&collected).into_owned())
     }
 
     fn read_dir(&mut self, path: &Path) -> Result<Vec<String>> {
