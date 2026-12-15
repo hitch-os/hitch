@@ -394,7 +394,9 @@ async fn apply_inner(
     send_progress(Stage::Checking, 0, None);
     let http = reqwest::Client::builder()
         .user_agent(format!("hitch-os/{CURRENT_VERSION}"))
-        .timeout(Duration::from_secs(300))
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(30))
+        .http1_only()
         .build()
         .map_err(|e| e.to_string())?;
     let sums = http
@@ -428,39 +430,190 @@ async fn apply_inner(
 
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let dest = work.join(format!("update-{}", update.asset_name));
-    let mut resp = http
-        .get(&update.asset_url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not download {}: {e}", update.asset_name))?;
-    let total = resp.content_length();
-    send_progress(Stage::Downloading, 0, total);
+    let _ = std::fs::remove_file(&dest);
 
-    let mut file =
-        std::fs::File::create(&dest).map_err(|e| format!("creating {}: {e}", dest.display()))?;
-    let mut hasher = Sha256::new();
+    // Download with automatic HTTP Range resume (up to 5 attempts) so transient CDN
+    // connection drops on large installers (~90 MB) recover seamlessly.
     let mut done: u64 = 0;
-    let mut last_tick = Instant::now();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("downloading {}: {e}", update.asset_name))?
-    {
-        file.write_all(&chunk)
-            .map_err(|e| format!("saving update: {e}"))?;
-        hasher.update(&chunk);
-        done += chunk.len() as u64;
-        if last_tick.elapsed() >= Duration::from_millis(120) {
-            send_progress(Stage::Downloading, done, total);
-            last_tick = Instant::now();
+    let mut total: Option<u64> = None;
+    let mut last_err = String::new();
+    for attempt in 1..=5 {
+        let mut req = http.get(&update.asset_url);
+        if done > 0 {
+            req = req.header(reqwest::header::RANGE, format!("bytes={done}-"));
         }
+        let resp = match req.send().await.and_then(|r| r.error_for_status()) {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("could not download {}: {e}", update.asset_name);
+                if attempt < 5 {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                continue;
+            }
+        };
+        let resumed = done > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+        if !resumed {
+            done = 0;
+            total = resp.content_length();
+        } else if total.is_none() {
+            total = resp.content_length().map(|rem| done + rem);
+        }
+        let mut file = if resumed {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&dest)
+                .map_err(|e| format!("opening {}: {e}", dest.display()))?
+        } else {
+            std::fs::File::create(&dest).map_err(|e| format!("creating {}: {e}", dest.display()))?
+        };
+        send_progress(Stage::Downloading, done, total);
+
+        let mut resp = resp;
+        let mut last_tick = Instant::now();
+        let mut stream_err = None;
+        loop {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    file.write_all(&chunk)
+                        .map_err(|e| format!("saving update: {e}"))?;
+                    done += chunk.len() as u64;
+                    if last_tick.elapsed() >= Duration::from_millis(120) {
+                        send_progress(Stage::Downloading, done, total);
+                        last_tick = Instant::now();
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    stream_err = Some(e);
+                    break;
+                }
+            }
+        }
+        file.flush().map_err(|e| format!("saving update: {e}"))?;
+        drop(file);
+
+        if let Some(e) = stream_err {
+            last_err = format!("downloading {}: {e}", update.asset_name);
+            if attempt < 5 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            return Err(last_err);
+        }
+        if let Some(t) = total
+            && done < t
+        {
+            last_err = format!(
+                "download of {} ended early ({done} / {t} bytes)",
+                update.asset_name
+            );
+            if attempt < 5 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            return Err(last_err);
+        }
+        last_err.clear();
+        break;
+        let resp = match req.send().await.and_then(|r| r.error_for_status()) {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("could not download {}: {e}", update.asset_name);
+                if attempt < 5 {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+                continue;
+            }
+        };
+        let resumed = done > 0 && resp.status() == reqwest::StatusCode::PARTIAL_CONTENT;
+        if !resumed {
+            done = 0;
+            total = resp.content_length();
+        } else if total.is_none() {
+            total = resp.content_length().map(|rem| done + rem);
+        }
+        let mut file = if resumed {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&dest)
+                .map_err(|e| format!("opening {}: {e}", dest.display()))?
+        } else {
+            std::fs::File::create(&dest)
+                .map_err(|e| format!("creating {}: {e}", dest.display()))?
+        };
+        send_progress(Stage::Downloading, done, total);
+
+        let mut resp = resp;
+        let mut last_tick = Instant::now();
+        let mut stream_err = None;
+        loop {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    file.write_all(&chunk)
+                        .map_err(|e| format!("saving update: {e}"))?;
+                    done += chunk.len() as u64;
+                    if last_tick.elapsed() >= Duration::from_millis(120) {
+                        send_progress(Stage::Downloading, done, total);
+                        last_tick = Instant::now();
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    stream_err = Some(e);
+                    break;
+                }
+            }
+        }
+        file.flush().map_err(|e| format!("saving update: {e}"))?;
+        drop(file);
+
+        if let Some(e) = stream_err {
+            last_err = format!("downloading {}: {e}", update.asset_name);
+            if attempt < 5 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            return Err(last_err);
+        }
+        if let Some(t) = total
+            && done < t
+        {
+            last_err = format!(
+                "download of {} ended early ({done} / {t} bytes)",
+                update.asset_name
+            );
+            if attempt < 5 {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+            return Err(last_err);
+        }
+        last_err.clear();
+        break;
     }
-    file.flush().map_err(|e| format!("saving update: {e}"))?;
-    drop(file);
+    if !last_err.is_empty() {
+        return Err(last_err);
+    }
 
     send_progress(Stage::Verifying, done, total);
-    let actual = format!("{:x}", hasher.finalize());
+    let actual = {
+        use std::io::Read;
+        let mut f =
+            std::fs::File::open(&dest).map_err(|e| format!("reading {}: {e}", dest.display()))?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            let n = f
+                .read(&mut buf)
+                .map_err(|e| format!("hashing {}: {e}", dest.display()))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        format!("{:x}", hasher.finalize())
+    };
     if actual != expected {
         let _ = std::fs::remove_file(&dest);
         return Err(format!(
