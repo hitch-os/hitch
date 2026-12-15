@@ -1,4 +1,23 @@
 Package: hitch
+Version: 0.1.0
+Architecture: amd64
+Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
+Installed-Size: 57064
+Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1
+Recommends: udisks2, polkitd | policykit-1
+Filename: pool/main/hitch_0.1.0_amd64.deb
+Size: 13808296
+MD5sum: 021e7477fcf410f9942808a2d14bd458
+SHA1: 81069ba8e5d6c4394f95c9f339debd6e356c2533
+SHA256: a131d23d3a6025dd9b2336579eea7ca61226161722243ae0c38084bcc8afade8
+Section: utils
+Priority: optional
+Homepage: https://github.com/hitch-os/hitch
+Description: Install full, persistent Linux systems onto USB drives
+ Hitch builds portable Linux installations from official distro ISOs on your
+ own PC and writes them to one or more USB or secondary drives at once.
+
+Package: hitch
 Version: 0.1.0~rc.3
 Architecture: amd64
 Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
