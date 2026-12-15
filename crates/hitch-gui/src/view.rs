@@ -1158,14 +1158,18 @@ fn options(app: &App) -> E<'_> {
             .spacing(8)
             .align_y(Alignment::Center),
             text(app.work.display().to_string()).size(12).color(MUTED),
-            text(match (w.work_free, w.work_needed()) {
-                (Some(f), Some(n)) => format!(
-                    "{} free · needs about {}",
-                    hitch_core::drive::human_bytes(f),
-                    hitch_core::drive::human_bytes(n)
-                ),
-                (Some(f), None) => format!("{} free", hitch_core::drive::human_bytes(f)),
-                _ => String::new(),
+            text(if w.direct_to_drive() {
+                "Direct to drive · no temporary space needed".into()
+            } else {
+                match (w.work_free, w.work_needed()) {
+                    (Some(f), Some(n)) => format!(
+                        "{} free · needs about {}",
+                        hitch_core::drive::human_bytes(f),
+                        hitch_core::drive::human_bytes(n)
+                    ),
+                    (Some(f), None) => format!("{} free", hitch_core::drive::human_bytes(f)),
+                    _ => String::new(),
+                }
             })
             .size(12)
             .color(MUTED),

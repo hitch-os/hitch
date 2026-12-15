@@ -304,18 +304,25 @@ sudo mount "$root_part" mnt
 probe_root=mnt
 probe_bin_host=mnt/usr/lib/hitch/ci-first-start-probe
 probe_bin_guest=/usr/lib/hitch/ci-first-start-probe
+probe_unit_dir="$probe_root/etc/systemd/system"
 if [[ -d mnt/ostree/deploy ]]; then
     deploy_dir=$(echo mnt/ostree/deploy/*/deploy/*.0 | awk '{print $1}')
     stateroot_dir=${deploy_dir%/deploy/*}
     probe_root=$deploy_dir
+    probe_unit_dir="$probe_root/etc/systemd/system"
     probe_bin_host=$stateroot_dir/var/usrlocal/libexec/hitch/ci-first-start-probe
     probe_bin_guest=/usr/local/libexec/hitch/ci-first-start-probe
 elif [[ -f mnt/etc/NIXOS ]]; then
+    # NixOS's stage-2 activation symlinks /etc/systemd/system to the read-only Nix store.
+    # /etc/systemd/system.control is systemd's highest-priority persistent unit directory
+    # and is untouched by NixOS's setup-etc.pl.
+    probe_unit_dir="$probe_root/etc/systemd/system.control"
     probe_bin_host=mnt/var/lib/hitch/bin/ci-first-start-probe
     probe_bin_guest="/run/current-system/sw/bin/bash /var/lib/hitch/bin/ci-first-start-probe"
 fi
 sudo install -D -m 755 "$probe_src" "$probe_bin_host"
-sudo tee "$probe_root/etc/systemd/system/hitch-ci-probe.service" >/dev/null <<UNIT
+sudo mkdir -p "$probe_unit_dir"
+sudo tee "$probe_unit_dir/hitch-ci-probe.service" >/dev/null <<UNIT
 [Unit]
 Description=Hitch boot test: what the first start shows
 After=hitch-firstboot.service display-manager.service
@@ -328,13 +335,13 @@ StandardOutput=journal+console
 [Install]
 WantedBy=graphical.target
 UNIT
-sudo mkdir -p "$probe_root/etc/systemd/system/graphical.target.wants"
-sudo ln -sf /etc/systemd/system/hitch-ci-probe.service \
-    "$probe_root/etc/systemd/system/graphical.target.wants/hitch-ci-probe.service"
+sudo mkdir -p "$probe_unit_dir/graphical.target.wants"
+sudo ln -sf "${probe_unit_dir#"$probe_root"}/hitch-ci-probe.service" \
+    "$probe_unit_dir/graphical.target.wants/hitch-ci-probe.service"
 # Hitch's account prompt on the second serial port, where this test can answer it.
-sudo mkdir -p "$probe_root/etc/systemd/system/hitch-account.service.d"
+sudo mkdir -p "$probe_unit_dir/hitch-account.service.d"
 printf '[Service]\nTTYPath=/dev/ttyS1\n' |
-    sudo tee "$probe_root/etc/systemd/system/hitch-account.service.d/ci.conf" >/dev/null
+    sudo tee "$probe_unit_dir/hitch-account.service.d/ci.conf" >/dev/null
 if [[ -f "$probe_root/etc/selinux/config" ]]; then
     if [[ -d mnt/ostree/deploy ]]; then
         sudo mount --bind "$stateroot_dir/var" "$probe_root/var"

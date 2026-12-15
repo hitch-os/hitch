@@ -519,8 +519,21 @@ impl Wizard {
         }
     }
 
+    /// True when the build writes straight to the target drive without a temporary image.
+    /// Currently single-drive Windows To Go on Windows.
+    pub fn direct_to_drive(&self) -> bool {
+        cfg!(windows)
+            && self
+                .picked_entry()
+                .is_some_and(|e| e.family == Family::Windows)
+            && self.selected.len() <= 1
+    }
+
     /// Space the work folder needs: the ISO when downloading, plus the built image.
     pub fn work_needed(&self) -> Option<u64> {
+        if self.direct_to_drive() {
+            return None;
+        }
         const GB: u64 = 1_000_000_000;
         let e = self.picked_entry()?;
         let image = u64::from(e.estimated_install_gb?) * GB * 3 / 2 + 2 * GB;
