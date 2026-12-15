@@ -20,3 +20,4 @@ pub mod rootless;
 pub mod togo;
 pub mod ubuntu;
 pub mod vm;
+pub mod windows;

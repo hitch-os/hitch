@@ -112,6 +112,7 @@ fn builder_subcommand(family: Family) -> Option<&'static str> {
         Family::OpenSuse => Some("opensuse"),
         Family::Arch => Some("arch"),
         Family::Atomic => Some("atomic"),
+        Family::Windows => Some("windows"),
         _ => None,
     }
 }
@@ -263,8 +264,9 @@ async fn build_image(
         "Hitch can build Ubuntu, Linux Mint, Zorin OS, Pop!_OS, Debian and Kali Linux so far."
             .to_string()
     })?;
-    // On Linux the builder runs natively (rootless or as root); elsewhere in the builder VM.
-    let mut build = if cfg!(target_os = "linux") {
+    // On Linux (and for Windows To Go on Windows) the builder runs natively; elsewhere in the
+    // Alpine Linux builder VM.
+    let mut build = if cfg!(target_os = "linux") || job.family == Family::Windows {
         vec![builder_cmd.to_string()]
     } else {
         let _ = tx
@@ -292,6 +294,16 @@ async fn build_image(
             job.language.locale.into(),
             "--keyboard".into(),
             job.keyboard.into(),
+        ]);
+    } else if job.family == Family::Windows {
+        build.extend([
+            "--iso".into(),
+            iso.display().to_string(),
+            "--out".into(),
+            image.display().to_string(),
+            "--force".into(),
+            "--lang".into(),
+            job.language.locale.into(),
         ]);
     } else {
         build.extend([
@@ -1093,6 +1105,7 @@ mod tests {
         assert_eq!(builder_subcommand(Family::OpenSuse), Some("opensuse"));
         assert_eq!(builder_subcommand(Family::Arch), Some("arch"));
         assert_eq!(builder_subcommand(Family::Atomic), Some("atomic"));
+        assert_eq!(builder_subcommand(Family::Windows), Some("windows"));
         assert_eq!(builder_subcommand(Family::NixOs), None);
     }
 

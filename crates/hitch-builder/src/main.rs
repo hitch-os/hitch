@@ -13,6 +13,7 @@ use hitch_builder::fedora::{self, FedoraBuild};
 use hitch_builder::opensuse::{self, OpenSuseBuild};
 use hitch_builder::rootless;
 use hitch_builder::ubuntu::{self, UbuntuBuild};
+use hitch_builder::windows::{self, PresetAccount, WindowsBuild};
 use hitch_core::protocol::BuildEvent;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -209,6 +210,45 @@ enum Cmd {
         work: Option<PathBuf>,
         #[arg(long = "kernel-arg")]
         kernel_args: Vec<String>,
+        #[arg(long, hide = true)]
+        in_userns: bool,
+    },
+    /// Build a portable Windows To Go UEFI disk image from an official Windows 10/11 ISO.
+    Windows {
+        #[arg(long)]
+        iso: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        force: bool,
+        /// WIM/ESD edition index (1-based). Default: Windows Pro if present, otherwise 1.
+        #[arg(long)]
+        edition_index: Option<u32>,
+        #[arg(long, default_value = "en_US")]
+        lang: String,
+        /// Optional computer name (up to 15 NetBIOS characters).
+        #[arg(long)]
+        hostname: Option<String>,
+        /// Optional Windows timezone name (e.g. `Pacific Standard Time`).
+        #[arg(long)]
+        timezone: Option<String>,
+        /// Preset local account username (when set, skips Windows OOBE).
+        #[arg(long)]
+        username: Option<String>,
+        /// Preset local account display name.
+        #[arg(long)]
+        full_name: Option<String>,
+        /// Preset local account password.
+        #[arg(long)]
+        password: Option<String>,
+        /// Add preset local account to Administrators (default: true).
+        #[arg(long, default_value_t = true)]
+        admin: bool,
+        /// Image size in MiB (default: 24576 = 24 GiB).
+        #[arg(long, default_value_t = windows::DEFAULT_IMAGE_SIZE_MIB)]
+        size_mib: u64,
+        #[arg(long)]
+        work: Option<PathBuf>,
         #[arg(long, hide = true)]
         in_userns: bool,
     },
@@ -760,6 +800,77 @@ fn run(cli: Cli) -> Result<ExitCode> {
             };
             let mut host = hitch_builder::host::System;
             let result = atomic::build(&req, &mut host, &mut emit);
+            remove_empty_dirs(&work);
+            let built = result?;
+            emit(BuildEvent::Done {
+                image: built.image.display().to_string(),
+                size_bytes: built.size_bytes,
+            });
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Windows {
+            iso,
+            out,
+            force,
+            edition_index,
+            lang,
+            hostname,
+            timezone,
+            username,
+            full_name,
+            password,
+            admin,
+            size_mib,
+            work,
+            in_userns,
+        } => {
+            if out.exists() && !force {
+                bail!("{} exists; pass --force to replace it", out.display());
+            }
+            let iso = plain(std::fs::canonicalize(&iso)?);
+            let out = plain(absolute(&out)?);
+            let work = match work {
+                Some(w) => plain(absolute(&w)?),
+                None => {
+                    plain(std::env::temp_dir().join(format!("hitch-build-{}", std::process::id())))
+                }
+            };
+            std::fs::create_dir_all(&work)?;
+            let work = plain(std::fs::canonicalize(&work)?);
+
+            #[cfg(target_os = "linux")]
+            {
+                let euid = effective_uid();
+                if in_userns || euid != "0" {
+                    remove_empty_dirs(&work);
+                    emit(BuildEvent::Error {
+                        message: "rootless build unavailable: Windows To Go requires root (pkexec)"
+                            .to_string(),
+                    });
+                    return Ok(ExitCode::from(rootless::UNAVAILABLE_EXIT));
+                }
+            }
+            let _ = in_userns;
+
+            let preset_account = username.map(|u| PresetAccount {
+                username: u,
+                full_name,
+                password: password.unwrap_or_default(),
+                admin,
+            });
+            let req = WindowsBuild {
+                iso,
+                out,
+                work: work.clone(),
+                edition_index,
+                lang,
+                hostname,
+                timezone,
+                preset_account,
+                size_mib,
+            };
+            let mut host = hitch_builder::host::System;
+            let result = windows::build(&req, &mut host, &mut emit);
             remove_empty_dirs(&work);
             let built = result?;
             emit(BuildEvent::Done {
