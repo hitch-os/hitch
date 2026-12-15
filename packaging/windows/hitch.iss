@@ -49,3 +49,10 @@ Name: "{autodesktop}\Hitch"; Filename: "{app}\hitch-os.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\hitch-os.exe"; Description: "{cm:LaunchProgram,Hitch}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\hitch-os.exe"; Flags: nowait skipifnotsilent; Check: ShouldRelaunch
+
+[Code]
+function ShouldRelaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
+end;

@@ -570,7 +570,7 @@ async fn apply_inner(
         }
         InstallKind::WindowsInstaller => {
             std::process::Command::new(&dest)
-                .args(["/SILENT", "/RESTARTAPPLICATIONS"])
+                .args(["/SILENT", "/RESTARTAPPLICATIONS", "/relaunch=1"])
                 .spawn()
                 .map_err(|e| format!("starting installer: {e}"))?;
             Ok(Applied::ExitNow)
