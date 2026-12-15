@@ -244,6 +244,7 @@ jobs:
           path: guest
       - name: Smoke-test binaries
         run: |
+          chmod +x guest/hitch-setup
           ./target/release/hitch-build --version
           ./target/release/hitch-helper --version
           ./guest/hitch-setup --version
