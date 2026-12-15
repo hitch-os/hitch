@@ -1660,7 +1660,6 @@ family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
 support = "supported"
-tested = ["26.05"]
 estimated_install_gb = 12
 homepage = "https://nixos.org/download/"
 
@@ -1668,7 +1667,7 @@ homepage = "https://nixos.org/download/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/nixos/"
 known = ["26.11", "26.05"]
-tested = []
+tested = ["26.05"]
 
 [[entry]]
 id = "nixos-kde"
@@ -1679,7 +1678,6 @@ family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
 support = "supported"
-tested = ["26.05"]
 estimated_install_gb = 12
 homepage = "https://nixos.org/download/"
 
@@ -1687,7 +1685,7 @@ homepage = "https://nixos.org/download/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/nixos/"
 known = ["26.11", "26.05"]
-tested = []
+tested = ["26.05"]
 
 [[entry]]
 id = "nixos-xfce"
@@ -1698,7 +1696,6 @@ family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
 support = "supported"
-tested = ["26.05"]
 estimated_install_gb = 10
 homepage = "https://nixos.org/download/"
 
@@ -1706,7 +1703,7 @@ homepage = "https://nixos.org/download/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/nixos/"
 known = ["26.11", "26.05"]
-tested = []
+tested = ["26.05"]
 
 [[entry]]
 id = "nixos-minimal"
@@ -1717,7 +1714,6 @@ family = "nix-os"
 source = "declarative"
 secure_boot = "must-be-off"
 support = "supported"
-tested = ["26.05"]
 estimated_install_gb = 6
 homepage = "https://nixos.org/download/"
 
@@ -1725,7 +1721,7 @@ homepage = "https://nixos.org/download/"
 list = "endoflife"
 url = "https://endoflife.date/api/v1/products/nixos/"
 known = ["26.11", "26.05"]
-tested = []
+tested = ["26.05"]
 
 [[entry]]
 id = "fedora-silverblue"
