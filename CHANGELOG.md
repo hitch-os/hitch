@@ -45,6 +45,9 @@ All notable changes to Hitch are documented in this file.
 ### Fixed
 - **Windows To Go on Linux** is stopped on the System screen for now ("Windows only for now"):
   a drive made there had no working boot configuration and stopped at error 0xc000000f.
+- **Windows To Go:** the PC's own internal disks now start offline on a portable drive, as
+  Windows To Go intends (SanPolicy 4 is written into the drive's registry; the unattend.xml
+  setting it was in never took effect).
 - **Linux AppImage:** installs that need root (direct-to-drive, and the fallbacks when the
   rootless way is unavailable) failed with "Permission to change drives was not given".
 - **First-start account screen** on systems without `/dev/fb0` (Fedora 44 and later): it now

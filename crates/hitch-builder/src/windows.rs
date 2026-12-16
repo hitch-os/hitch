@@ -7,7 +7,8 @@
 //!
 //! Portable Windows To Go settings (following standard Microsoft WTG & Rufus practices):
 //! - `PortableOperatingSystem = 1` in `HKLM\SYSTEM\ControlSet001\Control`
-//! - `SanPolicy = 4` (`OfflineInternal`) in `Windows\Panther\unattend.xml` (`offlineServicing`)
+//! - `SanPolicy = 4` (`OfflineInternal`) in `HKLM\SYSTEM\ControlSet001\Services\partmgr\Parameters`
+//!   (portable drives; the unattend.xml's `offlineServicing` pass never runs from Panther)
 //!   so the host PC's internal disks stay offline and untouched
 //! - `BypassNRO = 1` and `LabConfig` checks in `specialize` so Windows 11 boots on any host PC
 //!   and lets the user create an offline local account
@@ -340,17 +341,34 @@ fn build_on_windows(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
     if !req.this_pc {
         let sys_hive = format!("{win_letter}:\\Windows\\System32\\config\\SYSTEM");
         cx.run(Cmd::new("reg").args(["load", "HKLM\\HITCH_WTG_SYS", &sys_hive]))?;
-        let reg_res = cx.run(Cmd::new("reg").args([
-            "add",
-            "HKLM\\HITCH_WTG_SYS\\ControlSet001\\Control",
-            "/v",
-            "PortableOperatingSystem",
-            "/t",
-            "REG_DWORD",
-            "/d",
-            "1",
-            "/f",
-        ]));
+        let reg_res = cx
+            .run(Cmd::new("reg").args([
+                "add",
+                "HKLM\\HITCH_WTG_SYS\\ControlSet001\\Control",
+                "/v",
+                "PortableOperatingSystem",
+                "/t",
+                "REG_DWORD",
+                "/d",
+                "1",
+                "/f",
+            ]))
+            .and_then(|_| {
+                // The host PC's own disks start offline (SanPolicy 4, OfflineInternal). The
+                // unattend.xml's offlineServicing pass never runs from Panther, so it goes into
+                // the registry directly, as `dism /Apply-Unattend` would put it.
+                cx.run(Cmd::new("reg").args([
+                    "add",
+                    "HKLM\\HITCH_WTG_SYS\\ControlSet001\\Services\\partmgr\\Parameters",
+                    "/v",
+                    "SanPolicy",
+                    "/t",
+                    "REG_DWORD",
+                    "/d",
+                    "4",
+                    "/f",
+                ]))
+            });
         let _ = cx.run(Cmd::new("reg").args(["unload", "HKLM\\HITCH_WTG_SYS"]));
         reg_res?;
     }
@@ -491,7 +509,9 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
             &reg_patch,
             "Windows Registry Editor Version 5.00\r\n\r\n\
              [HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control]\r\n\
-             \"PortableOperatingSystem\"=dword:00000001\r\n",
+             \"PortableOperatingSystem\"=dword:00000001\r\n\r\n\
+             [HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\partmgr\\Parameters]\r\n\
+             \"SanPolicy\"=dword:00000004\r\n",
             0o644,
         )?;
         let _ = cx.run(Cmd::new("hivexregedit").args([
