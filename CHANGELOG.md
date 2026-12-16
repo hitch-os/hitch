@@ -2,7 +2,7 @@
 
 All notable changes to Hitch are documented in this file.
 
-## [0.2.0] - unreleased
+## [0.2.0] - 2026-12-17
 
 ### Added
 - **Save as a virtual disk:** on the Drives screen, save the system as a `.vmdk` (VMware,
