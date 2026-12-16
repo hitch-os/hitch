@@ -318,4 +318,21 @@ support = "supported"
             Err(CatalogError::Signature(_))
         ));
     }
+
+    /// minisign 2's default keys are post-quantum (SLH-DSA, `U0...`); Hitch's own key is one.
+    /// The test key is a throwaway made for this test, without a password.
+    #[test]
+    fn verifies_post_quantum_minisign2_signatures() {
+        let data = include_bytes!("../testdata/minisign2/data.txt");
+        let sig = include_str!("../testdata/minisign2/data.txt.minisig");
+        let pubkey = include_str!("../testdata/minisign2/test.pub");
+        verify_signature(data, sig, pubkey).unwrap();
+        assert!(matches!(
+            verify_signature(b"hitch test data, changed\n", sig, pubkey),
+            Err(CatalogError::Signature(_))
+        ));
+        // Signed by a different key: refused.
+        let ed = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+        assert!(verify_signature(data, sig, ed).is_err());
+    }
 }

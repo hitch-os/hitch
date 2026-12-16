@@ -396,6 +396,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          path: src
       - uses: actions/download-artifact@v8
         with:
           name: release-windows
@@ -404,14 +407,18 @@ jobs:
         with:
           name: release-linux
           path: release-assets
-      - name: Checksums and GitHub Release
+      - name: Checksums, signature and GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
         run: |
           set -euo pipefail
           cd release-assets
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
+          # The app refuses updates whose SHA256SUMS has no valid signature: no release without one.
+          bash "$GITHUB_WORKSPACE/src/ci/sign-sums.sh" SHA256SUMS
           prerelease=()
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             prerelease+=(--prerelease)

@@ -6,3 +6,4 @@
 # Signed data and keys must stay byte for byte as published (no line-ending changes).
 crates/hitch-core/testdata/** -text
 assets/keys/*.asc            -text
+assets/keys/*.pub            -text

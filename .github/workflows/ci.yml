@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Manual runs also check that releases can be signed (see the signing job).
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -36,3 +38,18 @@ jobs:
         run: sudo locale-gen tr_TR.UTF-8
       - name: Test
         run: cargo test --all
+
+  signing:
+    name: Release signing works
+    # Manual runs only: the signing key is not needed for anything else.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Sign a test file with the release key, check it with the app's public key
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          sha256sum README.md > SHA256SUMS
+          bash ci/sign-sums.sh SHA256SUMS
