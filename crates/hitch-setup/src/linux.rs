@@ -538,21 +538,79 @@ pub fn create_account(full_name: &str, username: &str, password: &str) -> Result
 
 fn make_account(full_name: &str, username: &str, password: &str) -> Result<()> {
     log_line(&format!("creating user {username}"));
+    // Atomic systems: /home is a link to /var/home, which may not exist yet.
+    if let Ok(target) = std::fs::read_link("/home") {
+        let target = if target.is_absolute() {
+            target
+        } else {
+            Path::new("/").join(target)
+        };
+        let _ = std::fs::create_dir_all(target);
+    }
+    let useradd = |groups: &str| {
+        let mut cmd = Command::new("useradd");
+        cmd.args(["--create-home", "--shell", "/bin/bash"]);
+        if !full_name.is_empty() {
+            cmd.args(["--comment", full_name]);
+        }
+        if !groups.is_empty() {
+            cmd.args(["--groups", groups]);
+        }
+        cmd.arg(username);
+        cmd.status().context("failed to run useradd")
+    };
     let groups = available_groups();
-    let mut cmd = Command::new("useradd");
-    cmd.args(["--create-home", "--shell", "/bin/bash"]);
-    if !full_name.is_empty() {
-        cmd.args(["--comment", full_name]);
-    }
-    if !groups.is_empty() {
-        cmd.args(["--groups", &groups]);
-    }
-    cmd.arg(username);
-    let status = cmd.status().context("failed to run useradd")?;
-    if !status.success() {
-        bail!("useradd exited with {status}");
+    if !useradd(&groups)?.success() {
+        // OSTree / bootc systems keep system groups in /usr/lib/group (nss-altfiles), which
+        // `useradd --groups` cannot change: make the user, then copy each group into
+        // /etc/group and add the user to it (as hitch-account does).
+        let status = useradd("")?;
+        if !status.success() {
+            bail!("useradd exited with {status}");
+        }
+        for g in groups.split(',').filter(|g| !g.is_empty()) {
+            seed_group(g);
+            let _ = Command::new("usermod")
+                .args(["-aG", g, username])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 
+    if chpasswd(username, password)? {
+        return Ok(());
+    }
+    // Strict PAM rules (openSUSE Leap 16.0) refuse chpasswd: set a SHA-512 hash directly.
+    log_line("chpasswd refused; setting the password hash with usermod");
+    let hash = Command::new("openssl")
+        .args(["passwd", "-6", "-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            if let Some(mut stdin) = c.stdin.take() {
+                writeln!(stdin, "{password}")?;
+            }
+            c.wait_with_output()
+        })
+        .context("failed to run openssl")?;
+    let hash = String::from_utf8_lossy(&hash.stdout).trim().to_string();
+    if !hash.starts_with("$6$") {
+        bail!("could not set the password for {username}");
+    }
+    let status = Command::new("usermod")
+        .args(["--password", &hash, username])
+        .status()
+        .context("failed to run usermod")?;
+    if !status.success() {
+        bail!("usermod --password exited with {status}");
+    }
+    Ok(())
+}
+
+/// Sets the password through chpasswd; false when it refuses.
+fn chpasswd(username: &str, password: &str) -> Result<bool> {
     let mut child = Command::new("chpasswd")
         .stdin(Stdio::piped())
         .spawn()
@@ -560,11 +618,31 @@ fn make_account(full_name: &str, username: &str, password: &str) -> Result<()> {
     if let Some(mut stdin) = child.stdin.take() {
         writeln!(stdin, "{username}:{password}")?;
     }
-    let ch_status = child.wait()?;
-    if !ch_status.success() {
-        bail!("chpasswd exited with {ch_status}");
+    Ok(child.wait()?.success())
+}
+
+/// Copies a group that only nss-altfiles knows (`getent` finds it, /etc/group lacks it) into
+/// /etc/group, so usermod can add members.
+fn seed_group(group: &str) {
+    let in_etc = std::fs::read_to_string("/etc/group")
+        .is_ok_and(|s| s.lines().any(|l| l.split(':').next() == Some(group)));
+    if in_etc {
+        return;
     }
-    Ok(())
+    let Ok(out) = Command::new("getent").args(["group", group]).output() else {
+        return;
+    };
+    let line = String::from_utf8_lossy(&out.stdout);
+    let Some(line) = line
+        .lines()
+        .next()
+        .filter(|l| out.status.success() && !l.is_empty())
+    else {
+        return;
+    };
+    if let Ok(mut f) = OpenOptions::new().append(true).open("/etc/group") {
+        let _ = writeln!(f, "{line}");
+    }
 }
 
 fn available_groups() -> String {
