@@ -131,9 +131,6 @@ PC, in a language other than English, including creating an account on first sta
 boot with Secure Boot on. Pop!_OS, Kali, Arch, CachyOS and NixOS need it off; Bazzite needs its
 key enrolled once. The app shows this on each system's card.
 
-**On Windows:** Fedora Atomic (Silverblue, Kinoite, ...), Bazzite and NixOS can't be built yet;
-they need Hitch on Linux (a live USB works too). Everything else builds on both.
-
 Releases that haven't been boot-tested yet are still offered in the app, marked *Untested*.
 If you hand out drives made with Hitch to the public, check the distribution's trademark policy.
 
