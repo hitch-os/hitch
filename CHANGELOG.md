@@ -26,6 +26,8 @@ All notable changes to Hitch are documented in this file.
   (e.g. wimlib and ntfs-3g for Windows To Go) with the install command for this distribution.
 - Windows To Go on Linux: the edition picker (Home, Pro, Education, ...) lists what the ISO
   holds, as on Windows (read through udisks, no password).
+- The Windows To Go tab picks Windows To Go right away (it is the only system there), and the
+  edition list is wide enough for the longest names.
 - Windows To Go: the finished screen says the first start restarts on its own a few times
   while Windows sets itself up.
 - **Copy log** on the progress screen, with Hitch's version and the OS, for bug reports.

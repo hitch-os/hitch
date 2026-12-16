@@ -272,7 +272,19 @@ impl App {
     fn handle(&mut self, message: Message) -> Task<Message> {
         let w = &mut self.wizard;
         match message {
-            Message::Tab(t) => w.tab = t,
+            Message::Tab(t) => {
+                w.tab = t;
+                // A tab with one system (Windows To Go) picks it: there is nothing to choose.
+                let ids: Vec<String> = w.entries().iter().map(|e| e.id.clone()).collect();
+                let in_tab = w.picked.as_ref().is_some_and(|p| ids.contains(p));
+                if let [only] = ids.as_slice()
+                    && !in_tab
+                    && w.search.is_empty()
+                {
+                    let id = only.clone();
+                    return self.handle(Message::Pick(id));
+                }
+            }
             Message::Search(s) => w.search = s,
             Message::Pick(id) => {
                 w.pick(&id);

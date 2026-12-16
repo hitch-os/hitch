@@ -543,9 +543,17 @@ fn system(app: &App) -> E<'_> {
             .windows_edition
             .and_then(|idx| items.iter().find(|i| i.index == idx).cloned())
             .or_else(|| items.first().cloned());
+        // Wide enough for the longest name ("Windows 11 Pro N for Workstations"), so the list
+        // doesn't cut names off.
+        let longest = items
+            .iter()
+            .map(|i| i.name.chars().count())
+            .max()
+            .unwrap_or(0);
+        let width = (longest as f32 * 7.6 + 48.0).clamp(220.0, 340.0);
         let p: E<'_> =
             crate::picker::picker(items, current, |e| Message::PickWindowsEdition(e.index))
-                .width(240.0)
+                .width(width)
                 .padding([7, 12])
                 .text_size(14.0)
                 .into();
