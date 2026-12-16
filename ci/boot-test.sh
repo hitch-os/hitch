@@ -256,22 +256,20 @@ elif [[ ${BUILDER:-native} == vm* ]]; then
         virt && /sha256:/ { print f, $2; exit }' alpine.yaml)
     [[ -f $alpine_iso ]] || curl -fL --retry 3 -o "$alpine_iso" "$alpine/$alpine_iso"
     echo "$alpine_sum  $alpine_iso" | sha256sum -c -
-    vm_net=()
-    if [[ $BUILDER == vm-offline ]]; then
-        say "Fetching the builder VM's tools as the app does"
-        (cd "$repo_dir" && HITCH_ALPINE_ISO=$alpine_iso HITCH_OFFLINE_OUT=$work/offline \
-            cargo test -q -p hitch-gui alpine_tools -- --ignored --nocapture)
-        branch=v$(sed -E 's/^alpine-virt-([0-9]+)\.([0-9]+).*/\1.\2/' <<<"$alpine_iso")
-        vm_net=(--apk-repo "$work/offline/apk/$branch" --no-network)
-    fi
+    # As the app does: it fetches the VM's tools into a local repository first. vm-offline
+    # also cuts the VM off from the network.
+    say "Fetching the builder VM's tools as the app does"
+    (cd "$repo_dir" && HITCH_ALPINE_ISO=$alpine_iso HITCH_OFFLINE_OUT=$work/offline \
+        cargo test -q -p hitch-gui alpine_tools -- --ignored --nocapture)
+    branch=v$(sed -E 's/^alpine-virt-([0-9]+)\.([0-9]+).*/\1.\2/' <<<"$alpine_iso")
+    vm_net=(--apk-repo "$work/offline/apk/$branch")
+    [[ $BUILDER == vm-offline ]] && vm_net+=(--no-network)
     say "Building os.img from $iso in the builder VM ($build_subcmd)"
     "$build_bin" vm --builder "$build_subcmd" --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
         "${vm_net[@]}" --out os.img --force --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
-    if [[ $BUILDER == vm-offline ]]; then
-        grep -q 'installing tools from the copy the app fetched' build.log ||
-            { echo "the offline build did not use the kept tools" >&2; exit 1; }
-    fi
+    grep -q 'installing tools from the copy the app fetched' build.log ||
+        { echo "the build VM did not use the tools the app fetched" >&2; exit 1; }
 elif [[ ${BUILDER:-native} == rootless ]]; then
     say "Building os.img from $iso without root ($build_subcmd)"
     "$build_bin" "$build_subcmd" --iso "$iso" --out os.img --force \
