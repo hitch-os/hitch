@@ -17,6 +17,15 @@ Requires:       libxkbcommon-x11
 Requires:       fontconfig
 Recommends:     udisks2
 Recommends:     polkit
+# Windows To Go (wimlib, NTFS), virtual disks (qemu-img), Fedora builds (erofs). Fedora and
+# openSUSE name some of them differently; this one package serves both.
+Recommends:     (wimlib-utils or wimtools)
+Recommends:     ntfsprogs
+Recommends:     ntfs-3g
+Recommends:     (qemu-img or qemu-tools)
+Recommends:     erofs-utils
+Suggests:       podman
+Suggests:       efibootmgr
 # Until 0.2.0 the package was called hitch, as is an unrelated TLS proxy in Fedora (1.8):
 # this replaces only ours.
 Obsoletes:      hitch < 0.2.0

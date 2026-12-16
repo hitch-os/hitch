@@ -32,6 +32,8 @@ All notable changes to Hitch are documented in this file.
   hitch-os`, `pacman -S hitch-os`). Debian, Ubuntu and Fedora have an unrelated TLS proxy
   called `hitch` with a higher version, which `apt install hitch` picked instead. Existing
   installs move over by themselves on the next upgrade, and the other `hitch` is never touched.
+- The deb and rpm bring in what Windows To Go (wimlib, ntfs-3g), virtual disks (qemu-img) and
+  Fedora builds (erofs-utils) need, as recommended packages; podman (Atomic, NixOS) is suggested.
 - Pre-releases reach only the Beta update channel, not the package repositories or `install.sh`.
 - The builder VM's tools are fetched by the app over the PC's own connection (much faster than
   from inside the VM); old Alpine downloads are removed.

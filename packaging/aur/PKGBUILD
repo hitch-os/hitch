@@ -14,6 +14,7 @@ optdepends=(
     'ntfs-3g: mount NTFS partitions for Windows To Go'
     'hivex: set Windows To Go registry keys on Linux'
     'efibootmgr: register UEFI boot menu entries in This PC only mode'
+    'qemu-img: save systems as virtual disks'
 )
 provides=('hitch-os')
 conflicts=('hitch-os' 'hitch<0.2.0')

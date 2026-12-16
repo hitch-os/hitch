@@ -296,7 +296,8 @@ jobs:
           Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
           Homepage: https://github.com/hitch-os/hitch
           Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1
-          Recommends: udisks2, polkitd | policykit-1
+          Recommends: udisks2, polkitd | policykit-1, wimtools, ntfs-3g, qemu-utils, erofs-utils
+          Suggests: podman, efibootmgr
           Breaks: hitch (<< 0.2.0~)
           Replaces: hitch (<< 0.2.0~)
           Description: Install full, persistent Linux systems onto USB drives
@@ -604,6 +605,7 @@ jobs:
           optdepend = ntfs-3g: mount NTFS partitions for Windows To Go
           optdepend = hivex: set Windows To Go registry keys on Linux
           optdepend = efibootmgr: register UEFI boot menu entries in This PC only mode
+          optdepend = qemu-img: save systems as virtual disks
           PKGINFO
           pkg_file="hitch-os-${arch_ver}-1-x86_64.pkg.tar.zst"
           (cd "$pkg_root" && tar --zstd -cf "$repo_dir/arch/x86_64/$pkg_file" .PKGINFO usr)
@@ -673,6 +675,7 @@ jobs:
           ntfs-3g: mount NTFS partitions for Windows To Go
           hivex: set Windows To Go registry keys on Linux
           efibootmgr: register UEFI boot menu entries in This PC only mode
+          qemu-img: save systems as virtual disks
 
           %REPLACES%
           hitch<0.2.0
