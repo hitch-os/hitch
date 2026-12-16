@@ -106,9 +106,13 @@ check_not [ -e "$ASK_MARK" ]
     # shellcheck source-path=SCRIPTDIR source=hitch-account.sh
     source "$here/hitch-account.sh"
     MARK=$ask_dir/ask-account
+    PENDING=$ask_dir/account-pending
     LOG=/dev/null
     : >"$MARK"
-    id() { [[ $1 == root ]]; }
+    # A restart had cut an earlier try short: its half-made account "grace" goes first.
+    printf 'grace\n' >"$PENDING"
+    userdel() { printf '%s\n' "$*" >"$ask_dir/userdel"; }
+    id() { [[ $1 == root || ($1 == grace && ! -e $ask_dir/userdel) ]]; }
     getent() { [[ $2 == sudo || $2 == adm ]]; }
     useradd() { printf '%s\n' "$*" >"$ask_dir/useradd"; }
     chpasswd() { cat >"$ask_dir/chpasswd"; }
@@ -123,6 +127,8 @@ check grep -qx -- '--create-home --shell /bin/bash --comment Ada Lovelace --grou
 check grep -qx 'ada:secret' "$ask_dir/chpasswd"
 check_not [ -e "$ask_dir/ask-account" ]
 check_not grep -q secret "$ask_dir/screen"
+check grep -qx -- '--remove grace' "$ask_dir/userdel"
+check_not [ -e "$ask_dir/account-pending" ]
 check [ "$(bash -c "source '$here/hitch-account.sh'; suggest_username 'Élodie 3'")" = "lodie" ]
 rm -rf "$ask_dir"
 

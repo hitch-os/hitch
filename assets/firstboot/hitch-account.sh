@@ -12,6 +12,9 @@ set -uo pipefail
 export LC_ALL=C
 
 MARK=/var/lib/hitch/ask-account
+# The username being created, kept until its password is set: a restart or power cut half way
+# leaves it, and the next start removes that unfinished account before asking again.
+PENDING=/var/lib/hitch/account-pending
 LOG=/var/log/hitch-firstboot.log
 
 log() { printf '%s hitch-account: %s\n' "$(date -Is)" "$*" >>"$LOG"; }
@@ -51,8 +54,72 @@ ask_secret() {
     return $rc
 }
 
+# Remove the account an earlier, unfinished try made (named in $PENDING), so the same username
+# can be picked again.
+undo_pending() {
+    [[ -f $PENDING ]] || return 0
+    local u=
+    IFS= read -r u <"$PENDING" || true
+    if valid_username "$u" && id "$u" >/dev/null 2>&1; then
+        log "removing the unfinished account $u"
+        userdel --remove "$u" 2>/dev/null || userdel "$u" 2>/dev/null || true
+    fi
+    rm -f "$PENDING"
+    sync
+}
+
+# Make the account; the password is set or the account is removed again.
+create_account() {
+    local user=$1 name=$2 pass=$3
+    printf '%s\n' "$user" >"$PENDING"
+    sync
+    log "creating user $user"
+    if [[ -L /home ]]; then
+        mkdir -p "$(readlink -f /home)" 2>/dev/null || true
+    fi
+    if ! useradd --create-home --shell /bin/bash ${name:+--comment "$name"} \
+        --groups "$(account_groups)" "$user"; then
+        # On OSTree / bootc systems, system groups live in /usr/lib/group (nss-altfiles)
+        # so `useradd --groups` can fail; create the user first and seed /etc/group.
+        if ! useradd --create-home --shell /bin/bash ${name:+--comment "$name"} "$user"; then
+            undo_pending
+            return 1
+        fi
+        local g
+        for g in sudo wheel adm cdrom dip plugdev lpadmin sambashare; do
+            if getent group "$g" >/dev/null 2>&1; then
+                if [[ -f /etc/group ]] && ! grep -q "^${g}:" /etc/group; then
+                    getent group "$g" >> /etc/group 2>/dev/null || true
+                fi
+                usermod -aG "$g" "$user" 2>/dev/null || true
+            fi
+        done
+    fi
+    local set=no
+    if printf '%s:%s\n' "$user" "$pass" | chpasswd; then
+        set=yes
+    # Some distros (e.g. openSUSE Leap 16.0) enforce strict PAM checks in `chpasswd`; fall
+    # back to writing a SHA-512 hash directly via `usermod`.
+    elif command -v openssl >/dev/null 2>&1 &&
+        usermod --password "$(openssl passwd -6 "$pass")" "$user"; then
+        set=yes
+    fi
+    if [[ $set != yes ]]; then
+        log "could not set the password for $user"
+        undo_pending
+        return 1
+    fi
+    # Done: the mark goes first, then the note, so a restart in between finds no mark and
+    # leaves the finished account alone.
+    rm -f "$MARK"
+    sync
+    rm -f "$PENDING"
+    sync
+}
+
 main() {
     [[ -e $MARK ]] || exit 0
+    undo_pending
     # On a local virtual console with a framebuffer, launch the graphical setup screen.
     # Serial consoles (headless servers, CI) and systems without /dev/fb0 fall through to text.
     if [[ -x /usr/lib/hitch/hitch-setup && -c /dev/fb0 ]]; then
@@ -95,40 +162,13 @@ main() {
             printf '%s\n\n' "The passwords differ; let's try again."
             continue
         fi
+        if ! create_account "$user" "$name" "$pass"; then
+            printf '%s\n\n' "Could not create the account; let's try again."
+            continue
+        fi
         break
     done
-
-    log "creating user $user"
-    if [[ -L /home ]]; then
-        mkdir -p "$(readlink -f /home)" 2>/dev/null || true
-    fi
-    if ! useradd --create-home --shell /bin/bash ${name:+--comment "$name"} \
-        --groups "$(account_groups)" "$user"; then
-        # On OSTree / bootc systems, system groups live in /usr/lib/group (nss-altfiles)
-        # so `useradd --groups` can fail; create the user first and seed /etc/group.
-        if ! useradd --create-home --shell /bin/bash ${name:+--comment "$name"} "$user"; then
-            printf '%s\n' "Could not create the account; it will be asked again at the next start."
-            exit 1
-        fi
-        local g
-        for g in sudo wheel adm cdrom dip plugdev lpadmin sambashare; do
-            if getent group "$g" >/dev/null 2>&1; then
-                if [[ -f /etc/group ]] && ! grep -q "^${g}:" /etc/group; then
-                    getent group "$g" >> /etc/group 2>/dev/null || true
-                fi
-                usermod -aG "$g" "$user" 2>/dev/null || true
-            fi
-        done
-    fi
-    if ! printf '%s:%s\n' "$user" "$pass" | chpasswd; then
-        # Some distros (e.g. openSUSE Leap 16.0) enforce strict PAM checks in
-        # `chpasswd`; fall back to writing a SHA-512 hash directly via `usermod`.
-        if command -v openssl >/dev/null 2>&1; then
-            usermod --password "$(openssl passwd -6 "$pass")" "$user"
-        fi
-    fi
     unset pass again
-    rm -f "$MARK"
     log "created user $user"
     printf '\n%s\n' "Created the account $user. Starting the desktop..."
     sleep 2

@@ -430,7 +430,58 @@ pub fn apply_hostname(new_host: &str, old_host: &str) {
     }
 }
 
+/// The `ask-account` mark: while it exists, the first account is still to be made.
+pub const MARK: &str = "/var/lib/hitch/ask-account";
+/// The username being created, kept until its password is set (shared with hitch-account.sh):
+/// a restart or power cut half way leaves it, and the next start removes that unfinished
+/// account before asking again.
+pub const PENDING: &str = "/var/lib/hitch/account-pending";
+
+fn sync() {
+    let _ = Command::new("sync").status();
+}
+
+/// Remove the account an earlier, unfinished try made (named in [`PENDING`]), so the same
+/// username can be picked again.
+pub fn undo_pending() {
+    let Ok(text) = std::fs::read_to_string(PENDING) else {
+        return;
+    };
+    let user = text.trim();
+    if crate::state::valid_username(user) && user_exists(user) {
+        log_line(&format!("removing the unfinished account {user}"));
+        let removed = Command::new("userdel")
+            .args(["--remove", user])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !removed {
+            let _ = Command::new("userdel").arg(user).status();
+        }
+    }
+    let _ = std::fs::remove_file(PENDING);
+    sync();
+}
+
+/// Make the account: its password is set, or it is removed again.
 pub fn create_account(full_name: &str, username: &str, password: &str) -> Result<()> {
+    std::fs::write(PENDING, format!("{username}\n")).context("noting the new account")?;
+    sync();
+    let made = make_account(full_name, username, password);
+    if made.is_err() {
+        undo_pending();
+        return made;
+    }
+    // Done: the mark goes first, then the note, so a restart in between finds no mark and
+    // leaves the finished account alone.
+    let _ = std::fs::remove_file(MARK);
+    sync();
+    let _ = std::fs::remove_file(PENDING);
+    sync();
+    log_line(&format!("created user {username}"));
+    Ok(())
+}
+
+fn make_account(full_name: &str, username: &str, password: &str) -> Result<()> {
     log_line(&format!("creating user {username}"));
     let groups = available_groups();
     let mut cmd = Command::new("useradd");
@@ -458,9 +509,6 @@ pub fn create_account(full_name: &str, username: &str, password: &str) -> Result
     if !ch_status.success() {
         bail!("chpasswd exited with {ch_status}");
     }
-
-    let _ = std::fs::remove_file("/var/lib/hitch/ask-account");
-    log_line(&format!("created user {username}"));
     Ok(())
 }
 

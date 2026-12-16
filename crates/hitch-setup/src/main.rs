@@ -47,9 +47,10 @@ fn run() -> anyhow::Result<()> {
     use crate::render::{Fonts, draw};
     use crate::state::{Action, DoneState, Field, FormState};
 
-    if !Path::new("/var/lib/hitch/ask-account").exists() {
+    if !Path::new(linux::MARK).exists() {
         return Ok(());
     }
+    linux::undo_pending();
 
     let fonts = Fonts::load_system()?;
     let mut fb = Framebuffer::open()?;
