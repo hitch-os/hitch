@@ -38,6 +38,8 @@ Plug it into any PC, pick it from the boot menu, and it's your computer.
 - **Straight from the source.** Hitch downloads each system from its own project's servers and
   checks the checksum and signature, or uses an ISO you already have. It never hosts or changes
   anyone's images.
+- **Or a virtual disk.** Save the same system as a `.vhdx`, `.qcow2` or `.vmdk` file for Hyper-V,
+  VirtualBox, VMware or QEMU, with its own IDs and account, no drive needed.
 - **Safe by design.** The disk your PC runs from is never on the list, a separate helper checks
   every drive again before writing, and erasing an internal drive means typing its name.
   Every drive is read back and checked after writing.
@@ -92,7 +94,7 @@ An AUR `PKGBUILD` and `winget` manifests are in [`packaging/`](packaging/).
 
 1. **Pick a system.** Hitch lists the releases each project still supports. Choose
    *Download for me*, or drop an ISO you already have on the window: Hitch recognises it.
-2. **Pick the drives.** One USB stick, a box of them, or a spare internal drive.
+2. **Pick the drives.** One USB stick, a box of them, a spare internal drive, or a virtual disk file.
 3. **Choose a few options**, or keep the defaults: account, language, time zone, and whether the
    drive should boot on any PC (*Portable*) or join this PC's boot menu (*This PC only*).
 4. **Write.** Hitch builds the system on your PC, writes every drive at once and checks each one.
@@ -155,7 +157,7 @@ check systems), endoflife.date (to see which releases are supported) and GitHub 
 
 ## Coming next
 
-- **Virtual disks:** install straight to `.vhdx`, `.qcow2` or `.vmdk`, or copy a virtual disk to real drives.
+- **Virtual disks to drives:** copy an existing virtual disk onto real drives.
 - **Older PCs:** Legacy BIOS (MBR) boot alongside UEFI.
 - **ARM64:** Hitch on Windows on ARM and ARM64 Linux, and ARM64 drives.
 - **Several systems on one drive**, with a shared boot menu.
