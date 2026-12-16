@@ -17,6 +17,7 @@ mod picker;
 mod progress;
 mod reveal;
 mod shots;
+mod stray;
 mod style;
 mod update;
 mod view;
@@ -55,6 +56,10 @@ pub struct App {
     pub update_kind: update::InstallKind,
     pub update_prefs: update::Prefs,
     pub update_state: update::State,
+    /// An AppImage copy from install.sh that the app menu opens instead of this package.
+    pub stray: Option<stray::StrayAppImage>,
+    /// Removing it failed: why.
+    pub stray_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -141,6 +146,9 @@ pub enum Message {
     DisableUpdates,
     DismissUpdate,
     RestartApp(PathBuf),
+    /// Remove the AppImage copy the app menu opens instead of this one.
+    RemoveStray,
+    DismissStray,
 }
 
 const CATALOG: &str = include_str!("../../../catalog/catalog.toml");
@@ -200,6 +208,12 @@ impl App {
             update_kind: update_kind.clone(),
             update_prefs: update_prefs.clone(),
             update_state: update::State::Idle,
+            stray: if demo || std::env::var_os("HITCH_SHOTS").is_some() {
+                None
+            } else {
+                stray::find()
+            },
+            stray_error: None,
         };
         if !demo {
             app.wizard.tools_found = find_tools();
@@ -658,6 +672,21 @@ impl App {
             }
             Message::DismissUpdate => {
                 self.update_state = update::State::Idle;
+            }
+            Message::RemoveStray => {
+                if let Some(s) = &self.stray {
+                    match stray::remove(s) {
+                        Ok(()) => {
+                            self.stray = None;
+                            self.stray_error = None;
+                        }
+                        Err(e) => self.stray_error = Some(e),
+                    }
+                }
+            }
+            Message::DismissStray => {
+                self.stray = None;
+                self.stray_error = None;
             }
             Message::RestartApp(path) => {
                 let _ = std::process::Command::new(path).spawn();

@@ -31,10 +31,12 @@ pub fn view(app: &App) -> E<'_> {
     let mut stack = Column::new()
         .push(chrome::title_bar(header(app), app.maximized))
         .height(Length::Fill);
-    if !matches!(w.screen, Screen::Progress | Screen::Done)
-        && let Some(banner) = update_banner(app)
-    {
-        stack = stack.push(banner);
+    if !matches!(w.screen, Screen::Progress | Screen::Done) {
+        if let Some(banner) = update_banner(app) {
+            stack = stack.push(banner);
+        } else if let Some(banner) = stray_banner(app) {
+            stack = stack.push(banner);
+        }
     }
     stack = stack.push(enter(app, body));
     let page = container(stack)
@@ -42,6 +44,33 @@ pub fn view(app: &App) -> E<'_> {
         .height(Length::Fill)
         .style(style::page);
     chrome::frame(page.into(), app.maximized)
+}
+
+/// The AppImage copy from install.sh, which the app menu opens instead of this package.
+fn stray_banner(app: &App) -> Option<E<'_>> {
+    let s = app.stray.as_ref()?;
+    let message = match &app.stray_error {
+        Some(e) => format!("Could not remove the AppImage copy: {e}"),
+        None => format!(
+            "An AppImage copy of Hitch ({}) opens from the app menu instead of this one.",
+            s.exe.display()
+        ),
+    };
+    let bar = row![
+        text(message).size(13).font(MEDIUM).color(INK),
+        space::horizontal(),
+        button(text("Remove it").size(12).font(SEMIBOLD))
+            .padding([4, 12])
+            .style(style::primary)
+            .on_press(Message::RemoveStray),
+        button(text("Not now").size(12).font(MEDIUM))
+            .padding([4, 10])
+            .style(style::link)
+            .on_press(Message::DismissStray),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    Some(banner_box(bar.into()))
 }
 
 fn update_banner(app: &App) -> Option<E<'_>> {
@@ -147,16 +176,19 @@ fn update_banner(app: &App) -> Option<E<'_>> {
         .align_y(Alignment::Center)
         .into(),
     };
+    Some(banner_box(bar))
+}
+
+/// A banner's card under the title bar.
+fn banner_box(bar: E<'_>) -> E<'_> {
     let card = container(bar)
         .width(Length::Fill)
         .padding([10, 16])
         .style(style::panel);
-    Some(
-        container(card)
-            .width(Length::Fill)
-            .padding(Padding::from([0, 28]).top(12))
-            .into(),
-    )
+    container(card)
+        .width(Length::Fill)
+        .padding(Padding::from([0, 28]).top(12))
+        .into()
 }
 
 /// A screen coming in: it slides a little from the side it comes from (right when moving on,
