@@ -1161,11 +1161,16 @@ async fn fetch_index(http: &reqwest::Client, spec: &DownloadSpec) -> Result<Stri
     String::from_utf8(index.to_vec()).map_err(|_| format!("{index_url} is not text"))
 }
 
-/// Where the builder VM's offline copies are kept (Alpine's ISO, its packages): `offline` next
-/// to the app when this user can write there (portable folder, a per-user install, most
-/// installs outside Program Files), else the user's app data folder. Never the work folder,
-/// which defaults to the temp folder.
+/// Where the builder VM's offline copies are kept (Alpine's ISO, its packages).
 pub fn offline_dir() -> PathBuf {
+    beside_app("offline")
+}
+
+/// A folder `name` for files the app keeps (offline copies, update downloads): next to the app
+/// when this user can write there (portable folder, a per-user install, most installs outside
+/// Program Files), else in the user's app data folder. Never the work folder: that one is for
+/// builds, and defaults to the temp folder.
+pub fn beside_app(name: &str) -> PathBuf {
     let writable = |d: &Path| {
         let probe = d.join(format!(".hitch-probe-{}", std::process::id()));
         std::fs::create_dir_all(d).is_ok()
@@ -1174,7 +1179,7 @@ pub fn offline_dir() -> PathBuf {
     };
     if let Some(d) = std::env::current_exe()
         .ok()
-        .and_then(|e| e.parent().map(|p| p.join("offline")))
+        .and_then(|e| e.parent().map(|p| p.join(name)))
         // A development build's target folder is not an install.
         .filter(|d| !d.components().any(|c| c.as_os_str() == "target"))
         && writable(&d)
@@ -1191,7 +1196,7 @@ pub fn offline_dir() -> PathBuf {
             })
     };
     base.unwrap_or_else(|| std::env::temp_dir().join("hitch"))
-        .join("offline")
+        .join(name)
 }
 
 /// True when `dir` holds what an offline build needs: Alpine's ISO and its packages.

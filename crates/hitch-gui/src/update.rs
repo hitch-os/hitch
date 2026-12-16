@@ -551,7 +551,12 @@ async fn apply_inner(
 
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let dest = work.join(format!("update-{}", update.asset_name));
-    let _ = std::fs::remove_file(&dest);
+    // `work` is the updates folder: only the newest download is kept there.
+    for e in std::fs::read_dir(&work).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with("update-") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 
     let mut done: u64 = 0;
     let mut total: Option<u64> = None;
@@ -718,7 +723,6 @@ async fn apply_inner(
                     .map_err(|e| format!("setting permissions: {e}"))?;
                 std::fs::rename(&staged, &target)
                     .map_err(|e| format!("replacing {}: {e}", target.display()))?;
-                let _ = std::fs::remove_file(&dest);
                 Ok(Applied::RestartReady(update.tag, target))
             }
             #[cfg(not(unix))]

@@ -158,9 +158,7 @@ impl App {
             .map(PathBuf::from)
             .or_else(saved_work_folder)
             .unwrap_or_else(|| std::env::temp_dir().join("hitch"));
-        // A finished self-update leaves its download (installer or zip) in the work folder;
-        // by the time the new version starts it has done its job. (One still in use, e.g. the
-        // installer finishing up, can't be removed and goes the next time.)
+        // Update downloads went to the work folder before they got their own; tidy those up.
         for e in std::fs::read_dir(&work).into_iter().flatten().flatten() {
             if e.file_name().to_string_lossy().starts_with("update-") {
                 let _ = std::fs::remove_file(e.path());
@@ -581,7 +579,11 @@ impl App {
                         total: None,
                     });
                     return Task::run(
-                        update::apply_stream(u, self.update_kind.clone(), self.work.clone()),
+                        update::apply_stream(
+                            u,
+                            self.update_kind.clone(),
+                            jobs::beside_app("updates"),
+                        ),
                         Message::UpdateEvent,
                     );
                 }
