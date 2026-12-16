@@ -23,8 +23,8 @@ pub const GUEST_PACKAGES: &[&str] = &[
 ];
 
 /// More for the builders that run a container (Fedora Atomic / Bazzite with `bootc`, NixOS
-/// with the `nix` image): podman, and partprobe.
-pub const CONTAINER_PACKAGES: &[&str] = &["podman", "parted"];
+/// with the `nix` image): podman, partprobe, and udev (bootc runs `udevadm settle`).
+pub const CONTAINER_PACKAGES: &[&str] = &["podman", "parted", "eudev"];
 
 /// Whether `builder` (a `hitch-build` subcommand) runs a container in the VM: it then needs
 /// [`CONTAINER_PACKAGES`], a scratch disk and no ISO.
