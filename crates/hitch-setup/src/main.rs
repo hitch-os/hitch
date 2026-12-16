@@ -35,8 +35,12 @@ fn os_name(os_release: &str, product: Option<&str>) -> Option<String> {
     let product = product
         .map(str::trim)
         .filter(|p| !p.is_empty() && p.len() <= 64);
+    // Only Ubuntu's flavours (Lubuntu, Kubuntu, Ubuntu Studio, ...): other systems name
+    // themselves in os-release, and their ISO may spell it differently.
     if let (Some(product), Some(name)) = (product, field("NAME"))
+        && name == "Ubuntu"
         && product != name
+        && product.to_ascii_lowercase().contains("ubuntu")
         && let Some(rest) = pretty.strip_prefix(&name)
         && rest.starts_with(' ')
     {
@@ -221,6 +225,12 @@ mod tests {
         assert_eq!(
             os_name(mint, Some("Linux Mint")).unwrap(),
             "Linux Mint 22.3"
+        );
+        let pop = "PRETTY_NAME=\"Pop!_OS 24.04 LTS\"\nNAME=\"Pop!_OS\"\n";
+        assert_eq!(os_name(pop, Some("Pop_OS")).unwrap(), "Pop!_OS 24.04 LTS");
+        assert_eq!(
+            os_name(UBUNTU, Some("Zorin OS")).unwrap(),
+            "Ubuntu 26.04.1 LTS"
         );
         assert!(os_name("NAME=x\n", None).is_none());
     }
