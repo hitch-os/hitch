@@ -301,7 +301,7 @@ fn title<'a>(h: impl text::IntoFragment<'a>, sub: impl text::IntoFragment<'a>) -
 
 fn context_line(app: &App) -> String {
     let w = &app.wizard;
-    let name = w.picked_entry().map(|e| e.name.as_str()).unwrap_or("");
+    let name = w.subject();
     match w.selected.len() {
         0 => name.to_string(),
         1 => format!("{name} · 1 drive"),
@@ -602,7 +602,49 @@ fn system(app: &App) -> E<'_> {
                 .style(style::dashed),
         );
     }
-    let source = container(source_row).padding([16, 20]).style(style::panel);
+    source_row = source_row.push(
+        button(text("Copy a disk image…").size(13).font(MEDIUM))
+            .padding([8, 4])
+            .style(style::link)
+            .on_press(Message::ChooseImage),
+    );
+    let mut source_col = Column::new().spacing(10);
+    if let Some(img) = &w.image {
+        // A disk image replaces the system: it is copied as it is.
+        source_col = source_col.push(
+            row![
+                column![
+                    text("COPYING A DISK IMAGE").size(12).font(SEMIBOLD).color(MUTED),
+                    text(img.name()).size(15).font(SEMIBOLD),
+                    text(format!(
+                        "{} · {} disk · every drive gets an exact copy, with its accounts and settings",
+                        img.format.replace("vpc", "vhd").to_ascii_uppercase(),
+                        hitch_core::drive::human_bytes(img.size_bytes)
+                    ))
+                    .size(12)
+                    .color(MUTED),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                button(text("Choose another…").size(13).font(MEDIUM))
+                    .padding([9, 14])
+                    .style(style::secondary)
+                    .on_press(Message::ChooseImage),
+                button(text("Pick a system instead").size(13).font(MEDIUM))
+                    .padding([9, 14])
+                    .style(style::secondary)
+                    .on_press(Message::ClearImage),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
+    } else {
+        source_col = source_col.push(source_row);
+    }
+    if let Some(e) = &app.image_error {
+        source_col = source_col.push(text(e).size(12).color(style::DANGER));
+    }
+    let source = container(source_col).padding([16, 20]).style(style::panel);
 
     column![
         main_area(column![top, scroll(grid).height(Length::Fill), source].spacing(18)),
@@ -1357,7 +1399,7 @@ fn options(app: &App) -> E<'_> {
 fn review(app: &App) -> E<'_> {
     let w = &app.wizard;
     let n = w.selected.len();
-    let name = w.picked_entry().map(|e| e.name.as_str()).unwrap_or("");
+    let name = w.subject();
     let drives_word = if n == 1 { "drive" } else { "drives" };
     let account = match w.accounts {
         Accounts::AskOnFirstBoot => "account chosen on first start".to_string(),
@@ -1383,11 +1425,18 @@ fn review(app: &App) -> E<'_> {
         }
         _ => String::new(),
     };
-    let summary = format!(
-        "{mode} · {}{keyboard} · {} · {account} · {source}",
-        w.language.name,
-        w.timezone.replace('_', " ")
-    );
+    let summary = match &w.image {
+        Some(img) => format!(
+            "An exact copy of {} ({}) on every drive: its own accounts, settings and IDs",
+            img.name(),
+            hitch_core::drive::human_bytes(img.size_bytes)
+        ),
+        None => format!(
+            "{mode} · {}{keyboard} · {} · {account} · {source}",
+            w.language.name,
+            w.timezone.replace('_', " ")
+        ),
+    };
 
     let headers = row![
         text("Drive")
@@ -1416,6 +1465,8 @@ fn review(app: &App) -> E<'_> {
         .push(container(headers).padding([10, 16]));
     for (i, d) in w.selected_drives().into_iter().enumerate() {
         let acct = match w.accounts {
+            // An exact copy keeps the image's own.
+            _ if w.image.is_some() => "as in the image".to_string(),
             Accounts::AskOnFirstBoot => "—".to_string(),
             Accounts::SameForAll => w.username.clone(),
             Accounts::PerDrive => w
@@ -1433,9 +1484,13 @@ fn review(app: &App) -> E<'_> {
                     ]
                     .width(Length::FillPortion(3)),
                     text(d.size_human()).size(13).width(Length::FillPortion(1)),
-                    text(w.hostname_for(i + 1).unwrap_or_else(|| "—".into()))
-                        .size(13)
-                        .width(Length::FillPortion(2)),
+                    text(if w.image.is_some() {
+                        "as in the image".to_string()
+                    } else {
+                        w.hostname_for(i + 1).unwrap_or_else(|| "—".into())
+                    })
+                    .size(13)
+                    .width(Length::FillPortion(2)),
                     text(acct).size(13).width(Length::FillPortion(2)),
                 ]
                 .align_y(Alignment::Center),
@@ -1503,7 +1558,14 @@ fn review(app: &App) -> E<'_> {
     let body = column![
         column![
             text(context_line(app)).size(13).font(MEDIUM).color(TEAL),
-            title(format!("Install {name} on {n} {drives_word}"), summary)
+            title(
+                if w.image.is_some() {
+                    format!("Copy {name} to {n} {drives_word}")
+                } else {
+                    format!("Install {name} on {n} {drives_word}")
+                },
+                summary
+            )
         ]
         .spacing(6),
         container(scroll(table)).style(style::panel).max_height(300),
@@ -1708,7 +1770,7 @@ fn done(app: &App) -> E<'_> {
     };
     let w = &app.wizard;
     let n = p.drives.len();
-    let name = w.picked_entry().map(|e| e.name.as_str()).unwrap_or("");
+    let name = w.subject();
     let took_s = p.took().as_secs();
     let mut list = Column::new().spacing(8);
     for (i, d) in p.drives.iter().enumerate() {

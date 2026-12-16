@@ -105,6 +105,8 @@ pub struct Progress {
     pub step_percent: Option<u8>,
     /// True when the builder writes straight to the target drive (no separate image-copy stage).
     pub direct: bool,
+    /// "Copy a disk image": drives are exact copies, done once written (nothing personalized).
+    pub exact: bool,
     pub image_bytes: Option<u64>,
     /// (name, done, total, bytes/s) while the ISO downloads; stays once it is done.
     pub download: Option<(String, u64, u64, u64)>,
@@ -130,6 +132,7 @@ impl Progress {
             step_label: "Starting".into(),
             step_percent: None,
             direct: false,
+            exact: false,
             image_bytes: None,
             download: None,
             drives: drives
@@ -270,8 +273,13 @@ impl Progress {
                         if verified { " and checked" } else { "" }
                     ),
                 );
+                let exact = self.exact;
                 if let Some(d) = self.drive(&target) {
-                    d.state = DriveState::Personalizing;
+                    d.state = if exact {
+                        DriveState::Done
+                    } else {
+                        DriveState::Personalizing
+                    };
                     d.verified = verified;
                 }
             }

@@ -34,6 +34,8 @@ pub struct App {
     pub base_catalog: Catalog,
     pub demo: bool,
     pub drives_error: Option<String>,
+    /// Why the disk image picked on the System screen can't be used.
+    pub image_error: Option<String>,
     /// A drive listing is under way (on Windows one takes seconds): don't start another.
     pub listing: bool,
     pub progress: Option<Progress>,
@@ -73,6 +75,12 @@ pub enum Message {
     WorkChosen(Option<PathBuf>),
     ToggleDrive(hitch_core::DriveId),
     SelectAllUsb,
+    /// "Copy a disk image…" on the System screen.
+    ChooseImage,
+    ImageChosen(Option<PathBuf>),
+    ImageRead(Result<model::DiskImage, String>),
+    /// Back to a system from the catalog.
+    ClearImage,
     /// "Virtual disk…" on the Drives screen: pick where to save one.
     AddVirtualDisk,
     VirtualDiskChosen(Option<PathBuf>),
@@ -145,6 +153,7 @@ impl App {
             wizard: Wizard::new(base_catalog.clone()),
             demo,
             drives_error: None,
+            image_error: None,
             listing: true, // the first listing starts with the app
             progress: None,
             show_log: false,
@@ -321,6 +330,35 @@ impl App {
             }
             Message::ToggleDrive(id) => w.toggle(&id),
             Message::SelectAllUsb => w.select_all_usb(),
+            Message::ChooseImage => {
+                return dialog(
+                    || {
+                        rfd::FileDialog::new()
+                            .set_title("Copy a disk image to drives")
+                            .add_filter(
+                                "Disk images",
+                                &["img", "raw", "vhdx", "vhd", "qcow2", "vmdk"],
+                            )
+                            .pick_file()
+                    },
+                    Message::ImageChosen,
+                );
+            }
+            Message::ImageChosen(None) => {}
+            Message::ImageChosen(Some(p)) => {
+                self.image_error = None;
+                return Task::perform(jobs::inspect_image(p), Message::ImageRead);
+            }
+            Message::ImageRead(Ok(img)) => {
+                self.image_error = None;
+                w.image = Some(img);
+                w.picked = None;
+            }
+            Message::ImageRead(Err(e)) => self.image_error = Some(e),
+            Message::ClearImage => {
+                w.image = None;
+                self.image_error = None;
+            }
             Message::AddVirtualDisk => {
                 return dialog(
                     || {
@@ -543,6 +581,9 @@ impl App {
         if self.wizard.blocker().is_some() {
             return Task::none();
         }
+        if let Some(img) = self.wizard.image.clone() {
+            return self.start_copy(img);
+        }
         let (plan, confs) = match self.wizard.build_plan() {
             Ok(p) => p,
             Err(e) => {
@@ -602,12 +643,46 @@ impl App {
             windows_edition_index: self.wizard.windows_edition,
             windows_hostname: self.wizard.hostname_for(1),
             windows_account,
+            copy_image: None,
         };
         let hostnames = (1..=plan.targets.len())
             .map(|n| self.wizard.hostname_for(n))
             .collect();
         let mut progress = Progress::new(&self.wizard.selected_drives(), hostnames);
         progress.direct = self.wizard.direct_to_drive();
+        self.progress = Some(progress);
+        self.show_log = false;
+        self.wizard.screen = Screen::Progress;
+        Task::run(jobs::run(job), Message::Job)
+    }
+
+    /// "Copy a disk image": every picked drive gets an exact copy of `img`.
+    fn start_copy(&mut self, img: model::DiskImage) -> Task<Message> {
+        let drives = self.wizard.selected_drives();
+        let job = jobs::Job {
+            demo: self.demo,
+            family: hitch_core::catalog::Family::Casper, // unused: nothing is built
+            entry_id: String::new(),
+            iso: None,
+            download: None,
+            work: self.work.clone(),
+            targets: drives
+                .iter()
+                .map(|d| (d.id.0.clone(), String::new()))
+                .collect(),
+            language: self.wizard.language,
+            keyboard: self.wizard.keyboard().layouts,
+            direct_to_drive: false,
+            boot_label: None,
+            this_pc: false,
+            windows_edition_index: None,
+            windows_hostname: None,
+            windows_account: None,
+            copy_image: Some((img.path.clone(), img.format)),
+        };
+        let mut progress = Progress::new(&drives, vec![None; drives.len()]);
+        progress.exact = true;
+        progress.image_bytes = Some(img.size_bytes);
         self.progress = Some(progress);
         self.show_log = false;
         self.wizard.screen = Screen::Progress;

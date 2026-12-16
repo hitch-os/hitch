@@ -50,6 +50,9 @@ pub struct Job {
     pub windows_hostname: Option<String>,
     /// Optional preset account for Windows To Go (when None, Windows OOBE runs on first boot).
     pub windows_account: Option<WindowsAccount>,
+    /// "Copy a disk image": (path, qemu-img format). Every target gets an exact copy; nothing
+    /// is built.
+    pub copy_image: Option<(PathBuf, &'static str)>,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -139,6 +142,9 @@ fn builder_subcommand(family: Family) -> Option<&'static str> {
 }
 
 async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String> {
+    if let Some((path, format)) = &job.copy_image {
+        return copy_image_job(job, path, format, tx).await;
+    }
     if builder_subcommand(job.family).is_none() {
         return Err(
             "Hitch can build Ubuntu, Linux Mint, Zorin OS, Pop!_OS, Debian, Kali Linux and Fedora so far."
@@ -470,6 +476,217 @@ async fn write_all(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> Res
     }
 }
 
+/// "Copy a disk image": virtual disk targets are converted straight from the image; drives get
+/// a raw copy (the image itself when it is raw, else one made in the work folder), written
+/// exactly as it is.
+async fn copy_image_job(
+    job: &Job,
+    image: &Path,
+    format: &'static str,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(&job.work).map_err(|e| format!("{}: {e}", job.work.display()))?;
+    let (virt, real): (Vec<_>, Vec<_>) = job
+        .targets
+        .iter()
+        .cloned()
+        .partition(|(t, _)| t.starts_with(hitch_core::drive::VIRTUAL_PREFIX));
+    let steps = u32::from(!real.is_empty() && format != "raw") + u32::from(!virt.is_empty());
+    let mut step = 0;
+    let mut failed = 0;
+    if !virt.is_empty() {
+        step += 1;
+        let _ = tx
+            .send(Event::Build(BuildEvent::Step {
+                index: step,
+                total: steps,
+                label: "Saving the virtual disks".into(),
+            }))
+            .await;
+    }
+    for (target, _) in &virt {
+        let out = PathBuf::from(target.trim_start_matches(hitch_core::drive::VIRTUAL_PREFIX));
+        let to = hitch_core::drive::virtual_format(&out.display().to_string()).unwrap_or("raw");
+        let len = std::fs::metadata(image).map(|m| m.len()).unwrap_or(0);
+        let _ = tx
+            .send(Event::Helper(HelperEvent::Started {
+                target: target.clone(),
+                total_bytes: len,
+            }))
+            .await;
+        match qemu_img_convert(image, format, &out, to, None, tx).await {
+            Ok(()) => {
+                let _ = tx
+                    .send(Event::Helper(HelperEvent::Finished {
+                        target: target.clone(),
+                        verified: false,
+                    }))
+                    .await;
+            }
+            Err(message) => {
+                failed += 1;
+                let _ = tx
+                    .send(Event::Helper(HelperEvent::Error {
+                        target: Some(target.clone()),
+                        message,
+                    }))
+                    .await;
+            }
+        }
+    }
+    let mut drives = Ok(());
+    if !real.is_empty() {
+        let raw = if format == "raw" {
+            image.to_path_buf()
+        } else {
+            step += 1;
+            let _ = tx
+                .send(Event::Build(BuildEvent::Step {
+                    index: step,
+                    total: steps,
+                    label: format!("Reading the {} image", format.to_ascii_uppercase()),
+                }))
+                .await;
+            let raw = job.work.join("copy.img");
+            qemu_img_convert(image, format, &raw, "raw", Some(step), tx).await?;
+            raw
+        };
+        drives = write_drives(job, &raw, &real, tx).await;
+        if raw != image {
+            let _ = std::fs::remove_file(&raw);
+        }
+    }
+    match (drives, failed) {
+        (Err(e), _) => Err(e),
+        (Ok(()), 0) => Ok(()),
+        (Ok(()), n) => Err(format!(
+            "{n} of {} virtual disks could not be saved",
+            virt.len()
+        )),
+    }
+}
+
+/// `qemu-img convert` from `src` (format `from`) to `dst` (format `to`); with `step`, its
+/// progress (`-p`) is shown as that build step's.
+async fn qemu_img_convert(
+    src: &Path,
+    from: &str,
+    dst: &Path,
+    to: &str,
+    step: Option<u32>,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<(), String> {
+    use tokio::io::AsyncReadExt;
+    if src == dst {
+        return Err(format!("{} is the image itself", dst.display()));
+    }
+    let mut cmd = tokio::process::Command::new(qemu_img());
+    cmd.args(["convert", "-p", "-f", from, "-O", to]);
+    if to == "vhdx" || to == "vpc" {
+        cmd.args(["-o", "subformat=dynamic"]);
+    }
+    cmd.arg(src)
+        .arg(dst)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    no_window(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "qemu-img is needed for this format. Install it (Debian/Ubuntu: qemu-utils, Fedora: qemu-img, Arch: qemu-img), or use a raw .img".to_string()
+        } else {
+            format!("running qemu-img: {e}")
+        }
+    })?;
+    // `-p` prints "    (12.34/100%)" lines ended by carriage returns.
+    let mut out = child.stdout.take().expect("piped");
+    let mut buf = [0u8; 512];
+    let mut line = String::new();
+    let mut last = None;
+    loop {
+        let n = out.read(&mut buf).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            break;
+        }
+        for c in String::from_utf8_lossy(&buf[..n]).chars() {
+            if c != '\r' && c != '\n' {
+                line.push(c);
+                continue;
+            }
+            let pct = line
+                .trim()
+                .trim_start_matches('(')
+                .split('/')
+                .next()
+                .and_then(|p| p.trim().parse::<f32>().ok());
+            line.clear();
+            if let (Some(_), Some(p)) = (step, pct) {
+                let p = p.clamp(0.0, 100.0) as u8;
+                if last != Some(p) {
+                    last = Some(p);
+                    let _ = tx
+                        .send(Event::Build(BuildEvent::Progress { percent: p }))
+                        .await;
+                }
+            }
+        }
+    }
+    let o = child.wait_with_output().await.map_err(|e| e.to_string())?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        let _ = std::fs::remove_file(dst);
+        Err(format!(
+            "qemu-img could not write {}: {}",
+            dst.display(),
+            String::from_utf8_lossy(&o.stderr).trim()
+        ))
+    }
+}
+
+/// The disk size inside an image (`virtual-size`), and `qemu-img`'s name for its format,
+/// from the file's extension. Raw files need no `qemu-img`.
+pub async fn inspect_image(path: PathBuf) -> Result<crate::model::DiskImage, String> {
+    let format = hitch_core::drive::virtual_format(&path.display().to_string())
+        .ok_or("Hitch copies .img, .raw, .vhdx, .vhd, .qcow2 and .vmdk images.")?;
+    let size_bytes = if format == "raw" {
+        std::fs::metadata(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .len()
+    } else {
+        let mut cmd = tokio::process::Command::new(qemu_img());
+        cmd.args(["info", "--output=json", "-f", format]).arg(&path);
+        no_window(&mut cmd);
+        let o = cmd.output().await.map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                "qemu-img is needed to read this format. Install it (Debian/Ubuntu: qemu-utils, Fedora: qemu-img, Arch: qemu-img), or use a raw .img".to_string()
+            } else {
+                format!("running qemu-img: {e}")
+            }
+        })?;
+        if !o.status.success() {
+            return Err(format!(
+                "{} is not a {} image Hitch can read: {}",
+                path.display(),
+                format.to_ascii_uppercase(),
+                String::from_utf8_lossy(&o.stderr).trim()
+            ));
+        }
+        let v: serde_json::Value =
+            serde_json::from_slice(&o.stdout).map_err(|e| format!("qemu-img info: {e}"))?;
+        v["virtual-size"]
+            .as_u64()
+            .ok_or("qemu-img did not say how big the disk is")?
+    };
+    if size_bytes == 0 {
+        return Err(format!("{} is empty", path.display()));
+    }
+    Ok(crate::model::DiskImage {
+        path,
+        format,
+        size_bytes,
+    })
+}
+
 /// `qemu-img` next to the app (Windows releases bundle it with QEMU), else on the PATH.
 fn qemu_img() -> PathBuf {
     let exe = format!("qemu-img{}", std::env::consts::EXE_SUFFIX);
@@ -651,14 +868,19 @@ async fn write_drives(
         image.display().to_string(),
         "--verify".into(),
     ];
-    if let Some(label) = &job.boot_label {
+    let exact = job.copy_image.is_some();
+    if exact {
+        write.push("--exact".into());
+    } else if let Some(label) = &job.boot_label {
         write.extend(["--boot-label".into(), label.clone()]);
     }
     for (i, (target, conf)) in targets.iter().enumerate() {
-        let path = job.work.join(format!("firstboot-{}.conf", i + 1));
-        write_private(&path, conf)?;
         write.extend(["--target".into(), target.clone()]);
-        write.extend(["--firstboot".into(), format!("{target}={}", path.display())]);
+        if !exact {
+            let path = job.work.join(format!("firstboot-{}.conf", i + 1));
+            write_private(&path, conf)?;
+            write.extend(["--firstboot".into(), format!("{target}={}", path.display())]);
+        }
     }
     #[cfg(windows)]
     let r = run_elevated_helper(&write, &job.work, tx).await;
@@ -1410,6 +1632,21 @@ mod tests {
         assert_eq!(age_words(5 * 3600), "5 hours ago");
         assert_eq!(age_words(90_000), "yesterday");
         assert_eq!(age_words(3 * 86400), "3 days ago");
+    }
+
+    #[tokio::test]
+    async fn a_raw_image_is_read_without_qemu_img() {
+        let dir = std::env::temp_dir().join(format!("hitch-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("disk.img");
+        std::fs::File::create(&p).unwrap().set_len(3 << 20).unwrap();
+        let img = inspect_image(p.clone()).await.unwrap();
+        assert_eq!((img.format, img.size_bytes), ("raw", 3 << 20));
+        let empty = dir.join("empty.raw");
+        std::fs::File::create(&empty).unwrap();
+        assert!(inspect_image(empty).await.is_err());
+        assert!(inspect_image(dir.join("x.iso")).await.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `cargo test -p hitch-gui -- --ignored`: every catalog download resolves against the

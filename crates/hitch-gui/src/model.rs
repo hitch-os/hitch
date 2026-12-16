@@ -123,13 +123,36 @@ pub struct Wizard {
     pub keyboard: Option<hitch_core::lang::Keyboard>,
     /// The drives' time zone (this PC's by default).
     pub timezone: &'static str,
+    /// "Copy a disk image": an existing image copied as it is to every drive, in place of a
+    /// system from the catalog.
+    pub image: Option<DiskImage>,
 }
 
-/// A password that is easy to read out and type: three groups of four, e.g. `kvb7-m2qa-x9rt`.
+/// A disk image to copy (`.img`/`.raw`, `.vhdx`, `.vhd`, `.qcow2`, `.vmdk`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskImage {
+    pub path: PathBuf,
+    /// `qemu-img`'s name for the format (`raw` needs no conversion).
+    pub format: &'static str,
+    /// The size of the disk it holds (for raw files, the file's length).
+    pub size_bytes: u64,
+}
+
+impl DiskImage {
+    pub fn name(&self) -> String {
+        self.path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
 /// How big a virtual disk looks to the system inside it. Dynamic formats only take the space
 /// that is used.
 pub const VIRTUAL_DISK_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
+/// A password that is easy to read out and type: three groups of four, e.g. `kvb7-m2qa-x9rt`.
 /// No look-alikes (0/o, 1/l/i).
 pub fn generate_password() -> String {
     const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
@@ -238,6 +261,7 @@ impl Wizard {
             show_passwords: false,
             language: hitch_core::lang::LANGUAGES[0],
             timezone: "UTC",
+            image: None,
             keyboard: None,
         }
     }
@@ -338,6 +362,17 @@ impl Wizard {
         }
     }
 
+    /// What goes on the drives, in words: the image's file name, else the system's name.
+    pub fn subject(&self) -> String {
+        match &self.image {
+            Some(img) => img.name(),
+            None => self
+                .picked_entry()
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+        }
+    }
+
     pub fn picked_entry(&self) -> Option<&CatalogEntry> {
         self.picked.as_deref().and_then(|id| self.catalog.get(id))
     }
@@ -368,6 +403,7 @@ impl Wizard {
     pub fn pick(&mut self, id: &str) {
         if self.catalog.get(id).is_some() {
             self.picked = Some(id.to_string());
+            self.image = None;
             // Windows To Go, and systems without a download source, need the user's ISO.
             if !self.can_download() && self.source == Source::Download {
                 self.source = Source::Iso(None);
@@ -551,6 +587,9 @@ impl Wizard {
     pub fn blocker(&self) -> Option<String> {
         match self.screen {
             Screen::System => {
+                if self.image.is_some() {
+                    return None;
+                }
                 if self.picked.is_none() {
                     return Some("Pick a system first.".into());
                 }
@@ -559,10 +598,32 @@ impl Wizard {
                 }
                 None
             }
-            Screen::Drives => self
-                .selected
-                .is_empty()
-                .then(|| "Pick at least one drive.".into()),
+            Screen::Drives => {
+                if self.selected.is_empty() {
+                    return Some("Pick at least one drive.".into());
+                }
+                let img = self.image.as_ref()?;
+                if let Some(d) = self
+                    .selected_drives()
+                    .into_iter()
+                    .find(|d| !d.is_virtual() && d.size_bytes < img.size_bytes)
+                {
+                    return Some(format!(
+                        "{} is smaller than the image ({}).",
+                        d.model.trim(),
+                        hitch_core::drive::human_bytes(img.size_bytes)
+                    ));
+                }
+                // The Options screen, which checks the work folder, is skipped for an image.
+                match (self.work_needed(), self.work_free) {
+                    (Some(need), Some(free)) if free < need => Some(format!(
+                        "The work folder needs about {} free; it has {}.",
+                        hitch_core::drive::human_bytes(need),
+                        hitch_core::drive::human_bytes(free)
+                    )),
+                    _ => None,
+                }
+            }
             Screen::Options => self.options_blocker(),
             Screen::Review => {
                 if !self.backed_up {
@@ -609,7 +670,7 @@ impl Wizard {
     /// Supported for single-drive Windows To Go on Windows, and for single-drive installs
     /// (Windows To Go and native Linux builders) on Linux.
     pub fn can_direct_to_drive(&self) -> bool {
-        if self.selected.len() > 1 || self.any_virtual() {
+        if self.selected.len() > 1 || self.any_virtual() || self.image.is_some() {
             return false;
         }
         let Some(e) = self.picked_entry() else {
@@ -630,6 +691,10 @@ impl Wizard {
     /// Space the work folder needs: the ISO when downloading, plus the built image.
     pub fn work_needed(&self) -> Option<u64> {
         const GB: u64 = 1_000_000_000;
+        // A raw image is written as it is; others are made raw in the work folder first.
+        if let Some(img) = &self.image {
+            return (img.format != "raw").then_some(img.size_bytes);
+        }
         let e = self.picked_entry()?;
         let iso = if self.source == Source::Download
             && !matches!(e.family, Family::Atomic | Family::NixOs)
@@ -687,6 +752,8 @@ impl Wizard {
         }
         self.screen = match self.screen {
             Screen::System => Screen::Drives,
+            // An exact copy keeps the image's own accounts and settings: no options.
+            Screen::Drives if self.image.is_some() => Screen::Review,
             Screen::Drives => Screen::Options,
             Screen::Options => Screen::Review,
             Screen::Review => Screen::Progress,
@@ -698,6 +765,7 @@ impl Wizard {
         self.screen = match self.screen {
             Screen::Drives => Screen::System,
             Screen::Options => Screen::Drives,
+            Screen::Review if self.image.is_some() => Screen::Drives,
             Screen::Review => Screen::Options,
             s => s,
         };
@@ -818,6 +886,41 @@ pub(crate) mod tests {
             drive("/dev/nvme0n1", 1000, Bus::Nvme, true),
         ]);
         w
+    }
+
+    #[test]
+    fn a_disk_image_is_copied_as_it_is_without_options() {
+        let mut w = wizard();
+        w.pick("ubuntu-desktop@24.04");
+        w.image = Some(DiskImage {
+            path: "/vm/lab.qcow2".into(),
+            format: "qcow2",
+            size_bytes: 100 * 1_000_000_000,
+        });
+        assert_eq!(w.subject(), "lab.qcow2");
+        assert_eq!(w.blocker(), None, "an image needs no system");
+        w.next();
+        assert_eq!(w.screen, Screen::Drives);
+        // The 64 GB drive is smaller than the 100 GB image; the 128 GB one is not.
+        w.toggle(&DriveId("/dev/sdb".into()));
+        assert!(w.blocker().unwrap().contains("smaller than the image"));
+        w.toggle(&DriveId("/dev/sdb".into()));
+        w.toggle(&DriveId("/dev/sdc".into()));
+        assert_eq!(w.blocker(), None);
+        assert!(!w.can_direct_to_drive());
+        // A qcow2 is made raw in the work folder first.
+        assert_eq!(w.work_needed(), Some(100 * 1_000_000_000));
+        w.work_free = Some(10 * 1_000_000_000);
+        assert!(w.blocker().unwrap().contains("work folder"));
+        w.work_free = None;
+        // No Options screen: accounts and settings are the image's own.
+        w.next();
+        assert_eq!(w.screen, Screen::Review);
+        w.back();
+        assert_eq!(w.screen, Screen::Drives);
+        // Picking a system again leaves the image.
+        w.pick("ubuntu-desktop@24.04");
+        assert!(w.image.is_none());
     }
 
     #[test]

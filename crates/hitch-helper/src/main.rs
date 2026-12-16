@@ -6,7 +6,9 @@
 //!                [--firstboot /dev/sdb=lab-1.conf ...]
 //!   hitch-helper personalize --image-file os.img [--firstboot lab-1.conf]
 //!
-//! Every written drive gets its own GPT GUIDs, and its firstboot.conf if one is given.
+//! Every written drive gets its own GPT GUIDs, and its firstboot.conf if one is given;
+//! with `--exact` it stays a byte-for-byte copy of the image (copying a disk image someone
+//! already uses: it may name its own partition IDs).
 //!
 //! Linux: run elevated for now (e.g. via pkexec). Windows: run elevated (the app starts it
 //! through the UAC prompt and follows `--events FILE`, since an elevated process's output
@@ -67,6 +69,9 @@ enum Cmd {
         /// Optional UEFI firmware boot-menu label ("This PC only" mode).
         #[arg(long)]
         boot_label: Option<String>,
+        /// An exact copy: no new GUIDs, no firstboot.conf.
+        #[arg(long, conflicts_with_all = ["firstboot", "boot_label"])]
+        exact: bool,
     },
     /// Do the after-write steps (new GUIDs, firstboot.conf) on an image file or a directly-written
     /// drive target.
@@ -136,6 +141,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             verify,
             firstboot,
             boot_label,
+            exact,
         } => {
             #[cfg(target_os = "linux")]
             if !linux::is_root()
@@ -181,6 +187,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                                 verify,
                                 confs.get(&d.id.0),
                                 boot_label.as_deref(),
+                                exact,
                             ) {
                                 failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 emit(HelperEvent::Error {
@@ -257,6 +264,7 @@ fn write_one(
     verify: bool,
     conf: Option<&FirstbootConf>,
     boot_label: Option<&str>,
+    exact: bool,
 ) -> Result<()> {
     let p = {
         #[cfg(target_os = "linux")]
@@ -276,15 +284,23 @@ fn write_one(
             let dev = write::write_image(image, path, verify, &mut emit)?;
             (prepared, dev)
         };
-        let len = disk_len(&dev)?;
-        // Whole sectors only: raw disks on Windows take nothing else.
-        let mut io = sectors::SectorIo::new(dev, len);
-        let p = personalize::personalize(&mut io, conf)
-            .with_context(|| format!("personalizing {}", d.id.0))?;
-        io.into_inner().sync_all()?;
-        p
+        if exact {
+            dev.sync_all()?;
+            None
+        } else {
+            let len = disk_len(&dev)?;
+            // Whole sectors only: raw disks on Windows take nothing else.
+            let mut io = sectors::SectorIo::new(dev, len);
+            let p = personalize::personalize(&mut io, conf)
+                .with_context(|| format!("personalizing {}", d.id.0))?;
+            io.into_inner().sync_all()?;
+            Some(p)
+        }
     }; // the device is closed and the volumes unlocked here
     reread_partitions(d);
+    let Some(p) = p else {
+        return Ok(()); // an exact copy: Finished (from the write) was its last word
+    };
     if let Some(label) = boot_label {
         register_uefi_boot_entry(d, label);
     }
