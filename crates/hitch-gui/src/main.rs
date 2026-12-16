@@ -274,6 +274,9 @@ impl App {
                 if w.screen == Screen::System && is_iso(&p) =>
             {
                 let iso_path = p.clone();
+                // An ISO means installing a system, not copying an image.
+                w.image = None;
+                self.image_error = None;
                 w.use_iso(p);
                 w.windows_editions.clear();
                 w.windows_edition = None;
@@ -291,6 +294,22 @@ impl App {
                         Message::WindowsEditions,
                     );
                 }
+            }
+            // A disk image dropped on the System screen: copy it as it is.
+            Message::FileDropped(p)
+                if w.screen == Screen::System
+                    && hitch_core::drive::virtual_format(&p.display().to_string()).is_some() =>
+            {
+                self.image_error = None;
+                return Task::perform(jobs::inspect_image(p), Message::ImageRead);
+            }
+            Message::FileDropped(p) if w.screen == Screen::System => {
+                self.image_error = Some(format!(
+                    "{} is not an ISO or a disk image (.img, .raw, .vhdx, .vhd, .qcow2, .vmdk).",
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                ));
             }
             Message::IsoChosen(_) | Message::FileDropped(_) => {}
             Message::WindowsEditions(editions) => {

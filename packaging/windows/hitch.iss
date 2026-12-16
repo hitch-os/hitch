@@ -48,8 +48,8 @@ Name: "{autoprograms}\Hitch"; Filename: "{app}\hitch-os.exe"
 Name: "{autodesktop}\Hitch"; Filename: "{app}\hitch-os.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\hitch-os.exe"; Description: "{cm:LaunchProgram,Hitch}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\hitch-os.exe"; Flags: nowait skipifnotsilent; Check: ShouldRelaunch
+Filename: "{app}\hitch-os.exe"; Description: "{cm:LaunchProgram,Hitch}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\hitch-os.exe"; Flags: nowait skipifnotsilent runasoriginaluser; Check: ShouldRelaunch
 
 [Code]
 function ShouldRelaunch: Boolean;

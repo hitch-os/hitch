@@ -596,7 +596,7 @@ fn system(app: &App) -> E<'_> {
     // Narrow: no drop box (the heading says an ISO can be dropped anywhere).
     if !app.narrow {
         source_row = source_row.push(
-            container(text("Or drop an ISO here — Hitch will recognise it").size(13))
+            container(text("Or drop an ISO or disk image here").size(13))
                 .padding([10, 14])
                 .width(Length::Fill)
                 .style(style::dashed),
