@@ -167,7 +167,7 @@ fn run() -> anyhow::Result<()> {
                                 return Ok(());
                             }
                             Err(e) => {
-                                linux::log_line(&format!("create_account failed: {e:#}"));
+                                linux::note(&format!("create_account failed: {e:#}"));
                                 state.error =
                                     Some("Could not create the account; please try again.".into());
                                 action = Action::Redraw;
