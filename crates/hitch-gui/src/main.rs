@@ -77,6 +77,10 @@ pub enum Message {
     WorkChosen(Option<PathBuf>),
     ToggleDrive(hitch_core::DriveId),
     SelectAllUsb,
+    /// Look for the build tools again (after installing them).
+    RecheckTools,
+    /// Put text on the clipboard.
+    CopyText(String),
     /// "Get ready for offline use" (Windows).
     PrepareOffline,
     OfflinePrepared(Result<PathBuf, String>),
@@ -197,6 +201,12 @@ impl App {
             update_prefs: update_prefs.clone(),
             update_state: update::State::Idle,
         };
+        if !demo {
+            app.wizard.tools_found = find_tools();
+            app.wizard.package_manager = std::fs::read_to_string("/etc/os-release")
+                .ok()
+                .and_then(|t| hitch_core::tools::PackageManager::from_os_release(&t));
+        }
         let first = if app.shots.is_some() {
             Task::done(Message::Shot(0))
         } else {
@@ -381,6 +391,12 @@ impl App {
             }
             Message::ToggleDrive(id) => w.toggle(&id),
             Message::SelectAllUsb => w.select_all_usb(),
+            Message::RecheckTools => {
+                if !self.demo {
+                    w.tools_found = find_tools();
+                }
+            }
+            Message::CopyText(t) => return iced::clipboard::write(t),
             Message::PrepareOffline => {
                 if !matches!(self.offline, Offline::Preparing) && !self.demo {
                     self.offline = Offline::Preparing;
@@ -516,6 +532,10 @@ impl App {
             Message::BackedUp(b) => w.backed_up = b,
             Message::InternalConfirm(s) => w.internal_confirm = s,
             Message::Next => {
+                // Tools installed meanwhile count.
+                if !self.demo {
+                    w.tools_found = find_tools();
+                }
                 w.next();
                 if w.screen == Screen::Options {
                     return work_free(self.work.clone());
@@ -797,6 +817,26 @@ pub enum Offline {
     Preparing,
     Ready,
     Failed(String),
+}
+
+/// Linux: which of the build tools this PC has, on the PATH or in the system folders.
+fn find_tools() -> Option<std::collections::BTreeSet<String>> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    dirs.extend(hitch_core::tools::SBIN.iter().map(PathBuf::from));
+    let mut found = std::collections::BTreeSet::new();
+    for t in hitch_core::tools::ALL {
+        for c in std::iter::once(&t.command).chain(t.alternatives) {
+            if dirs.iter().any(|d| d.join(c).is_file()) {
+                found.insert(c.to_string());
+            }
+        }
+    }
+    Some(found)
 }
 
 fn dialog<T: Send + 'static>(

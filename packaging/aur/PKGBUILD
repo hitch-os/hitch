@@ -6,7 +6,7 @@ pkgrel=1
 pkgdesc="Install full, persistent Linux systems and Windows To Go onto USB or secondary drives"
 arch=('x86_64')
 url="https://hitch-os.github.io"
-license=('GPL-3.0-or-later')
+license=('Apache-2.0')
 depends=('udisks2' 'polkit' 'gptfdisk' 'dosfstools' 'e2fsprogs' 'squashfs-tools' 'erofs-utils' 'zstd')
 optdepends=(
     'podman: build Fedora Atomic, Bazzite, and NixOS drives'

@@ -8,7 +8,7 @@ PublisherUrl: https://hitch-os.github.io
 PublisherSupportUrl: https://github.com/hitch-os/hitch/issues
 PackageName: Hitch
 PackageUrl: https://hitch-os.github.io
-License: GPL-3.0-or-later
+License: Apache-2.0
 LicenseUrl: https://github.com/hitch-os/hitch/blob/main/LICENSE
 ShortDescription: Install full, persistent Linux systems and Windows To Go onto USB or secondary drives.
 Description: >-

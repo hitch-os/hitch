@@ -13,6 +13,7 @@ pub mod lang;
 pub mod plan;
 pub mod protocol;
 pub mod releases;
+pub mod tools;
 pub mod tz;
 pub mod wim;
 

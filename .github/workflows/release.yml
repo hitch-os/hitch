@@ -551,7 +551,7 @@ jobs:
           packager = Hitch OS <https://github.com/hitch-os/hitch>
           size = ${isize}
           arch = x86_64
-          license = GPL-3.0-or-later
+          license = Apache-2.0
           depend = udisks2
           depend = polkit
           depend = gptfdisk
@@ -607,7 +607,7 @@ jobs:
           https://hitch-os.github.io
 
           %LICENSE%
-          GPL-3.0-or-later
+          Apache-2.0
 
           %ARCH%
           x86_64

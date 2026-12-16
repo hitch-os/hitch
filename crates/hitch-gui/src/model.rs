@@ -107,6 +107,11 @@ pub struct Wizard {
     pub backed_up: bool,
     /// Typed model name confirming an internal drive on the Review screen.
     pub internal_confirm: String,
+    /// Linux: the build tools found on this PC (see `hitch_core::tools`); `None` skips the
+    /// check (Windows builds bring theirs; the demo).
+    pub tools_found: Option<std::collections::BTreeSet<String>>,
+    /// This PC's package manager, for the install command.
+    pub package_manager: Option<hitch_core::tools::PackageManager>,
     /// Free bytes in the work folder, once known.
     pub work_free: Option<u64>,
     /// Write straight to the target drive without a temporary image (when supported).
@@ -254,6 +259,8 @@ impl Wizard {
             hostname_base: String::new(),
             backed_up: false,
             internal_confirm: String::new(),
+            tools_found: None,
+            package_manager: None,
             work_free: None,
             direct_to_drive: true,
             windows_editions: Vec::new(),
@@ -626,7 +633,17 @@ impl Wizard {
             }
             Screen::Options => self.options_blocker(),
             Screen::Review => {
-                if !self.backed_up {
+                let missing = self.missing_tools();
+                if !missing.is_empty() {
+                    let names: Vec<String> = missing
+                        .iter()
+                        .map(|t| format!("{} ({})", t.command, t.purpose))
+                        .collect();
+                    Some(format!(
+                        "This PC is missing tools the build needs: {}.",
+                        names.join(", ")
+                    ))
+                } else if !self.backed_up {
                     Some("Confirm that you've backed up these drives.".into())
                 } else if let Some(t) = self.internal_confirm_target()
                     && !self.internal_confirm.trim().eq_ignore_ascii_case(&t)
@@ -640,6 +657,38 @@ impl Wizard {
             }
             Screen::Progress | Screen::Done => None,
         }
+    }
+
+    /// Tools this build needs that this PC lacks.
+    pub fn missing_tools(&self) -> Vec<&'static hitch_core::tools::Tool> {
+        use hitch_core::tools;
+        let Some(found) = &self.tools_found else {
+            return Vec::new();
+        };
+        let mut needed = match (&self.image, self.picked_entry()) {
+            (Some(_), _) => Vec::new(),
+            (None, Some(e)) => tools::for_family(e.family),
+            (None, None) => Vec::new(),
+        };
+        let converts = self.image.as_ref().is_some_and(|i| i.format != "raw")
+            || self.selected_drives().iter().any(|d| {
+                d.is_virtual()
+                    && hitch_core::drive::virtual_format(
+                        d.id.0.trim_start_matches(hitch_core::drive::VIRTUAL_PREFIX),
+                    ) != Some("raw")
+            });
+        if converts {
+            needed.push(&tools::QEMU_IMG);
+        }
+        tools::missing(&needed, |c| found.contains(c))
+    }
+
+    /// The command that installs what [`Self::missing_tools`] lists, when the distro is known.
+    pub fn install_command(&self) -> Option<String> {
+        let missing = self.missing_tools();
+        (!missing.is_empty())
+            .then(|| self.package_manager.map(|pm| pm.install_command(&missing)))
+            .flatten()
     }
 
     /// Name the user must type on the Review screen when any selected drive is internal.
@@ -661,6 +710,7 @@ impl Wizard {
     /// True when every Review confirmation (backup checkbox + typed internal drive name) is met.
     pub fn review_ready(&self) -> bool {
         self.backed_up
+            && self.missing_tools().is_empty()
             && self
                 .internal_confirm_target()
                 .is_none_or(|t| self.internal_confirm.trim().eq_ignore_ascii_case(&t))
@@ -887,6 +937,44 @@ pub(crate) mod tests {
             drive("/dev/nvme0n1", 1000, Bus::Nvme, true),
         ]);
         w
+    }
+
+    /// Windows To Go on CachyOS without wimlib and ntfs-3g (as one tester had it): the Review
+    /// screen says what is missing and how to install it, and lets the build go once found.
+    #[test]
+    fn missing_build_tools_block_the_build_and_say_how_to_get_them() {
+        use hitch_core::tools::PackageManager;
+        let mut w = wizard();
+        w.pick("windows-to-go");
+        assert!(w.picked_entry().is_some(), "the catalog has Windows To Go");
+        w.toggle(&DriveId("/dev/sdc".into()));
+        w.backed_up = true;
+        w.screen = Screen::Review;
+        w.tools_found = Some(["sgdisk", "mkfs.vfat"].map(String::from).into());
+        w.package_manager = PackageManager::from_os_release("ID=cachyos\nID_LIKE=arch\n");
+        let b = w.blocker().unwrap();
+        assert!(b.contains("wimlib-imagex") && b.contains("ntfs-3g"), "{b}");
+        assert!(!w.review_ready(), "Erase and install stays off");
+        assert_eq!(
+            w.install_command().as_deref(),
+            Some("sudo pacman -S --needed wimlib ntfs-3g")
+        );
+        w.tools_found = Some(
+            [
+                "sgdisk",
+                "mkfs.vfat",
+                "wimlib-imagex",
+                "mkfs.ntfs",
+                "ntfs-3g",
+            ]
+            .map(String::from)
+            .into(),
+        );
+        assert_eq!(w.blocker(), None);
+        assert!(w.review_ready());
+        // No check where the builds bring their own tools.
+        w.tools_found = None;
+        assert!(w.missing_tools().is_empty());
     }
 
     #[test]

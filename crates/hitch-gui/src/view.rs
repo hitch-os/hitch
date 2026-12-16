@@ -1563,6 +1563,54 @@ fn review(app: &App) -> E<'_> {
     {
         notes = notes.push(text(e.secure_boot.badge()).size(13).color(MUTED));
     }
+    let missing = w.missing_tools();
+    if !missing.is_empty() {
+        let mut panel = Column::new().spacing(8).push(
+            text("This PC needs a few more tools for this build")
+                .size(14)
+                .font(SEMIBOLD)
+                .color(style::DANGER),
+        );
+        for t in &missing {
+            panel = panel.push(text(format!("{} — for {}", t.command, t.purpose)).size(13));
+        }
+        let mut actions = Row::new().spacing(10).align_y(Alignment::Center);
+        match w.install_command() {
+            Some(cmd) => {
+                panel = panel.push(text("Install them in a terminal:").size(13).color(MUTED));
+                actions = actions
+                    .push(
+                        container(text(cmd.clone()).size(13).font(iced::Font::MONOSPACE))
+                            .padding([8, 12])
+                            .style(style::dashed),
+                    )
+                    .push(
+                        button(text("Copy").size(13).font(MEDIUM))
+                            .padding([8, 14])
+                            .style(style::secondary)
+                            .on_press(Message::CopyText(cmd)),
+                    );
+            }
+            None => {
+                panel = panel.push(
+                    text("Install them with your distro's package manager.")
+                        .size(13)
+                        .color(MUTED),
+                );
+            }
+        }
+        actions = actions.push(
+            button(text("Check again").size(13).font(MEDIUM))
+                .padding([8, 14])
+                .style(style::secondary)
+                .on_press(Message::RecheckTools),
+        );
+        notes = notes.push(
+            container(panel.push(actions))
+                .padding([12, 16])
+                .style(style::panel),
+        );
+    }
     if let Some(target) = w.internal_confirm_target() {
         notes = notes.push(
             container(
