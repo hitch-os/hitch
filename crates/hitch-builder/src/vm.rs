@@ -25,11 +25,15 @@ use std::time::{Duration, Instant};
 pub const SERIAL_CONFIG: &str = "hitch-config";
 pub const SERIAL_ISO: &str = "hitch-iso";
 pub const SERIAL_OUT: &str = "hitch-out";
+pub const SERIAL_SCRATCH: &str = "hitch-scratch";
 
 /// The output disk's size: sparse, so it costs only what the image uses.
 pub const OUT_DISK_BYTES: u64 = 256 << 30;
-/// Room for the guest builder and the local package repository (`apk/`).
-const CONFIG_DISK_BYTES: u64 = 256 << 20;
+/// Room for the guest builder and the local package repository (`apk/`, podman included).
+const CONFIG_DISK_BYTES: u64 = 512 << 20;
+/// The scratch disk for builders that run a container (podman's images, the work folder):
+/// sparse, removed after the build.
+pub const SCRATCH_DISK_BYTES: u64 = 256 << 30;
 /// The config disk's folder holding the local package repository.
 const APK_REPO_DIR: &str = "apk";
 /// The line the guest ends with.
@@ -49,7 +53,8 @@ pub struct VmBuild {
     pub alpine_branch: String,
     /// The Linux (static) `hitch-build` to run inside.
     pub guest: PathBuf,
-    pub iso: PathBuf,
+    /// The distro's ISO; none for builders that pull an image (`atomic`, `nixos`).
+    pub iso: Option<PathBuf>,
     pub out: PathBuf,
     /// For the config disk and logs.
     pub work: PathBuf,
@@ -122,8 +127,13 @@ pub fn qemu_args(b: &VmBuild, config_disk: &Path, console: &Path, events: &Path)
         ]
     };
     a.extend(disk(config_disk, "config", SERIAL_CONFIG, false));
-    a.extend(disk(&b.iso, "iso", SERIAL_ISO, true));
+    if let Some(iso) = &b.iso {
+        a.extend(disk(iso, "iso", SERIAL_ISO, true));
+    }
     a.extend(disk(&b.out, "out", SERIAL_OUT, false));
+    if hitch_core::alpine::uses_containers(&b.builder) {
+        a.extend(disk(&scratch_disk(b), "scratch", SERIAL_SCRATCH, false));
+    }
     // Network for Alpine's package repositories only.
     a.extend([
         "-netdev".into(),
@@ -273,7 +283,11 @@ pub fn write_config_disk(b: &VmBuild, path: &Path) -> Result<()> {
     )?;
     put(
         "packages",
-        format!("{}\n", GUEST_PACKAGES.join(" ")).as_bytes(),
+        format!(
+            "{}\n",
+            hitch_core::alpine::packages_for(&b.builder).join(" ")
+        )
+        .as_bytes(),
     )?;
     drop(root);
     fs.unmount()?;
@@ -311,9 +325,18 @@ fn create_file(path: &Path) -> Result<std::fs::File> {
         .with_context(|| format!("creating {}", path.display()))
 }
 
+/// Where the scratch disk goes (in the work folder).
+pub fn scratch_disk(b: &VmBuild) -> PathBuf {
+    b.work.join("hitch-scratch.img")
+}
+
 /// The output disk, sparse. Without sparse files (exFAT, FAT32) Windows would write zeros
 /// through all of it, which takes far too long: such a work folder is refused at once.
 pub fn create_out_disk(path: &Path) -> Result<()> {
+    create_big_sparse(path, OUT_DISK_BYTES)
+}
+
+fn create_big_sparse(path: &Path, len: u64) -> Result<()> {
     #[cfg(windows)]
     {
         let f = create_file(path)?;
@@ -327,11 +350,11 @@ pub fn create_out_disk(path: &Path) -> Result<()> {
                 dir.display()
             );
         }
-        f.set_len(OUT_DISK_BYTES)?;
+        f.set_len(len)?;
         Ok(())
     }
     #[cfg(not(windows))]
-    create_sparse(path, OUT_DISK_BYTES)
+    create_sparse(path, len)
 }
 
 /// If this process ends (the app cancels the build, or is closed), Windows ends QEMU too.
@@ -436,6 +459,10 @@ pub fn run(b: &VmBuild, emit: &mut dyn FnMut(BuildEvent)) -> Result<u64> {
     });
     write_config_disk(b, &config)?;
     create_out_disk(&b.out)?;
+    let scratch = hitch_core::alpine::uses_containers(&b.builder).then(|| scratch_disk(b));
+    if let Some(s) = &scratch {
+        create_big_sparse(s, SCRATCH_DISK_BYTES)?;
+    }
 
     let args = qemu_args(b, &config, &console, &events);
     emit(BuildEvent::Log {
@@ -473,6 +500,9 @@ pub fn run(b: &VmBuild, emit: &mut dyn FnMut(BuildEvent)) -> Result<u64> {
         }
     }
     let _ = std::fs::remove_file(&config);
+    if let Some(s) = &scratch {
+        let _ = std::fs::remove_file(s);
+    }
     match result {
         Ok(size) => {
             // The image is the first `size` bytes of the output disk.
@@ -667,7 +697,7 @@ mod tests {
             alpine_iso: "/c/alpine-virt-3.25.0-x86_64.iso".into(),
             alpine_branch: "v3.25".into(),
             guest: "/g/hitch-build".into(),
-            iso: "/isos/my,ubuntu.iso".into(),
+            iso: Some("/isos/my,ubuntu.iso".into()),
             out: "/w/os.img".into(),
             work: "/w".into(),
             builder: "ubuntu".into(),
@@ -678,6 +708,34 @@ mod tests {
             cpus: 4,
             firmware: Some("/q/share".into()),
         }
+    }
+
+    #[test]
+    fn an_image_pulling_build_gets_a_scratch_disk_and_no_iso() {
+        let mut b = build();
+        b.builder = "atomic".into();
+        b.iso = None;
+        let a = qemu_args(
+            &b,
+            Path::new("/w/c.img"),
+            Path::new("/w/c.log"),
+            Path::new("/w/e.log"),
+        );
+        let joined = a.join(" ");
+        assert!(!joined.contains("serial=hitch-iso"), "{joined}");
+        assert!(joined.contains("serial=hitch-scratch"), "{joined}");
+        let p = hitch_core::alpine::packages_for("atomic");
+        assert!(p.contains(&"podman") && p.contains(&"sgdisk"));
+        // ISO builds stay as they were.
+        let joined = qemu_args(
+            &build(),
+            Path::new("/w/c.img"),
+            Path::new("/w/c.log"),
+            Path::new("/w/e.log"),
+        )
+        .join(" ");
+        assert!(joined.contains("serial=hitch-iso") && !joined.contains("scratch"));
+        assert!(!hitch_core::alpine::packages_for("ubuntu").contains(&"podman"));
     }
 
     #[test]

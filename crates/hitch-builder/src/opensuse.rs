@@ -269,34 +269,8 @@ fn build_native(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
     // 3. Creating the disk image
     cx.next_step();
     let loop_dev = if req.out_device {
-        let out_s = s(&req.out);
-        let size_s = size.to_string();
-        let l = cx
-            .run(Cmd::new("losetup").args([
-                "--find",
-                "--show",
-                "--partscan",
-                "--sizelimit",
-                &size_s,
-                &out_s,
-            ]))?
-            .trim()
-            .to_string();
+        let l = togo::partition_whole_disk(&mut |c| cx.run(c), &s(&req.out), size)?;
         cx.undo.push(Cmd::new("losetup").args(["-d", &l]));
-        cx.run(Cmd::new("sgdisk").args([
-            "--clear",
-            &format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB),
-            "--typecode=1:ef00",
-            &format!("--change-name=1:{}", togo::ESP_LABEL),
-            "--new=2:0:0",
-            "--typecode=2:8304",
-            &format!("--change-name=2:{}", togo::ROOT_LABEL),
-            &l,
-        ]))?;
-        // Add the new partitions: `-u` only updates known ones, and where the kernel didn't
-        // re-read the table after sgdisk (the Windows builder VM) there are none yet.
-        let _ = cx.run(Cmd::new("partx").args(["-a", &l]));
-        let _ = cx.run(Cmd::new("partx").args(["-u", &l]));
         l
     } else {
         cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &s(&req.out)]))?;

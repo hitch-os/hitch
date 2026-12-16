@@ -22,6 +22,25 @@ pub const GUEST_PACKAGES: &[&str] = &[
     "xz",
 ];
 
+/// More for the builders that run a container (Fedora Atomic / Bazzite with `bootc`, NixOS
+/// with the `nix` image): podman, and partprobe.
+pub const CONTAINER_PACKAGES: &[&str] = &["podman", "parted"];
+
+/// Whether `builder` (a `hitch-build` subcommand) runs a container in the VM: it then needs
+/// [`CONTAINER_PACKAGES`], a scratch disk and no ISO.
+pub fn uses_containers(builder: &str) -> bool {
+    matches!(builder, "atomic" | "nixos")
+}
+
+/// The packages the VM installs for `builder`.
+pub fn packages_for(builder: &str) -> Vec<&'static str> {
+    let mut p = GUEST_PACKAGES.to_vec();
+    if uses_containers(builder) {
+        p.extend(CONTAINER_PACKAGES);
+    }
+    p
+}
+
 /// Alpine's repositories the tools come from, in the order `apk` searches them.
 pub const REPOS: &[&str] = &["main", "community"];
 

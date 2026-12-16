@@ -221,7 +221,29 @@ if [[ $distro == arch || $distro == cachyos ]]; then
         *)           extra_build_args=(--source "$distro-$flavour") ;;
     esac
 fi
-if [[ $distro == nixos ]]; then
+# Atomic and NixOS pull an image: in the VM too (builder=vm), as on Windows.
+pull_source=""
+if [[ $distro == nixos && ${BUILDER:-native} == vm* ]]; then
+    ver=${release:-26.05}
+    case "${flavour:-gnome}" in
+        gnome|default|"") pull_source="nixos@${ver}" ;;
+        *)                pull_source="nixos-${flavour}@${ver}" ;;
+    esac
+    build_subcmd=nixos
+elif [[ ($distro == fedora-atomic || $distro == bazzite) && ${BUILDER:-native} == vm* ]]; then
+    if [[ $distro == fedora-atomic ]]; then
+        pull_source="fedora-${flavour:-silverblue}@${release:-44}"
+    else
+        case "${flavour:-kde}" in
+            kde|default|"") pull_source="bazzite" ;;
+            *)              pull_source="bazzite-${flavour}" ;;
+        esac
+    fi
+    build_subcmd=atomic
+fi
+# The tools the app fetches for this builder (podman for these).
+[[ -n $pull_source ]] && export HITCH_VM_BUILDER=$build_subcmd
+if [[ $distro == nixos && -z $pull_source ]]; then
     ver=${release:-26.05}
     case "${flavour:-gnome}" in
         gnome|default|"") nix_source="nixos@${ver}" ;;
@@ -231,7 +253,7 @@ if [[ $distro == nixos ]]; then
     sudo "$build_bin" nixos --source "$nix_source" --out "$build_out" --force \
         --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
-elif [[ $distro == fedora-atomic || $distro == bazzite ]]; then
+elif [[ ($distro == fedora-atomic || $distro == bazzite) && -z $pull_source ]]; then
     if [[ $distro == fedora-atomic ]]; then
         ver=${release:-44}
         flav=${flavour:-silverblue}
@@ -264,8 +286,14 @@ elif [[ ${BUILDER:-native} == vm* ]]; then
     branch=v$(sed -E 's/^alpine-virt-([0-9]+)\.([0-9]+).*/\1.\2/' <<<"$alpine_iso")
     vm_net=(--apk-repo "$work/offline/apk/$branch")
     [[ $BUILDER == vm-offline ]] && vm_net+=(--no-network)
-    say "Building os.img from $iso in the builder VM ($build_subcmd)"
-    "$build_bin" vm --builder "$build_subcmd" --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
+    if [[ -n $pull_source ]]; then
+        say "Building os.img from $pull_source in the builder VM ($build_subcmd)"
+        vm_input=(--source "$pull_source")
+    else
+        say "Building os.img from $iso in the builder VM ($build_subcmd)"
+        vm_input=(--iso "$iso")
+    fi
+    "$build_bin" vm --builder "$build_subcmd" --alpine-iso "$alpine_iso" --guest "$guest_bin" "${vm_input[@]}" \
         "${vm_net[@]}" --out os.img --force --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
     grep -q 'installing tools from the copy the app fetched' build.log ||

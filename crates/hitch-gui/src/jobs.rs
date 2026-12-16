@@ -350,7 +350,7 @@ async fn build_image(
         ];
         // The VM's tools, fetched here: QEMU's network is slow for many small downloads.
         // Without them (offline, nothing kept) the VM tries Alpine itself.
-        match alpine_repo(&offline, &alpine, tx).await {
+        match alpine_repo(&offline, &alpine, builder_cmd, tx).await {
             Ok(repo) => vm.extend(["--apk-repo".into(), repo.display().to_string()]),
             Err(e) => {
                 let _ = tx
@@ -1376,6 +1376,7 @@ fn apkindex_text(targz: &[u8]) -> Result<String, String> {
 async fn alpine_repo(
     offline: &Path,
     alpine: &Path,
+    builder: &str,
     tx: &mut mpsc::Sender<Event>,
 ) -> Result<PathBuf, String> {
     use hitch_core::alpine::{self, REPOS};
@@ -1439,7 +1440,14 @@ async fn alpine_repo(
         };
         packages.extend(alpine::parse_index(&apkindex_text(&bytes)?, r));
     }
-    let needed = alpine::resolve(&packages, alpine::GUEST_PACKAGES, alpine::BASE)?;
+    let needed = alpine::resolve(&packages, &alpine::packages_for(builder), alpine::BASE)?;
+    // Kept: what any builder needs (podman stays for the next Atomic or NixOS build).
+    let all: Vec<&str> = alpine::GUEST_PACKAGES
+        .iter()
+        .chain(alpine::CONTAINER_PACKAGES)
+        .copied()
+        .collect();
+    let keep = alpine::resolve(&packages, &all, alpine::BASE).unwrap_or_else(|_| needed.clone());
     let missing: Vec<_> = needed
         .iter()
         .filter(|p| {
@@ -1512,8 +1520,7 @@ async fn alpine_repo(
         let dir = root.join(r).join("x86_64");
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            if n != "APKINDEX.tar.gz" && !needed.iter().any(|p| p.repo == *r && p.file_name() == n)
-            {
+            if n != "APKINDEX.tar.gz" && !keep.iter().any(|p| p.repo == *r && p.file_name() == n) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
@@ -1625,7 +1632,8 @@ pub async fn prepare_offline(work: PathBuf) -> Result<PathBuf, String> {
     });
     let res = async {
         let alpine = alpine_iso(&offline, &work, &mut tx).await?;
-        alpine_repo(&offline, &alpine, &mut tx).await
+        // Offline builds read an ISO: the container tools (Atomic, NixOS) aren't needed.
+        alpine_repo(&offline, &alpine, "ubuntu", &mut tx).await
     }
     .await;
     drop(tx);
@@ -2216,7 +2224,8 @@ mod tests {
         for round in 0..2 {
             let (mut tx, rx) = mpsc::channel(256);
             let t0 = std::time::Instant::now();
-            let repo = alpine_repo(&dir, &iso, &mut tx).await.unwrap();
+            let builder = std::env::var("HITCH_VM_BUILDER").unwrap_or_else(|_| "ubuntu".into());
+            let repo = alpine_repo(&dir, &iso, &builder, &mut tx).await.unwrap();
             drop(tx);
             let notes: Vec<Event> = rx.collect().await;
             let fetched = notes.iter().any(|e| {

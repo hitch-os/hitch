@@ -116,7 +116,7 @@ enum Cmd {
     /// Build in the builder VM (QEMU + Alpine Linux): for Windows, or Linux without root.
     Vm {
         /// Which builder to run inside the VM (`ubuntu`, `debian`, `fedora`, `opensuse`,
-        /// `arch`).
+        /// `arch`, or `atomic` / `nixos`, which pull an image instead of reading an ISO).
         #[arg(long, default_value = "ubuntu")]
         builder: String,
         /// A local copy of Alpine's repositories with the VM's tools (`main/x86_64/...`, as
@@ -136,8 +136,9 @@ enum Cmd {
         /// QEMU (default: qemu/ next to this program, then the usual places).
         #[arg(long)]
         qemu: Option<PathBuf>,
+        /// The distro's ISO (not for `atomic` / `nixos`).
         #[arg(long)]
-        iso: PathBuf,
+        iso: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
         #[arg(long)]
@@ -338,15 +339,25 @@ fn run(cli: Cli) -> Result<ExitCode> {
             use hitch_builder::vm;
             if !matches!(
                 builder.as_str(),
-                "ubuntu" | "debian" | "fedora" | "opensuse" | "arch"
+                "ubuntu" | "debian" | "fedora" | "opensuse" | "arch" | "atomic" | "nixos"
             ) {
                 bail!(
-                    "unknown VM builder {builder:?}; expected \"ubuntu\", \"debian\", \"fedora\", \"opensuse\", or \"arch\""
+                    "unknown VM builder {builder:?}; expected \"ubuntu\", \"debian\", \"fedora\", \"opensuse\", \"arch\", \"atomic\" or \"nixos\""
                 );
             }
-            if !iso.is_file() {
-                bail!("{} is not a file", iso.display());
-            }
+            let pulls_image = hitch_core::alpine::uses_containers(&builder);
+            let iso = match iso {
+                Some(_) if pulls_image => bail!("the {builder} builder takes no --iso"),
+                Some(iso) if !iso.is_file() => bail!("{} is not a file", iso.display()),
+                Some(iso) => Some(iso),
+                None if pulls_image => {
+                    if source.is_none() {
+                        bail!("the {builder} builder needs --source");
+                    }
+                    None
+                }
+                None => bail!("pass --iso"),
+            };
             if out.exists() && !force {
                 bail!("{} exists; pass --force to replace it", out.display());
             }
@@ -404,7 +415,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 alpine_iso: plain(std::fs::canonicalize(&alpine_iso)?),
                 alpine_branch,
                 guest,
-                iso: plain(std::fs::canonicalize(&iso)?),
+                iso: iso
+                    .map(|i| std::fs::canonicalize(&i).map(plain))
+                    .transpose()?,
                 out,
                 work: work.clone(),
                 builder,

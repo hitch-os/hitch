@@ -262,6 +262,25 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
         }
         cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &s(&out_abs)]))?;
     }
+    // A whole-disk output (the Windows builder VM's sparse output disk, far larger than the
+    // system) is used through a loop device cut to the image's size, as the other builders do.
+    let block_dev = if req.out_device {
+        let l = cx
+            .run(Cmd::new("losetup").args([
+                "--find",
+                "--show",
+                "--partscan",
+                "--sizelimit",
+                &size.to_string(),
+                &s(&out_abs),
+            ]))?
+            .trim()
+            .to_string();
+        cx.undo.push(Cmd::new("losetup").args(["-d", &l]));
+        l
+    } else {
+        s(&out_abs)
+    };
 
     // 3. Installing bootc image to disk
     cx.next_step();
@@ -279,7 +298,7 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
         "/dev:/dev".into(),
     ];
     let target_arg = if is_block {
-        s(&out_abs)
+        block_dev.clone()
     } else {
         let out_dir = out_abs
             .parent()
@@ -316,7 +335,17 @@ fn build_inner(req: &AtomicBuild, cx: &mut Ctx) -> Result<Built> {
     // 4. Labeling partitions for Hitch
     cx.next_step();
     let scan_dev = if is_block {
-        let dev = s(&out_abs);
+        let dev = if req.out_device {
+            // bootc wrote the table inside its container: attach again so the kernel reads it.
+            let _ = cx.run(Cmd::new("losetup").args(["-d", &block_dev]));
+            let l = togo::attach_with_partitions(&mut |c| cx.run(c), &s(&out_abs), size, 2)?;
+            if l != block_dev {
+                cx.undo.push(Cmd::new("losetup").args(["-d", &l]));
+            }
+            l
+        } else {
+            block_dev.clone()
+        };
         let _ = cx.run(Cmd::new("partprobe").arg(&dev));
         let _ = cx.run(Cmd::new("udevadm").arg("settle"));
         dev

@@ -602,3 +602,112 @@ submenu 'Advanced options' {
         assert_eq!(inline_signed_by("Signed-By:\n not a key\n"), None);
     }
 }
+
+/// sgdisk's arguments for Hitch's usual layout on `dev`: the ESP, then the root partition
+/// filling the rest.
+pub fn esp_root_layout(dev: &str) -> Vec<String> {
+    vec![
+        "--clear".into(),
+        format!("--new=1:1MiB:+{ESP_SIZE_MIB}MiB"),
+        "--typecode=1:ef00".into(),
+        format!("--change-name=1:{ESP_LABEL}"),
+        "--new=2:0:0".into(),
+        "--typecode=2:8304".into(),
+        format!("--change-name=2:{ROOT_LABEL}"),
+        dev.into(),
+    ]
+}
+
+/// Partition a whole-disk output (the Windows builder VM's sparse output disk) with
+/// [`esp_root_layout`] through a loop device cut to `size`, so the GPT's backup header lands
+/// at the image's end; then attach it again with `--partscan`, so the kernel reads the new
+/// table as the device appears, and wait for the partitions (the VM has no udev to wait on).
+/// Returns that loop device; the caller detaches it.
+pub fn partition_whole_disk(
+    run: &mut dyn FnMut(crate::host::Cmd) -> anyhow::Result<String>,
+    out: &str,
+    size: u64,
+) -> anyhow::Result<String> {
+    use crate::host::Cmd;
+    let size_s = size.to_string();
+    let attach = |partscan: bool| {
+        let mut c = Cmd::new("losetup").args(["--find", "--show"]);
+        if partscan {
+            c = c.arg("--partscan");
+        }
+        c.args(["--sizelimit", &size_s, out])
+    };
+    let l = run(attach(false))?.trim().to_string();
+    if !l.starts_with("/dev/loop") {
+        anyhow::bail!("losetup returned {l:?}, not a loop device");
+    }
+    let table = run(Cmd::new("sgdisk").args(esp_root_layout(&l)));
+    run(Cmd::new("losetup").args(["-d", &l]))?;
+    table?;
+    attach_with_partitions(run, out, size, 2)
+}
+
+/// Attach `out` (a whole disk holding a partitioned image of `size` bytes) as a loop device
+/// cut to that size, with its partitions read, and wait until partition `last` is there.
+pub fn attach_with_partitions(
+    run: &mut dyn FnMut(crate::host::Cmd) -> anyhow::Result<String>,
+    out: &str,
+    size: u64,
+    last: u32,
+) -> anyhow::Result<String> {
+    use crate::host::Cmd;
+    let l = run(Cmd::new("losetup").args([
+        "--find",
+        "--show",
+        "--partscan",
+        "--sizelimit",
+        &size.to_string(),
+        out,
+    ]))?
+    .trim()
+    .to_string();
+    if !l.starts_with("/dev/loop") {
+        anyhow::bail!("losetup returned {l:?}, not a loop device");
+    }
+    let name = l.trim_start_matches("/dev/");
+    let _ = run(Cmd::new("sh").args([
+        "-c",
+        "i=0; while [ ! -e \"$1\" ]; do i=$((i + 1)); [ \"$i\" -ge 100 ] && exit 1; sleep 0.1; done",
+        "sh",
+        &format!("/sys/class/block/{name}p{last}"),
+    ]));
+    Ok(l)
+}
+
+/// A whole disk is partitioned through a plain loop device, which is let go before the one
+/// with `--partscan` is attached (so the kernel reads the new table), and the partitions are
+/// waited for.
+#[cfg(test)]
+#[test]
+fn a_whole_disk_is_partitioned_then_attached_again_with_its_partitions() {
+    let mut seen: Vec<String> = Vec::new();
+    let mut run = |c: crate::host::Cmd| {
+        let line = format!("{} {}", c.program, c.args.join(" "));
+        seen.push(line.clone());
+        Ok(
+            if c.program == "losetup" && c.args.contains(&"--show".to_string()) {
+                "/dev/loop3\n".to_string()
+            } else {
+                String::new()
+            },
+        )
+    };
+    let l = partition_whole_disk(&mut run, "/dev/vdc", 1 << 30).unwrap();
+    assert_eq!(l, "/dev/loop3");
+    assert_eq!(
+        seen[0],
+        "losetup --find --show --sizelimit 1073741824 /dev/vdc"
+    );
+    assert!(seen[1].starts_with("sgdisk --clear") && seen[1].ends_with(" /dev/loop3"));
+    assert_eq!(seen[2], "losetup -d /dev/loop3");
+    assert_eq!(
+        seen[3],
+        "losetup --find --show --partscan --sizelimit 1073741824 /dev/vdc"
+    );
+    assert!(seen[4].starts_with("sh -c") && seen[4].ends_with("/sys/class/block/loop3p2"));
+}

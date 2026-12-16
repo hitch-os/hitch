@@ -52,8 +52,12 @@ builder=ubuntu
 if [ -r /mnt/hitch/builder ]; then
     IFS= read -r builder </mnt/hitch/builder
 fi
+# atomic and nixos pull an image and build in a container: no ISO, and a scratch disk for
+# podman's images and the work folder (the VM's own filesystem is in memory).
+containers=no
 case "$builder" in
     ubuntu|debian|fedora|opensuse|arch) ;;
+    atomic|nixos) containers=yes ;;
     *) fail "unknown builder: $builder" ;;
 esac
 
@@ -83,22 +87,39 @@ else
         sleep 5
     done
 fi
-iso=$(disk_with_serial hitch-iso) || fail "the builder VM found no ISO disk"
 out=$(disk_with_serial hitch-out) || fail "the builder VM found no output disk"
 for m in loop squashfs erofs overlay isofs ext4 vfat; do
     modprobe "$m" 2>/dev/null || true
 done
+work=/tmp/hitch-work
+set --
+if [ "$containers" = yes ]; then
+    scratch=$(disk_with_serial hitch-scratch) || fail "the builder VM found no scratch disk"
+    mkfs.ext4 -q -F "$scratch" || fail "the builder VM could not format its scratch disk"
+    mkdir -p /scratch
+    mount "$scratch" /scratch || fail "the builder VM could not mount its scratch disk"
+    mkdir -p /scratch/containers /scratch/work /var/lib/containers
+    mount --bind /scratch/containers /var/lib/containers
+    work=/scratch/work
+    # podman needs cgroups and shared mounts.
+    rc-service cgroups start >/dev/null 2>&1 || true
+    mount --make-rshared /
+    # Containers' temporary files on disk too, not in the VM's memory.
+    export TMPDIR=/scratch/work
+else
+    iso=$(disk_with_serial hitch-iso) || fail "the builder VM found no ISO disk"
+    set -- --iso "$iso"
+fi
 
 install -m 0755 /mnt/hitch/hitch-build /usr/local/bin/hitch-build
 if [ -r /mnt/hitch/hitch-setup ]; then
     install -m 0755 /mnt/hitch/hitch-setup /usr/local/bin/hitch-setup
 fi
-set --
 while IFS= read -r arg; do
     set -- "$@" "$arg"
 done </mnt/hitch/job
 
 log_event "builder VM: building"
-mkdir -p /tmp/hitch-work
-hitch-build "$builder" --iso "$iso" --out "$out" --force --work /tmp/hitch-work "$@" >"$events"
+mkdir -p "$work"
+hitch-build "$builder" --out "$out" --force --work "$work" "$@" >"$events"
 finish $?

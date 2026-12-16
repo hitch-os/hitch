@@ -217,18 +217,18 @@ fn build_inner(req: &NixBuild, profile: &NixProfile, cx: &mut Ctx) -> Result<Bui
         }
         cx.run(Cmd::new("truncate").args(["-s", &size.to_string(), &s(&req.out)]))?;
     }
-    cx.run(Cmd::new("sgdisk").args([
-        "--clear",
-        &format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB),
-        "--typecode=1:ef00",
-        &format!("--change-name=1:{}", togo::ESP_LABEL),
-        "--new=2:0:0",
-        "--typecode=2:8304",
-        &format!("--change-name=2:{}", togo::ROOT_LABEL),
-        &s(&req.out),
-    ]))?;
+    // A whole-disk output (the Windows builder VM's sparse output disk, far larger than the
+    // system) is used through a loop device cut to the image's size, as the other builders do.
+    let target = if req.out_device {
+        let l = togo::partition_whole_disk(&mut |c| cx.run(c), &s(&req.out), size)?;
+        cx.undo.push(Cmd::new("losetup").args(["-d", &l]));
+        l
+    } else {
+        cx.run(Cmd::new("sgdisk").args(togo::esp_root_layout(&s(&req.out))))?;
+        s(&req.out)
+    };
     let (esp_part, root_part) = if is_block {
-        let dev = s(&req.out);
+        let dev = target.clone();
         let _ = cx.run(Cmd::new("partprobe").arg(&dev));
         let _ = cx.run(Cmd::new("udevadm").arg("settle"));
         (
