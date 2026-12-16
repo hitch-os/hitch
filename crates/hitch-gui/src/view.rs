@@ -1845,6 +1845,16 @@ fn progress(app: &App) -> E<'_> {
     )
     .style(style::link)
     .on_press(Message::ToggleLog);
+    // The whole log, to paste into a bug report: what ran, on which version.
+    let copy_log = button(text("Copy log").size(13).font(MEDIUM))
+        .style(style::link)
+        .on_press(Message::CopyText(format!(
+            "Hitch {} on {}\n{}\n",
+            crate::update::current_version(),
+            std::env::consts::OS,
+            p.log.join("\n")
+        )));
+    let details = row![details, copy_log].spacing(4);
     let end: E<'_> = if failed && p.ended.is_some() {
         secondary("Back to review", Message::Cancel)
     } else {
