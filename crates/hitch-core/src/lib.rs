@@ -3,6 +3,7 @@
 //! Everything platform-neutral lives here so the GUI, the privileged helper,
 //! the builder and a future CLI all agree on the same data.
 
+pub mod alpine;
 pub mod catalog;
 pub mod download;
 pub mod drive;

@@ -1,10 +1,9 @@
 #!/bin/sh
 # Hitch builder VM: runs once at the end of Alpine's boot (OpenRC `local` service).
 # Finds its disks by serial number, installs the tools the builder needs from Alpine's signed
-# repositories (or, offline, from the copy of them the app keeps: `apk-cache/` on the config
-# disk, which the app copies back afterwards), runs `hitch-build <builder>` with the job's
-# arguments (one per line, never evaluated), and powers off. Builder `prepare` only fills the
-# copy. Builder events go to the second serial port; everything else
+# repositories (from the local copy the app fetched, `apk/` on the config disk, when there is
+# one), runs `hitch-build <builder>` with the job's arguments (one per line, never evaluated),
+# and powers off. Builder events go to the second serial port; everything else
 # to the first (the console log on the host).
 
 events=/dev/ttyS1
@@ -14,9 +13,6 @@ exec >"$console" 2>&1
 say() { echo "hitch-vm: $*"; }
 
 finish() {
-    sync
-    # The app reads the package copy back from the config disk.
-    umount /mnt/hitch 2>/dev/null
     sync
     echo "HITCH-EXIT $1" >"$events"
     sleep 1
@@ -50,49 +46,39 @@ say "started"
 config=$(disk_with_serial hitch-config) || fail "the builder VM found no config disk"
 
 mkdir -p /mnt/hitch
-mount -t vfat -o rw "$config" /mnt/hitch || fail "the builder VM could not read its config disk"
+mount -t vfat -o ro "$config" /mnt/hitch || fail "the builder VM could not read its config disk"
 
 builder=ubuntu
 if [ -r /mnt/hitch/builder ]; then
     IFS= read -r builder </mnt/hitch/builder
 fi
 case "$builder" in
-    ubuntu|debian|fedora|opensuse|arch|prepare) ;;
+    ubuntu|debian|fedora|opensuse|arch) ;;
     *) fail "unknown builder: $builder" ;;
 esac
 
-log_event "builder VM: installing tools"
-cp /mnt/hitch/repositories /etc/apk/repositories
-cache=/mnt/hitch/apk-cache
-if [ -d "$cache" ]; then
-    # apk keeps every package and index it fetches here.
-    rm -rf /etc/apk/cache
-    ln -s "$cache" /etc/apk/cache
-fi
 packages=$(cat /mnt/hitch/packages)
-installed=no
-tries=0
-# shellcheck disable=SC2086 # one package name per word, from our own list
-while [ "$tries" -lt 3 ]; do
-    if apk add --no-progress $packages; then
-        installed=yes
-        # Only what these packages need stays in the copy.
-        [ -d "$cache" ] && apk cache clean >/dev/null 2>&1
-        break
-    fi
-    tries=$((tries + 1))
-    sleep 3
-done
-if [ "$installed" = no ] && [ -d "$cache" ]; then
-    log_event "builder VM: offline, installing tools from the copy kept earlier"
+if [ -d /mnt/hitch/apk ]; then
+    # The app fetched the tools into a local repository: no network needed. apk still checks
+    # the index's signature (Alpine's keys) and each package against it.
+    log_event "builder VM: installing tools from the copy the app fetched"
+    : >/etc/apk/repositories
+    for r in /mnt/hitch/apk/*; do
+        [ -f "$r/x86_64/APKINDEX.tar.gz" ] && echo "$r" >>/etc/apk/repositories
+    done
+    # shellcheck disable=SC2086 # one package name per word, from our own list
+    apk add --no-progress --no-network $packages ||
+        fail "the builder VM could not install its tools from the copy the app fetched"
+else
+    log_event "builder VM: installing tools from Alpine"
+    cp /mnt/hitch/repositories /etc/apk/repositories
+    tries=0
     # shellcheck disable=SC2086
-    apk add --no-progress --no-network $packages && installed=yes
-fi
-[ "$installed" = yes ] ||
-    fail "the builder VM could not install its tools: this PC seems offline, and no copy of them is kept yet (build once while online, or use Get ready for offline use)"
-if [ "$builder" = prepare ]; then
-    log_event "builder VM: tools kept for offline builds"
-    finish 0
+    until apk add --no-progress $packages; do
+        tries=$((tries + 1))
+        [ "$tries" -ge 5 ] && fail "the builder VM could not install its tools (is this PC online?)"
+        sleep 5
+    done
 fi
 iso=$(disk_with_serial hitch-iso) || fail "the builder VM found no ISO disk"
 out=$(disk_with_serial hitch-out) || fail "the builder VM found no output disk"

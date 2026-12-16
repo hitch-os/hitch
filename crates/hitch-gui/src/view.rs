@@ -1751,12 +1751,11 @@ fn progress(app: &App) -> E<'_> {
         body = body.push(scroll(drives).height(Length::Fill));
     } else if !p.downloading() {
         body = body.push(
-            text(format!(
-                "Step {} of {}: {}",
-                p.step,
-                p.steps.max(1),
-                p.step_label
-            ))
+            text(if p.steps == 0 {
+                p.step_label.clone()
+            } else {
+                format!("Step {} of {}: {}", p.step, p.steps, p.step_label)
+            })
             .size(13)
             .color(MUTED),
         );

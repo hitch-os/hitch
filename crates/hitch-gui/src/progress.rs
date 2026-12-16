@@ -122,6 +122,19 @@ const LOG_LINES: usize = 400;
 /// Share of the bar for downloading the ISO, when there is one to download.
 const DOWNLOAD_SHARE: f32 = 0.25;
 
+/// "builder VM: installing tools from Alpine" -> "Installing tools from Alpine"; other lines
+/// that tell how far the VM is, likewise.
+fn early_label(line: &str) -> Option<String> {
+    let l = line.trim();
+    let rest = l
+        .strip_prefix("builder VM: ")
+        .or_else(|| l.starts_with("fetching ").then_some(l))
+        .or_else(|| l.starts_with("starting the builder VM").then_some(l))?;
+    let mut c = rest.chars();
+    let first = c.next()?;
+    Some(first.to_uppercase().chain(c).collect())
+}
+
 impl Progress {
     pub fn new(drives: &[&Drive], hostnames: Vec<Option<String>>) -> Self {
         Progress {
@@ -199,7 +212,16 @@ impl Progress {
                         d.total_bytes = 100;
                     }
                 }
-                BuildEvent::Log { line } => self.log("build", line),
+                BuildEvent::Log { line } => {
+                    // Before the build's own steps (the builder VM getting ready, which can
+                    // take minutes), its progress lines say what is going on.
+                    if self.steps == 0
+                        && let Some(label) = early_label(&line)
+                    {
+                        self.step_label = label;
+                    }
+                    self.log("build", line)
+                }
                 BuildEvent::Done { image, size_bytes } => {
                     self.image_bytes = Some(size_bytes);
                     self.step = self.steps;
@@ -479,6 +501,9 @@ impl Progress {
                     self.step, self.steps, self.step_label
                 );
             }
+            if self.step_label != "Starting" {
+                return format!("{}…", self.step_label);
+            }
             return "Getting ready…".into();
         }
         match self
@@ -584,6 +609,29 @@ mod tests {
         assert!(p.finished);
         assert_eq!(p.fraction(), 1.0);
         assert_eq!(p.drives[1].state_label(), "Ready · checked");
+    }
+
+    #[test]
+    fn the_builder_vm_says_what_it_is_doing_before_the_build_steps() {
+        let mut p = progress();
+        let log = |line: &str| Event::Build(BuildEvent::Log { line: line.into() });
+        p.apply(log("$ qemu-system-x86_64 -m 4096"));
+        assert_eq!(p.step_label, "Starting");
+        p.apply(log(
+            "builder VM: installing tools from the copy the app fetched",
+        ));
+        assert_eq!(
+            p.step_label,
+            "Installing tools from the copy the app fetched"
+        );
+        assert!(p.detail().starts_with("Installing tools"), "{}", p.detail());
+        p.apply(Event::Build(BuildEvent::Step {
+            index: 1,
+            total: 6,
+            label: "Reading the ISO".into(),
+        }));
+        p.apply(log("builder VM: building"));
+        assert_eq!(p.step_label, "Reading the ISO", "the build's own steps win");
     }
 
     #[test]

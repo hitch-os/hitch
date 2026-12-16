@@ -341,15 +341,26 @@ async fn build_image(
             .await;
         let offline = offline_dir();
         let alpine = alpine_iso(&offline, &job.work, tx).await?;
-        vec![
+        let mut vm = vec![
             "vm".to_string(),
             "--builder".into(),
             builder_cmd.into(),
             "--alpine-iso".into(),
             alpine.display().to_string(),
-            "--apk-cache".into(),
-            offline.join("apk").display().to_string(),
-        ]
+        ];
+        // The VM's tools, fetched here: QEMU's network is slow for many small downloads.
+        // Without them (offline, nothing kept) the VM tries Alpine itself.
+        match alpine_repo(&offline, &alpine, tx).await {
+            Ok(repo) => vm.extend(["--apk-repo".into(), repo.display().to_string()]),
+            Err(e) => {
+                let _ = tx
+                    .send(Event::Note(format!(
+                        "{e}; the builder VM fetches them itself"
+                    )))
+                    .await;
+            }
+        }
+        vm
     };
     if matches!(job.family, Family::Atomic | Family::NixOs) {
         build.extend([
@@ -1201,18 +1212,213 @@ pub fn beside_app(name: &str) -> PathBuf {
 
 /// True when `dir` holds what an offline build needs: Alpine's ISO and its packages.
 pub fn offline_ready(dir: &Path) -> bool {
-    let has = |d: &Path, ok: &dyn Fn(&str) -> bool| {
-        std::fs::read_dir(d)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|e| ok(&e.file_name().to_string_lossy()))
-    };
-    std::fs::read_to_string(dir.join("alpine.txt"))
+    let Some(name) = std::fs::read_to_string(dir.join("alpine.txt"))
         .ok()
-        .and_then(|t| t.lines().next().map(|n| dir.join(n.trim()).is_file()))
-        .unwrap_or(false)
-        && has(&dir.join("apk"), &|n| n.ends_with(".apk"))
+        .and_then(|t| t.lines().next().map(|n| n.trim().to_string()))
+    else {
+        return false;
+    };
+    let Some(branch) = hitch_core::alpine::branch(&name) else {
+        return false;
+    };
+    dir.join(&name).is_file()
+        && dir
+            .join("apk")
+            .join(&branch)
+            .join("main/x86_64/APKINDEX.tar.gz")
+            .is_file()
+}
+
+/// The `APKINDEX` text inside an `APKINDEX.tar.gz` (two gzip members, signature then index,
+/// together one tar stream).
+fn apkindex_text(targz: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+    let mut tar = Vec::new();
+    flate2::read::MultiGzDecoder::new(targz)
+        .read_to_end(&mut tar)
+        .map_err(|e| format!("reading Alpine's package list: {e}"))?;
+    let mut at = 0;
+    while at + 512 <= tar.len() {
+        let h = &tar[at..at + 512];
+        if h.iter().all(|&b| b == 0) {
+            break;
+        }
+        let name = String::from_utf8_lossy(&h[..100])
+            .trim_end_matches('\0')
+            .to_string();
+        let size = usize::from_str_radix(
+            String::from_utf8_lossy(&h[124..136]).trim_matches(|c: char| c == '\0' || c == ' '),
+            8,
+        )
+        .map_err(|_| "Alpine's package list is damaged".to_string())?;
+        let data = at + 512;
+        if data + size > tar.len() {
+            break;
+        }
+        if name == "APKINDEX" {
+            return Ok(String::from_utf8_lossy(&tar[data..data + size]).into_owned());
+        }
+        at = data + size.div_ceil(512) * 512;
+    }
+    Err("Alpine's package list has no APKINDEX".into())
+}
+
+/// The builder VM's tools as a local repository, for `alpine` (the virt ISO, which names the
+/// branch): Alpine's signed indexes and the packages the tools need, in
+/// `offline/apk/<branch>/<repo>/x86_64/`. Online, the indexes are fetched fresh and missing
+/// packages downloaded (four at a time); offline, what is kept is used. Packages no longer
+/// listed, and older branches, are removed.
+async fn alpine_repo(
+    offline: &Path,
+    alpine: &Path,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<PathBuf, String> {
+    use hitch_core::alpine::{self, REPOS};
+    let name = alpine
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let branch = alpine::branch(name).ok_or_else(|| format!("{name} is not Alpine's virt ISO"))?;
+    let top = offline.join("apk");
+    let root = top.join(&branch);
+    let http = client()?;
+    let get = async |url: String| -> Result<Vec<u8>, String> {
+        let r = http
+            .get(&url)
+            .timeout(Duration::from_secs(120))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("could not fetch {url}: {e}"))?;
+        Ok(r.bytes().await.map_err(|e| e.to_string())?.to_vec())
+    };
+    let _ = tx
+        .send(Event::Build(BuildEvent::Log {
+            line: "fetching the builder VM's tools from Alpine".into(),
+        }))
+        .await;
+    let mut packages = Vec::new();
+    let mut online = true;
+    for r in REPOS {
+        let dir = root.join(r).join("x86_64");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let index = dir.join("APKINDEX.tar.gz");
+        // A list fetched within the day is current enough; it is signed either way.
+        let recent = std::fs::metadata(&index)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < Duration::from_secs(24 * 3600));
+        let fresh = if online && !recent {
+            match get(alpine::url(&branch, r, "APKINDEX.tar.gz")).await {
+                Ok(b) => Some(b),
+                Err(e) => {
+                    online = false;
+                    let _ = tx.send(Event::Note(e)).await;
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let bytes = match fresh {
+            Some(b) => {
+                let part = dir.join("APKINDEX.tar.gz.part");
+                std::fs::write(&part, &b).map_err(|e| e.to_string())?;
+                std::fs::rename(&part, &index).map_err(|e| e.to_string())?;
+                b
+            }
+            None => std::fs::read(&index).map_err(|_| {
+                "Alpine's package list could not be fetched and no copy is kept".to_string()
+            })?,
+        };
+        packages.extend(alpine::parse_index(&apkindex_text(&bytes)?, r));
+    }
+    let needed = alpine::resolve(&packages, alpine::GUEST_PACKAGES)?;
+    let missing: Vec<_> = needed
+        .iter()
+        .filter(|p| {
+            let f = root.join(&p.repo).join("x86_64").join(p.file_name());
+            std::fs::metadata(&f).map(|m| m.len() == 0).unwrap_or(true)
+        })
+        .cloned()
+        .collect();
+    if !missing.is_empty() {
+        if !online {
+            return Err(format!(
+                "{} of the builder VM's tools are not kept, and Alpine can't be reached",
+                missing.len()
+            ));
+        }
+        let _ = tx
+            .send(Event::Build(BuildEvent::Log {
+                line: format!("fetching {} of the builder VM's tools", missing.len()),
+            }))
+            .await;
+        let mut set = tokio::task::JoinSet::new();
+        let mut pending = missing.into_iter();
+        let mut failed = None;
+        loop {
+            while set.len() < 4
+                && let Some(p) = pending.next()
+            {
+                let http = http.clone();
+                let file = root.join(&p.repo).join("x86_64").join(p.file_name());
+                let url = alpine::url(&branch, &p.repo, &p.file_name());
+                set.spawn(async move {
+                    for attempt in 0..3 {
+                        let got = async {
+                            http.get(&url)
+                                .timeout(Duration::from_secs(300))
+                                .send()
+                                .await
+                                .and_then(|r| r.error_for_status())?
+                                .bytes()
+                                .await
+                        }
+                        .await;
+                        match got {
+                            Ok(b) => {
+                                let part = file.with_extension("apk.part");
+                                std::fs::write(&part, &b).map_err(|e| e.to_string())?;
+                                return std::fs::rename(&part, &file).map_err(|e| e.to_string());
+                            }
+                            Err(e) if attempt == 2 => {
+                                return Err(format!("could not fetch {url}: {e}"));
+                            }
+                            Err(_) => tokio::time::sleep(Duration::from_secs(2)).await,
+                        }
+                    }
+                    Ok(())
+                });
+            }
+            match set.join_next().await {
+                Some(Ok(Err(e))) => failed = Some(e),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        if let Some(e) = failed {
+            return Err(e);
+        }
+    }
+    // Only what these tools need stays, and only this branch.
+    for r in REPOS {
+        let dir = root.join(r).join("x86_64");
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n != "APKINDEX.tar.gz" && !needed.iter().any(|p| p.repo == *r && p.file_name() == n)
+            {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    for e in std::fs::read_dir(&top).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy() != branch.as_str() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    Ok(root)
 }
 
 /// Alpine's virt ISO for the builder VM, from Alpine's own server, checked like a distro ISO
@@ -1285,11 +1491,17 @@ async fn alpine_iso(
         let _ = std::fs::copy(&old, &new);
     }
     let path = fetch_checked(&http, &iso, offline, tx).await?;
-    // Older Alpine releases are no longer needed.
-    for e in std::fs::read_dir(offline).into_iter().flatten().flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with("alpine-virt-") && n != iso.name {
-            let _ = std::fs::remove_file(e.path());
+    // Older Alpine releases are no longer needed, and the work folder keeps none at all (older
+    // versions downloaded them there, one per release, and never removed them).
+    for (dir, keep) in [(offline, Some(iso.name.as_str())), (work, None)] {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with("alpine-virt-")
+                && (n.ends_with(".iso") || n.ends_with(".iso.part"))
+                && Some(n.as_str()) != keep
+            {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
     }
     Ok(path)
@@ -1301,41 +1513,23 @@ async fn alpine_iso(
 pub async fn prepare_offline(work: PathBuf) -> Result<PathBuf, String> {
     let offline = offline_dir();
     let (mut tx, mut rx) = mpsc::channel(64);
+    // Nothing shows these steps' notes: keep the channel drained.
     let drain = tokio::spawn(async move {
         use iced::futures::StreamExt;
-        let mut last = None;
-        while let Some(ev) = rx.next().await {
-            if let Event::Build(BuildEvent::Error { message }) = ev {
-                last = Some(message);
-            }
-        }
-        last
+        while rx.next().await.is_some() {}
     });
     let res = async {
         let alpine = alpine_iso(&offline, &work, &mut tx).await?;
-        let args = vec![
-            "vm".to_string(),
-            "--builder".into(),
-            "prepare".into(),
-            "--alpine-iso".into(),
-            alpine.display().to_string(),
-            "--apk-cache".into(),
-            offline.join("apk").display().to_string(),
-            "--work".into(),
-            work.join("prepare").display().to_string(),
-        ];
-        run_tool(&tool("hitch-build"), &args, false, &mut tx, |line| {
-            BuildEvent::from_line(line).ok().map(Event::Build)
-        })
-        .await
+        alpine_repo(&offline, &alpine, &mut tx).await
     }
     .await;
     drop(tx);
-    let guest_error = drain.await.ok().flatten();
-    match res {
-        Ok(()) if offline_ready(&offline) => Ok(offline),
-        Ok(()) => Err("the builder VM kept no packages".into()),
-        Err(e) => Err(guest_error.unwrap_or(e)),
+    let _ = drain.await;
+    res?;
+    if offline_ready(&offline) {
+        Ok(offline)
+    } else {
+        Err("the copies were not kept".into())
     }
 }
 
@@ -1897,6 +2091,70 @@ mod tests {
             std::fs::remove_file(&back).unwrap();
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The builder VM's tools from Alpine's real servers into a local repository; then again,
+    /// with everything kept, fetching nothing. `HITCH_ALPINE_ISO` names the Alpine release
+    /// (only the name is used); `HITCH_OFFLINE_OUT` keeps the result (the boot test's
+    /// vm-offline mode uses it). `cargo test -p hitch-gui alpine_tools -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn alpine_tools_are_fetched_into_a_local_repository() {
+        use iced::futures::StreamExt;
+        let iso = PathBuf::from(
+            std::env::var("HITCH_ALPINE_ISO").unwrap_or("alpine-virt-3.25.1-x86_64.iso".into()),
+        );
+        let out = std::env::var_os("HITCH_OFFLINE_OUT").map(PathBuf::from);
+        let dir = out.clone().unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("hitch-alpine-{}", std::process::id()))
+        });
+        for round in 0..2 {
+            let (mut tx, rx) = mpsc::channel(256);
+            let t0 = std::time::Instant::now();
+            let repo = alpine_repo(&dir, &iso, &mut tx).await.unwrap();
+            drop(tx);
+            let notes: Vec<Event> = rx.collect().await;
+            let fetched = notes.iter().any(|e| {
+                matches!(e, Event::Build(BuildEvent::Log { line }) if line.starts_with("fetching ") && line.ends_with("tools"))
+            });
+            let n = std::fs::read_dir(repo.join("main/x86_64")).unwrap().count();
+            eprintln!(
+                "round {round}: {n} files in {:?}, fetched packages: {fetched}",
+                t0.elapsed()
+            );
+            assert!(n > 10);
+            assert_eq!(fetched, round == 0, "the second round fetches no packages");
+        }
+        if out.is_none() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn the_index_is_found_in_its_two_gzip_members() {
+        use std::io::Write;
+        let tar_entry = |name: &str, data: &[u8]| {
+            let mut h = [0u8; 512];
+            h[..name.len()].copy_from_slice(name.as_bytes());
+            let size = format!("{:011o}\0", data.len());
+            h[124..136].copy_from_slice(size.as_bytes());
+            let mut v = h.to_vec();
+            v.extend_from_slice(data);
+            v.resize(512 + data.len().div_ceil(512) * 512, 0);
+            v
+        };
+        let gz = |b: &[u8]| {
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            e.write_all(b).unwrap();
+            e.finish().unwrap()
+        };
+        let mut file = gz(&tar_entry(".SIGN.RSA.alpine.rsa.pub", b"sig"));
+        let mut second = tar_entry("DESCRIPTION", b"v3.25");
+        second.extend(tar_entry("APKINDEX", b"P:zstd\nV:1.5.7-r2\n"));
+        second.extend([0u8; 1024]);
+        file.extend(gz(&second));
+        assert_eq!(apkindex_text(&file).unwrap(), "P:zstd\nV:1.5.7-r2\n");
+        assert!(apkindex_text(&gz(&tar_entry("DESCRIPTION", b"x"))).is_err());
     }
 
     #[tokio::test]

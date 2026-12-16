@@ -17,6 +17,7 @@ iced = { workspace = true, features = ["tokio", "svg", "image", "advanced"] }
 tokio = { workspace = true, features = ["time"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 sha2 = "0.10"
 getrandom = "0.4"

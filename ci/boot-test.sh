@@ -35,11 +35,12 @@ set -euo pipefail
 build_bin=$(realpath "$1")
 helper_bin=$(realpath "$2")
 probe_src=$(realpath "$(dirname "$0")/first-start-probe.sh")
+repo_dir=$(realpath "$(dirname "$0")/..")
 account=${HITCH_ACCOUNT:-preset}
 twin=${HITCH_TWIN:-no}
 guest_bin=
-# BUILDER=vm-offline: as vm, but the build runs with the VM cut off from the network, its tools
-# from a package copy fetched beforehand (`--builder prepare`), as the app's offline builds do.
+# BUILDER=vm-offline: as vm, but the VM's tools come from a local repository fetched by the app's
+# own code (its live test, `cargo test -p hitch-gui alpine_tools`), and the VM has no network.
 if [[ ${BUILDER:-native} == vm* ]]; then
     guest_bin=$(realpath "${GUEST:?BUILDER=vm needs GUEST, a static hitch-build}")
 fi
@@ -257,18 +258,18 @@ elif [[ ${BUILDER:-native} == vm* ]]; then
     echo "$alpine_sum  $alpine_iso" | sha256sum -c -
     vm_net=()
     if [[ $BUILDER == vm-offline ]]; then
-        say "Keeping the builder VM's tools for an offline build"
-        "$build_bin" vm --builder prepare --alpine-iso "$alpine_iso" --guest "$guest_bin" \
-            --apk-cache apk-cache --work prepare-work | tee prepare.log
-        compgen -G 'apk-cache/*.apk' >/dev/null || { echo "no packages kept" >&2; exit 1; }
-        vm_net=(--apk-cache apk-cache --no-network)
+        say "Fetching the builder VM's tools as the app does"
+        (cd "$repo_dir" && HITCH_ALPINE_ISO=$alpine_iso HITCH_OFFLINE_OUT=$work/offline \
+            cargo test -q -p hitch-gui alpine_tools -- --ignored --nocapture)
+        branch=v$(sed -E 's/^alpine-virt-([0-9]+)\.([0-9]+).*/\1.\2/' <<<"$alpine_iso")
+        vm_net=(--apk-repo "$work/offline/apk/$branch" --no-network)
     fi
     say "Building os.img from $iso in the builder VM ($build_subcmd)"
     "$build_bin" vm --builder "$build_subcmd" --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
         "${vm_net[@]}" --out os.img --force --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
     if [[ $BUILDER == vm-offline ]]; then
-        grep -q 'offline, installing tools from the copy' build.log ||
+        grep -q 'installing tools from the copy the app fetched' build.log ||
             { echo "the offline build did not use the kept tools" >&2; exit 1; }
     fi
 elif [[ ${BUILDER:-native} == rootless ]]; then

@@ -28,29 +28,15 @@ pub const SERIAL_OUT: &str = "hitch-out";
 
 /// The output disk's size: sparse, so it costs only what the image uses.
 pub const OUT_DISK_BYTES: u64 = 256 << 30;
-/// Room for the guest builder and the offline package copy (`apk-cache/`).
+/// Room for the guest builder and the local package repository (`apk/`).
 const CONFIG_DISK_BYTES: u64 = 256 << 20;
-/// The config disk's folder holding Alpine's package cache, carried between builds.
-const APK_CACHE_DIR: &str = "apk-cache";
-/// `--builder prepare`: only fetch the tools into the package cache, build nothing.
-pub const PREPARE: &str = "prepare";
+/// The config disk's folder holding the local package repository.
+const APK_REPO_DIR: &str = "apk";
 /// The line the guest ends with.
 const EXIT_MARK: &str = "HITCH-EXIT ";
 
-/// Packages the builder needs beyond Alpine's base (installed from Alpine's own signed
-/// repositories when the VM starts).
-pub const GUEST_PACKAGES: &[&str] = &[
-    "coreutils",
-    "util-linux",
-    "e2fsprogs",
-    // tune2fs
-    "e2fsprogs-extra",
-    "sgdisk",
-    "dosfstools",
-    "findutils",
-    "zstd",
-    "xz",
-];
+/// Packages the builder needs beyond Alpine's base.
+pub use hitch_core::alpine::GUEST_PACKAGES;
 
 /// Runs at the end of the guest's boot (OpenRC `local` service).
 pub const GUEST_SCRIPT: &str = include_str!("../../../assets/vm/hitch-vm-guest.sh");
@@ -73,26 +59,17 @@ pub struct VmBuild {
     pub args: Vec<String>,
     pub memory_mib: u32,
     pub cpus: u32,
-    /// Alpine's package cache kept on this side between builds: copied into the VM before it
-    /// starts and back afterwards, so later builds can install the tools without a network.
-    pub apk_cache: Option<PathBuf>,
+    /// A local copy of Alpine's repositories with the tools (`<repo>/x86_64/APKINDEX.tar.gz`
+    /// and the packages, as the app fetches them): the VM installs from it, with no network.
+    /// Without it the VM fetches the tools from Alpine itself.
+    pub apk_repo: Option<PathBuf>,
     /// Cut the VM off from the network (tests the offline path).
     pub no_network: bool,
     /// QEMU's firmware folder (`-L`), when QEMU is bundled with its BIOS files beside it.
     pub firmware: Option<PathBuf>,
 }
 
-/// "alpine-virt-3.25.0-x86_64.iso" -> "v3.25".
-pub fn alpine_branch(iso_name: &str) -> Option<String> {
-    let rest = iso_name.strip_prefix("alpine-virt-")?;
-    let version = rest.split('-').next()?;
-    let mut parts = version.split('.');
-    let (major, minor) = (parts.next()?, parts.next()?);
-    if major.parse::<u32>().is_err() || minor.parse::<u32>().is_err() {
-        return None;
-    }
-    Some(format!("v{major}.{minor}"))
-}
+pub use hitch_core::alpine::branch as alpine_branch;
 
 /// QEMU's arguments. Hardware acceleration first (WHPX on Windows, KVM on Linux), with plain
 /// emulation as the fallback.
@@ -249,19 +226,25 @@ pub fn write_config_disk(b: &VmBuild, path: &Path) -> Result<()> {
         Ok(())
     };
     put("hitch.apkovl.tar.gz", &apkovl()?)?;
-    if let Some(cache) = &b.apk_cache {
-        let dir = root.create_dir(APK_CACHE_DIR)?;
-        for entry in std::fs::read_dir(cache).into_iter().flatten().flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if !path.is_file() || !is_cache_file(name) {
+    if let Some(repo) = &b.apk_repo {
+        let top = root.create_dir(APK_REPO_DIR)?;
+        for r in hitch_core::alpine::REPOS {
+            let src = repo.join(r).join("x86_64");
+            if !src.join("APKINDEX.tar.gz").is_file() {
                 continue;
             }
-            let mut file = dir.create_file(name)?;
-            file.truncate()?;
-            file.write_all(&std::fs::read(&path)?)?;
+            let dir = top.create_dir(r)?.create_dir("x86_64")?;
+            for entry in std::fs::read_dir(&src)?.flatten() {
+                let path = entry.path();
+                let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if path.is_file() && is_repo_file(name) {
+                    let mut file = dir.create_file(name)?;
+                    file.truncate()?;
+                    file.write_all(&std::fs::read(&path)?)?;
+                }
+            }
         }
     }
     let guest = std::fs::read(&b.guest)
@@ -428,53 +411,13 @@ pub fn parse_guest_line(line: &str) -> GuestLine {
     }
 }
 
-/// Files of Alpine's package cache: packages and repository indexes, plain names only.
-fn is_cache_file(name: &str) -> bool {
-    (name.ends_with(".apk") || name.ends_with(".tar.gz"))
+/// Files of a local package repository: packages and the index, plain names only.
+fn is_repo_file(name: &str) -> bool {
+    (name.ends_with(".apk") || name == "APKINDEX.tar.gz")
         && !name.starts_with('.')
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
-}
-
-/// Copy the VM's package cache back from the config disk into `cache`, which then holds
-/// exactly what the guest kept (it cleans out old versions itself). An empty or missing
-/// folder in the VM (it could not install anything) leaves `cache` as it was.
-pub fn save_apk_cache(config_disk: &Path, cache: &Path) -> Result<usize> {
-    let mut f = std::fs::File::open(config_disk)?;
-    let fs = fatfs::FileSystem::new(&mut f, fatfs::FsOptions::new())?;
-    let Ok(dir) = fs.root_dir().open_dir(APK_CACHE_DIR) else {
-        return Ok(0);
-    };
-    let mut files = Vec::new();
-    for entry in dir.iter() {
-        let entry = entry?;
-        let name = entry.file_name();
-        if entry.is_file() && is_cache_file(&name) {
-            let mut data = Vec::new();
-            entry.to_file().read_to_end(&mut data)?;
-            files.push((name, data));
-        }
-    }
-    if !files.iter().any(|(n, _)| n.ends_with(".apk")) {
-        return Ok(0);
-    }
-    std::fs::create_dir_all(cache)?;
-    for (name, data) in &files {
-        let path = cache.join(name);
-        if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(data.len() as u64) {
-            let part = cache.join(format!("{name}.part"));
-            std::fs::write(&part, data)?;
-            std::fs::rename(&part, &path)?;
-        }
-    }
-    for entry in std::fs::read_dir(cache)?.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !files.iter().any(|(n, _)| *n == name) {
-            let _ = std::fs::remove_file(entry.path());
-        }
-    }
-    Ok(files.len())
 }
 
 /// Run the build in the VM, passing the guest's events to `emit` (with the image path and
@@ -529,23 +472,8 @@ pub fn run(b: &VmBuild, emit: &mut dyn FnMut(BuildEvent)) -> Result<u64> {
             });
         }
     }
-    if let Some(cache) = &b.apk_cache {
-        match save_apk_cache(&config, cache) {
-            Ok(0) => {}
-            Ok(n) => emit(BuildEvent::Log {
-                line: format!("kept {n} files of Alpine's packages for offline builds"),
-            }),
-            Err(e) => emit(BuildEvent::Log {
-                line: format!("could not keep Alpine's packages: {e:#}"),
-            }),
-        }
-    }
     let _ = std::fs::remove_file(&config);
     match result {
-        Ok(_) if b.builder == PREPARE => {
-            let _ = std::fs::remove_file(&b.out);
-            Ok(0)
-        }
         Ok(size) => {
             // The image is the first `size` bytes of the output disk.
             std::fs::OpenOptions::new()
@@ -603,7 +531,6 @@ fn follow(
                 // Reported once, with the VM's console added, by the caller.
                 GuestLine::Event(BuildEvent::Error { message }) => failure = Some(message),
                 GuestLine::Event(e) => emit(e),
-                GuestLine::Exit(0) if b.builder == PREPARE => return Ok(0),
                 GuestLine::Exit(0) => {
                     return size.ok_or_else(|| anyhow!("the builder VM finished without an image"));
                 }
@@ -746,7 +673,7 @@ mod tests {
             builder: "ubuntu".into(),
             args: vec!["--lang".into(), "en".into()],
             memory_mib: 4096,
-            apk_cache: None,
+            apk_repo: None,
             no_network: false,
             cpus: 4,
             firmware: Some("/q/share".into()),
@@ -783,56 +710,41 @@ mod tests {
         assert!(line.contains("-L /q/share"));
     }
 
-    /// The package copy goes into the VM on the config disk, and what the VM keeps there comes
-    /// back: new files added, ones it dropped removed, anything not a package left out.
+    /// The local repository goes onto the config disk as `apk/<repo>/x86_64/`, packages and
+    /// index only.
     #[test]
-    fn the_package_copy_goes_in_and_comes_back() {
-        let dir = std::env::temp_dir().join(format!("hitch-apkcache-{}", std::process::id()));
+    fn the_local_repository_goes_onto_the_config_disk() {
+        let dir = std::env::temp_dir().join(format!("hitch-apkrepo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let cache = dir.join("cache");
-        std::fs::create_dir_all(&cache).unwrap();
-        std::fs::write(cache.join("APKINDEX.1a2b3c4d.tar.gz"), b"index").unwrap();
-        std::fs::write(cache.join("zstd-1.5.7-r0.1a2b3c4d.apk"), b"old zstd").unwrap();
-        std::fs::write(cache.join("notes.txt"), b"not a package").unwrap();
+        let main = dir.join("repo/main/x86_64");
+        std::fs::create_dir_all(&main).unwrap();
+        std::fs::write(main.join("APKINDEX.tar.gz"), b"index").unwrap();
+        std::fs::write(main.join("zstd-1.5.7-r0.apk"), b"zstd").unwrap();
+        std::fs::write(main.join("notes.txt"), b"not a package").unwrap();
+        // community has no index: left out.
+        std::fs::create_dir_all(dir.join("repo/community/x86_64")).unwrap();
         let guest = dir.join("hitch-build-linux");
         std::fs::write(&guest, b"guest").unwrap();
         let mut b = build();
         b.guest = guest;
-        b.apk_cache = Some(cache.clone());
+        b.apk_repo = Some(dir.join("repo"));
         let disk = dir.join("cfg.img");
         write_config_disk(&b, &disk).unwrap();
-        // What the guest would do: fetch a package, drop the old one.
         {
-            let mut f = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&disk)
-                .unwrap();
+            let mut f = std::fs::File::open(&disk).unwrap();
             let fs = fatfs::FileSystem::new(&mut f, fatfs::FsOptions::new()).unwrap();
-            let d = fs.root_dir().open_dir(APK_CACHE_DIR).unwrap();
-            let names: Vec<String> = d.iter().map(|e| e.unwrap().file_name()).collect();
-            assert!(names.contains(&"APKINDEX.1a2b3c4d.tar.gz".to_string()));
-            assert!(!names.contains(&"notes.txt".to_string()));
-            d.remove("zstd-1.5.7-r0.1a2b3c4d.apk").unwrap();
-            d.create_file("zstd-1.5.8-r0.1a2b3c4d.apk")
+            let top = fs.root_dir().open_dir(APK_REPO_DIR).unwrap();
+            let mut names: Vec<String> = top
+                .open_dir("main/x86_64")
                 .unwrap()
-                .write_all(b"new zstd")
-                .unwrap();
+                .iter()
+                .map(|e| e.unwrap().file_name())
+                .filter(|n| !n.starts_with('.'))
+                .collect();
+            names.sort();
+            assert_eq!(names, ["APKINDEX.tar.gz", "zstd-1.5.7-r0.apk"]);
+            assert!(top.open_dir("community").is_err());
         }
-        assert_eq!(save_apk_cache(&disk, &cache).unwrap(), 2);
-        let mut kept: Vec<String> = std::fs::read_dir(&cache)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        kept.sort();
-        assert_eq!(
-            kept,
-            ["APKINDEX.1a2b3c4d.tar.gz", "zstd-1.5.8-r0.1a2b3c4d.apk"]
-        );
-        assert_eq!(
-            std::fs::read(cache.join("zstd-1.5.8-r0.1a2b3c4d.apk")).unwrap(),
-            b"new zstd"
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
