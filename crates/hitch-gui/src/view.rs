@@ -234,7 +234,10 @@ fn header(app: &App) -> E<'_> {
         }
     }
     let mut right = Row::new().spacing(10).align_y(Alignment::Center);
-    if app.demo {
+    // Screenshots for the website leave out the demo badge and the version: the page
+    // outlives any one release.
+    let shots = app.shots.is_some();
+    if app.demo && !shots {
         right = right.push(
             container(
                 text(if app.narrow {
@@ -272,7 +275,9 @@ fn header(app: &App) -> E<'_> {
             .color(FAINT)
             .into()
     };
-    right = right.push(container(version_el).padding(Padding::new(0.0).top(3)));
+    if !shots {
+        right = right.push(container(version_el).padding(Padding::new(0.0).top(3)));
+    }
     row![
         row![wordmark(), steps]
             .spacing(if app.narrow { 28 } else { 40 })
