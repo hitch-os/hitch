@@ -73,6 +73,9 @@ pub enum Message {
     WorkChosen(Option<PathBuf>),
     ToggleDrive(hitch_core::DriveId),
     SelectAllUsb,
+    /// "Virtual disk…" on the Drives screen: pick where to save one.
+    AddVirtualDisk,
+    VirtualDiskChosen(Option<PathBuf>),
     Mode(hitch_core::InstallMode),
     Accounts(Accounts),
     Username(String),
@@ -318,6 +321,24 @@ impl App {
             }
             Message::ToggleDrive(id) => w.toggle(&id),
             Message::SelectAllUsb => w.select_all_usb(),
+            Message::AddVirtualDisk => {
+                return dialog(
+                    || {
+                        rfd::FileDialog::new()
+                            .set_title("Save the system as a virtual disk")
+                            .add_filter("VHDX (Hyper-V, Windows)", &["vhdx"])
+                            .add_filter("QCOW2 (QEMU, virt-manager, GNOME Boxes)", &["qcow2"])
+                            .add_filter("VMDK (VMware, VirtualBox)", &["vmdk"])
+                            .add_filter("VHD (older Hyper-V, Azure)", &["vhd"])
+                            .add_filter("Raw disk image", &["img"])
+                            .set_file_name("hitch.vhdx")
+                            .save_file()
+                    },
+                    Message::VirtualDiskChosen,
+                );
+            }
+            Message::VirtualDiskChosen(None) => {}
+            Message::VirtualDiskChosen(Some(p)) => w.add_virtual_disk(&p.display().to_string()),
             Message::Mode(m) => w.mode = m,
             Message::Accounts(a) => w.set_accounts(a),
             Message::Username(s) => w.username = s,

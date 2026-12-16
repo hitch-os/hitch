@@ -38,6 +38,11 @@ on:
         description: "This PC only mode - register and verify a UEFI NVRAM boot entry"
         type: boolean
         default: false
+      vdisk:
+        description: "Save as a virtual disk and boot that file: no, qcow2, vhdx or vmdk"
+        type: choice
+        options: ["no", qcow2, vhdx, vmdk]
+        default: "no"
 
 permissions:
   contents: read
@@ -59,7 +64,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf gdisk dosfstools e2fsprogs squashfs-tools erofs-utils zstd podman uidmap openssl jq curl aria2
+            qemu-system-x86 qemu-utils ovmf gdisk dosfstools e2fsprogs squashfs-tools erofs-utils zstd podman uidmap openssl jq curl aria2
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -101,6 +106,7 @@ jobs:
           HITCH_TWIN: ${{ inputs.twin && 'yes' || 'no' }}
           HITCH_DIRECT: ${{ inputs.direct && 'yes' || 'no' }}
           HITCH_THIS_PC: ${{ inputs.this_pc && 'yes' || 'no' }}
+          HITCH_VDISK: ${{ inputs.vdisk }}
           GUEST: target/x86_64-unknown-linux-musl/release/hitch-build
         run: >-
           ci/boot-test.sh target/release/hitch-build target/release/hitch-helper

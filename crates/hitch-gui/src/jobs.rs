@@ -238,7 +238,7 @@ async fn real_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
             let _ = std::fs::write(&record, rec.to_string());
         }
     }
-    write_drives(job, &image, tx).await
+    write_all(job, &image, tx).await
 }
 
 /// What an image was built from: the ISO, the options, and the builder itself (a changed
@@ -436,7 +436,215 @@ async fn build_image(
     .await
 }
 
-async fn write_drives(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> Result<(), String> {
+/// Virtual disk files first (no permission needed, nothing to plug in), then the drives.
+async fn write_all(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> Result<(), String> {
+    let (virt, real): (Vec<_>, Vec<_>) = job
+        .targets
+        .iter()
+        .cloned()
+        .partition(|(t, _)| t.starts_with(hitch_core::drive::VIRTUAL_PREFIX));
+    let mut failed = 0;
+    for (i, (target, conf)) in virt.iter().enumerate() {
+        if let Err(message) = make_virtual_disk(job, image, target, conf, i, tx).await {
+            failed += 1;
+            let _ = tx
+                .send(Event::Helper(HelperEvent::Error {
+                    target: Some(target.clone()),
+                    message,
+                }))
+                .await;
+        }
+    }
+    let drives = if real.is_empty() {
+        Ok(())
+    } else {
+        write_drives(job, image, &real, tx).await
+    };
+    match (drives, failed) {
+        (Err(e), _) => Err(e),
+        (Ok(()), 0) => Ok(()),
+        (Ok(()), n) => Err(format!(
+            "{n} of {} virtual disks could not be saved",
+            virt.len()
+        )),
+    }
+}
+
+/// `qemu-img` next to the app (Windows releases bundle it with QEMU), else on the PATH.
+fn qemu_img() -> PathBuf {
+    let exe = format!("qemu-img{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("qemu").join(&exe)))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| PathBuf::from(exe))
+}
+
+/// One virtual disk: copy the image (grown to the disk's size), give it its own IDs and
+/// first-start settings with the helper (an image file needs no permission), then convert it
+/// to the file's format. Reports like a drive, so the progress screen shows it as one.
+async fn make_virtual_disk(
+    job: &Job,
+    image: &Path,
+    target: &str,
+    conf: &str,
+    n: usize,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let out = PathBuf::from(target.trim_start_matches(hitch_core::drive::VIRTUAL_PREFIX));
+    let format = hitch_core::drive::virtual_format(&out.display().to_string())
+        .ok_or_else(|| format!("{} is not a virtual disk format Hitch knows", out.display()))?;
+    let len = std::fs::metadata(image)
+        .map_err(|e| format!("reading {}: {e}", image.display()))?
+        .len();
+    let disk_len = crate::model::VIRTUAL_DISK_BYTES.max(len);
+    // Raw images are written in place; other formats go through a raw copy in the work folder.
+    let raw = if format == "raw" {
+        out.clone()
+    } else {
+        job.work.join(format!("vdisk-{}.img", n + 1))
+    };
+    let _ = tx
+        .send(Event::Helper(HelperEvent::Started {
+            target: target.into(),
+            total_bytes: len,
+        }))
+        .await;
+    let copied: Result<(), String> = async {
+        let mut src = tokio::fs::File::open(image)
+            .await
+            .map_err(|e| format!("opening {}: {e}", image.display()))?;
+        let mut dst = tokio::fs::File::create(&raw)
+            .await
+            .map_err(|e| format!("creating {}: {e}", raw.display()))?;
+        let mut buf = vec![0u8; 4 << 20];
+        let (mut done, t0, mut last) = (0u64, std::time::Instant::now(), 0u64);
+        loop {
+            let k = src.read(&mut buf).await.map_err(|e| e.to_string())?;
+            if k == 0 {
+                break;
+            }
+            dst.write_all(&buf[..k]).await.map_err(|e| e.to_string())?;
+            done += k as u64;
+            if done - last >= 64 << 20 || done == len {
+                last = done;
+                let secs = t0.elapsed().as_secs_f64().max(0.001);
+                let _ = tx
+                    .send(Event::Helper(HelperEvent::Progress {
+                        target: target.into(),
+                        phase: Phase::Writing,
+                        done_bytes: done,
+                        total_bytes: len,
+                        bytes_per_sec: (done as f64 / secs) as u64,
+                    }))
+                    .await;
+            }
+        }
+        dst.set_len(disk_len).await.map_err(|e| e.to_string())?;
+        dst.flush().await.map_err(|e| e.to_string())
+    }
+    .await;
+    let fail = |e: String, raw: &Path| {
+        if format != "raw" {
+            let _ = std::fs::remove_file(raw);
+        }
+        e
+    };
+    copied.map_err(|e| fail(e, &raw))?;
+
+    // Its own disk IDs, filesystem ID and first-start settings, from the helper.
+    let conf_path = job.work.join(format!("firstboot-vdisk-{}.conf", n + 1));
+    write_private(&conf_path, conf)?;
+    let personalized = std::sync::Mutex::new(None);
+    let args = vec![
+        "personalize".to_string(),
+        "--image-file".into(),
+        raw.display().to_string(),
+        "--firstboot".into(),
+        conf_path.display().to_string(),
+    ];
+    let r = run_tool(&tool("hitch-helper"), &args, false, tx, |line| {
+        match HelperEvent::from_line(line).ok()? {
+            HelperEvent::Personalized {
+                disk_guid,
+                firstboot_conf,
+                fs_uuid,
+                fs_uuid_kept,
+                ..
+            } => {
+                // Shown once the file is finished.
+                *personalized.lock().unwrap() = Some(HelperEvent::Personalized {
+                    target: target.into(),
+                    disk_guid,
+                    firstboot_conf,
+                    fs_uuid,
+                    fs_uuid_kept,
+                });
+                None
+            }
+            HelperEvent::Error { message, .. } => Some(Event::Note(message)),
+            _ => None,
+        }
+    })
+    .await;
+    let _ = std::fs::remove_file(&conf_path); // it holds a password hash
+    r.map_err(|e| fail(e, &raw))?;
+
+    if format != "raw" {
+        let _ = tx
+            .send(Event::Note(format!(
+                "saving {} as {}",
+                out.display(),
+                format.to_ascii_uppercase()
+            )))
+            .await;
+        let mut args = vec!["convert", "-O", format];
+        if format == "vhdx" || format == "vpc" {
+            args.extend(["-o", "subformat=dynamic"]);
+        }
+        let mut cmd = tokio::process::Command::new(qemu_img());
+        cmd.args(&args).arg(&raw).arg(&out);
+        no_window(&mut cmd);
+        let res = cmd.output().await;
+        let _ = std::fs::remove_file(&raw);
+        match res {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => {
+                let _ = std::fs::remove_file(&out);
+                return Err(format!(
+                    "qemu-img could not write {}: {}",
+                    out.display(),
+                    String::from_utf8_lossy(&o.stderr).trim()
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(
+                    "qemu-img is needed for this format. Install it (Debian/Ubuntu: qemu-utils, Fedora: qemu-img, Arch: qemu-img), or save as a raw .img"
+                        .into(),
+                );
+            }
+            Err(e) => return Err(format!("running qemu-img: {e}")),
+        }
+    }
+    let _ = tx
+        .send(Event::Helper(HelperEvent::Finished {
+            target: target.into(),
+            verified: false,
+        }))
+        .await;
+    if let Some(p) = personalized.into_inner().unwrap() {
+        let _ = tx.send(Event::Helper(p)).await;
+    }
+    Ok(())
+}
+
+async fn write_drives(
+    job: &Job,
+    image: &Path,
+    targets: &[(String, String)],
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<(), String> {
     let mut write = vec![
         "write".to_string(),
         "--image".into(),
@@ -446,7 +654,7 @@ async fn write_drives(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> 
     if let Some(label) = &job.boot_label {
         write.extend(["--boot-label".into(), label.clone()]);
     }
-    for (i, (target, conf)) in job.targets.iter().enumerate() {
+    for (i, (target, conf)) in targets.iter().enumerate() {
         let path = job.work.join(format!("firstboot-{}.conf", i + 1));
         write_private(&path, conf)?;
         write.extend(["--target".into(), target.clone()]);
@@ -490,7 +698,7 @@ async fn write_drives(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> 
     })
     .await;
     // The configs hold password hashes: never leave them behind.
-    for i in 0..job.targets.len() {
+    for i in 0..targets.len() {
         let _ = std::fs::remove_file(job.work.join(format!("firstboot-{}.conf", i + 1)));
     }
     r

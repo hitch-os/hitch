@@ -126,6 +126,10 @@ pub struct Wizard {
 }
 
 /// A password that is easy to read out and type: three groups of four, e.g. `kvb7-m2qa-x9rt`.
+/// How big a virtual disk looks to the system inside it. Dynamic formats only take the space
+/// that is used.
+pub const VIRTUAL_DISK_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+
 /// No look-alikes (0/o, 1/l/i).
 pub fn generate_password() -> String {
     const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
@@ -383,8 +387,10 @@ impl Wizard {
         })
     }
 
-    /// Replace the drive list (drives come and go); drop selections that are gone.
-    pub fn set_drives(&mut self, drives: Vec<Drive>) {
+    /// Replace the drive list (drives come and go); drop selections that are gone. Virtual
+    /// disk files the user added stay: the helper never lists them.
+    pub fn set_drives(&mut self, mut drives: Vec<Drive>) {
+        drives.extend(self.drives.iter().filter(|d| d.is_virtual()).cloned());
         self.selected.retain(|id| {
             drives
                 .iter()
@@ -414,7 +420,39 @@ impl Wizard {
     }
 
     pub fn usb_drives(&self) -> Vec<&Drive> {
-        self.drives.iter().filter(|d| !d.is_internal()).collect()
+        self.drives
+            .iter()
+            .filter(|d| !d.is_internal() && !d.is_virtual())
+            .collect()
+    }
+
+    pub fn virtual_disks(&self) -> Vec<&Drive> {
+        self.drives.iter().filter(|d| d.is_virtual()).collect()
+    }
+
+    /// Add a virtual disk file as a target and pick it. The file's extension says its format
+    /// (an unknown one becomes `.vhdx`); the system sees a disk of `VIRTUAL_DISK_BYTES`.
+    pub fn add_virtual_disk(&mut self, path: &str) {
+        let path = if hitch_core::drive::virtual_format(path).is_some() {
+            path.to_string()
+        } else {
+            format!("{path}.vhdx")
+        };
+        let d = Drive::virtual_disk(&path, VIRTUAL_DISK_BYTES);
+        if !self.drives.iter().any(|x| x.id == d.id) {
+            self.drives.push(d.clone());
+        }
+        if !self.selected.contains(&d.id) {
+            self.selected.push(d.id);
+        }
+        self.sync_rows();
+    }
+
+    /// Whether any picked target is a virtual disk file.
+    pub fn any_virtual(&self) -> bool {
+        self.drives
+            .iter()
+            .any(|d| d.is_virtual() && self.selected.contains(&d.id))
     }
 
     pub fn internal_drives(&self) -> Vec<&Drive> {
@@ -571,7 +609,7 @@ impl Wizard {
     /// Supported for single-drive Windows To Go on Windows, and for single-drive installs
     /// (Windows To Go and native Linux builders) on Linux.
     pub fn can_direct_to_drive(&self) -> bool {
-        if self.selected.len() > 1 {
+        if self.selected.len() > 1 || self.any_virtual() {
             return false;
         }
         let Some(e) = self.picked_entry() else {
@@ -780,6 +818,31 @@ pub(crate) mod tests {
             drive("/dev/nvme0n1", 1000, Bus::Nvme, true),
         ]);
         w
+    }
+
+    #[test]
+    fn a_virtual_disk_is_picked_kept_and_written_through_an_image() {
+        let mut w = wizard();
+        w.pick("ubuntu-desktop@24.04");
+        w.add_virtual_disk("/home/me/VMs/lab");
+        let id = DriveId("vdisk:/home/me/VMs/lab.vhdx".into());
+        assert!(
+            w.is_selected(&id),
+            "an unknown extension becomes .vhdx and is picked"
+        );
+        assert!(w.any_virtual());
+        assert!(!w.can_direct_to_drive(), "a file needs the built image");
+        // Drives coming and going don't drop it; it's not a USB drive.
+        w.set_drives(vec![drive("/dev/sdb", 64, Bus::Usb, false)]);
+        assert!(w.is_selected(&id));
+        assert_eq!(w.virtual_disks().len(), 1);
+        assert!(w.usb_drives().iter().all(|d| !d.is_virtual()));
+        w.select_all_usb();
+        assert_eq!(w.selected.len(), 2);
+        // Adding the same file again changes nothing.
+        w.add_virtual_disk("/home/me/VMs/lab.vhdx");
+        assert_eq!(w.virtual_disks().len(), 1);
+        assert_eq!(w.selected.len(), 2);
     }
 
     #[test]

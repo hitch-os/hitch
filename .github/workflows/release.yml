@@ -56,6 +56,8 @@ jobs:
           dir=dist/hitch-windows-x64/qemu
           mkdir -p "$dir"
           cp /ucrt64/bin/qemu-system-x86_64.exe "$dir/"
+          # qemu-img: saves systems as virtual disks (.vhdx, .qcow2, .vmdk).
+          cp /ucrt64/bin/qemu-img.exe "$dir/"
           cp /ucrt64/share/qemu/*.bin /ucrt64/share/qemu/*.rom "$dir/"
           # Loaded at run time, so no import table names them: MSYS2's SDL2 is sdl2-compat,
           # which loads SDL3.
@@ -66,7 +68,7 @@ jobs:
           # copy of it runs from QEMU's folder: it then looks where Windows will look.
           cp /ucrt64/bin/ntldd.exe "$dir/hitch-ntldd.exe"
           for round in 1 2 3 4 5 6 7 8 9 10; do
-              missing=$(cd "$dir" && PATH=/usr/bin ./hitch-ntldd.exe -R ./qemu-system-x86_64.exe $runtime |
+              missing=$(cd "$dir" && PATH=/usr/bin ./hitch-ntldd.exe -R ./qemu-system-x86_64.exe ./qemu-img.exe $runtime |
                   awk -F' => ' '$2 ~ /not found/ { gsub(/^[ \t]+/, "", $1); print $1 }' | sort -u)
               # Only what MSYS2 provides; the rest are Windows' own (API sets and system
               # DLLs that ntldd cannot resolve from here but Windows always does).
@@ -79,7 +81,7 @@ jobs:
               for name in $copy; do cp "/ucrt64/bin/$name" "$dir/"; done
           done
           # What is found nowhere: neither MSYS2 nor Windows has it (API sets are virtual).
-          (cd "$dir" && PATH=/usr/bin ./hitch-ntldd.exe -R ./qemu-system-x86_64.exe $runtime) |
+          (cd "$dir" && PATH=/usr/bin ./hitch-ntldd.exe -R ./qemu-system-x86_64.exe ./qemu-img.exe $runtime) |
               awk -F' => ' '$2 ~ /not found/ { gsub(/^[ \t]+/, "", $1); print $1 }' | sort -u |
               grep -viE '^(api|ext)-ms-' | while read -r name; do
                   if [ ! -f "/c/Windows/System32/$name" ]; then echo "found nowhere: $name"; fi

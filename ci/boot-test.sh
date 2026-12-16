@@ -397,6 +397,21 @@ fi
 # The drive is bigger than the image: the backup GPT is no longer at the end.
 truncate -s +2G os.img
 
+# HITCH_VDISK=qcow2|vhdx|vmdk: the app's "Save as a virtual disk" converts the personalised
+# image with qemu-img, as here; the test then boots that file instead.
+vdisk=${HITCH_VDISK:-no}
+stick_file=os.img
+stick_format=raw
+if [[ $vdisk != no ]]; then
+    say "Saving as a $vdisk virtual disk (qemu-img convert, as the app does)"
+    vdisk_opts=()
+    [[ $vdisk == vhdx ]] && vdisk_opts=(-o subformat=dynamic)
+    qemu-img convert -O "$vdisk" "${vdisk_opts[@]}" os.img "os.$vdisk"
+    qemu-img info "os.$vdisk"
+    stick_file=os.$vdisk
+    stick_format=$vdisk
+fi
+
 # --- 4. Boot from the removable path, as a USB stick, Secure Boot on --------------------
 # (Systems without a signed bootloader, like Pop!_OS, boot with Secure Boot off.)
 if grep -qE 'no signed bootloader|Secure Boot off' build.log; then
@@ -423,7 +438,7 @@ qemu-system-x86_64 \
     -drive if=pflash,format=raw,unit=1,file=vars.fd \
     "${twin_args[@]}" \
     -device qemu-xhci \
-    -drive if=none,id=stick,format=raw,file=os.img \
+    -drive "if=none,id=stick,format=$stick_format,file=$stick_file" \
     -device usb-storage,drive=stick,removable=on,bootindex=0 \
     -nic user,model=virtio-net-pci \
     -vga std -display none -monitor unix:monitor.sock,server,nowait -serial file:serial.log \

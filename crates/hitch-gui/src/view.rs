@@ -875,6 +875,39 @@ fn drives(app: &App) -> E<'_> {
             list = list.push(rise(app.motion.drive_in(&d.id.0), drive_row(app, d)));
         }
     }
+    // Windows To Go is built straight onto its drive, so there is no image to save.
+    let windows = w
+        .picked_entry()
+        .is_some_and(|e| e.family == hitch_core::catalog::Family::Windows);
+    if !windows {
+        let vdisks = w.virtual_disks();
+        list = list.push(space().height(8)).push(
+            row![
+                text("Virtual disks").size(12).font(SEMIBOLD).color(MUTED),
+                space::horizontal(),
+                button(text("Save as a virtual disk…").size(12).font(MEDIUM))
+                    .padding([5, 10])
+                    .style(style::secondary)
+                    .on_press(Message::AddVirtualDisk),
+            ]
+            .align_y(Alignment::Center)
+            .padding([0, 2]),
+        );
+        if vdisks.is_empty() {
+            list = list.push(
+                container(
+                    text("A .vhdx, .qcow2 or .vmdk file for Hyper-V, VirtualBox, VMware or QEMU. No drive needed.")
+                        .size(13),
+                )
+                .padding(14)
+                .width(Length::Fill)
+                .style(style::dashed),
+            );
+        }
+        for d in vdisks {
+            list = list.push(rise(app.motion.drive_in(&d.id.0), drive_row(app, d)));
+        }
+    }
     let mut body = column![top].spacing(18);
     if let Some(e) = &app.drives_error {
         body = body.push(
@@ -898,12 +931,27 @@ fn drives(app: &App) -> E<'_> {
     .into()
 }
 
+/// A target as people read it: a virtual disk's path without the `vdisk:` tag.
+fn shown_target(t: &str) -> &str {
+    t.strip_prefix(hitch_core::drive::VIRTUAL_PREFIX)
+        .unwrap_or(t)
+}
+
 fn drive_detail(d: &Drive) -> String {
     let bus = match d.bus {
         hitch_core::Bus::Usb => "USB",
         hitch_core::Bus::Sata => "SATA",
         hitch_core::Bus::Nvme => "NVMe",
         hitch_core::Bus::Other => "Drive",
+        hitch_core::Bus::File => {
+            let path = d.id.0.trim_start_matches(hitch_core::drive::VIRTUAL_PREFIX);
+            let kind = path.rsplit_once('.').map(|(_, e)| e.to_ascii_uppercase());
+            return format!(
+                "{} virtual disk · {}",
+                kind.unwrap_or_else(|| "VHDX".into()),
+                path
+            );
+        }
     };
     let mut parts = vec![bus.to_string(), d.id.0.clone()];
     if !d.mountpoints.is_empty() {
@@ -1376,7 +1424,7 @@ fn review(app: &App) -> E<'_> {
                 row![
                     column![
                         text(d.model.trim()).size(14).font(SEMIBOLD),
-                        text(&d.id.0).size(12).color(MUTED)
+                        text(shown_target(&d.id.0)).size(12).color(MUTED)
                     ]
                     .width(Length::FillPortion(3)),
                     text(d.size_human()).size(13).width(Length::FillPortion(1)),
@@ -1683,7 +1731,7 @@ fn done(app: &App) -> E<'_> {
                     tick,
                     column![
                         text(&d.model).size(14).font(SEMIBOLD),
-                        text(format!("{} · {}", d.target, d.size))
+                        text(format!("{} · {}", shown_target(&d.target), d.size))
                             .size(12)
                             .color(MUTED)
                     ]
