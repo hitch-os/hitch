@@ -582,7 +582,7 @@ fn make_account(full_name: &str, username: &str, password: &str) -> Result<()> {
         return Ok(());
     }
     // Strict PAM rules (openSUSE Leap 16.0) refuse chpasswd: set a SHA-512 hash directly.
-    log_line("chpasswd refused; setting the password hash with usermod");
+    note("chpasswd refused; setting the password hash with usermod");
     let hash = Command::new("openssl")
         .args(["passwd", "-6", "-stdin"])
         .stdin(Stdio::piped())
@@ -609,12 +609,16 @@ fn make_account(full_name: &str, username: &str, password: &str) -> Result<()> {
     Ok(())
 }
 
-/// Sets the password through chpasswd; false when it refuses.
+/// Sets the password through chpasswd; false when it refuses or cannot be started (openSUSE
+/// Leap 16.0 refuses it from here with EACCES), as hitch-account falls through to usermod.
 fn chpasswd(username: &str, password: &str) -> Result<bool> {
-    let mut child = Command::new("chpasswd")
-        .stdin(Stdio::piped())
-        .spawn()
-        .context("failed to run chpasswd")?;
+    let mut child = match Command::new("chpasswd").stdin(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            note(&format!("could not start chpasswd ({e})"));
+            return Ok(false);
+        }
+    };
     if let Some(mut stdin) = child.stdin.take() {
         writeln!(stdin, "{username}:{password}")?;
     }
