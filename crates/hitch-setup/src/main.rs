@@ -16,15 +16,65 @@ use std::process::ExitCode;
 
 fn read_os_name() -> Option<String> {
     let text = std::fs::read_to_string("/etc/os-release").ok()?;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("PRETTY_NAME=") {
-            let trimmed = rest.trim().trim_matches('"').trim();
-            if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
-            }
-        }
+    let product = std::fs::read_to_string("/etc/hitch/system-name").ok();
+    os_name(&text, product.as_deref())
+}
+
+/// PRETTY_NAME from os-release, with its NAME swapped for `product` (what the builder found
+/// on the ISO): Ubuntu's flavours keep Ubuntu's os-release, so "Ubuntu 26.04.1 LTS" on
+/// Lubuntu becomes "Lubuntu 26.04.1 LTS".
+fn os_name(os_release: &str, product: Option<&str>) -> Option<String> {
+    let field = |key: &str| {
+        os_release.lines().find_map(|l| {
+            let v = l.strip_prefix(key)?.strip_prefix('=')?;
+            let v = v.trim().trim_matches('"').trim();
+            (!v.is_empty()).then(|| v.to_string())
+        })
+    };
+    let pretty = field("PRETTY_NAME")?;
+    let product = product
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && p.len() <= 64);
+    if let (Some(product), Some(name)) = (product, field("NAME"))
+        && product != name
+        && let Some(rest) = pretty.strip_prefix(&name)
+        && rest.starts_with(' ')
+    {
+        return Some(format!("{product}{rest}"));
     }
-    None
+    Some(pretty)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::os_name;
+
+    const UBUNTU: &str =
+        "PRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\n";
+
+    #[test]
+    fn a_flavour_is_named_on_its_own_os_release() {
+        assert_eq!(
+            os_name(UBUNTU, Some("Lubuntu\n")).unwrap(),
+            "Lubuntu 26.04.1 LTS"
+        );
+        assert_eq!(
+            os_name(UBUNTU, Some("Ubuntu Studio")).unwrap(),
+            "Ubuntu Studio 26.04.1 LTS"
+        );
+        assert_eq!(
+            os_name(UBUNTU, Some("Ubuntu")).unwrap(),
+            "Ubuntu 26.04.1 LTS"
+        );
+        assert_eq!(os_name(UBUNTU, None).unwrap(), "Ubuntu 26.04.1 LTS");
+        // A PRETTY_NAME that doesn't start with NAME is kept.
+        let mint = "PRETTY_NAME=\"Linux Mint 22.3\"\nNAME=\"Linux Mint\"\n";
+        assert_eq!(
+            os_name(mint, Some("Linux Mint")).unwrap(),
+            "Linux Mint 22.3"
+        );
+        assert!(os_name("NAME=x\n", None).is_none());
+    }
 }
 
 fn read_hostname() -> String {

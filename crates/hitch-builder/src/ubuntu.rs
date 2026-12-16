@@ -991,6 +991,19 @@ fn build_inner(req: &UbuntuBuild, kind: LiveKind, cx: &mut Ctx) -> Result<Built>
         h.write_file(&join(&root, "etc/fstab"), &togo::fstab(), 0o644)?;
     }
     h.write_file(&join(&root, "etc/hostname"), "hitch\n", 0o644)?;
+    // Ubuntu's flavours keep Ubuntu's os-release; Hitch's first-start screen names the
+    // flavour from this.
+    if let Some(product) = info
+        .as_ref()
+        .map(IsoInfo::product)
+        .filter(|p| !p.is_empty())
+    {
+        h.write_file(
+            &join(&root, "etc/hitch/system-name"),
+            &format!("{product}\n"),
+            0o644,
+        )?;
+    }
     // Empty machine-id: the first boot makes a new one (hitch-firstboot does too).
     h.write_file(&join(&root, "etc/machine-id"), "", 0o444)?;
     h.remove_file(&join(&root, "var/lib/dbus/machine-id"))?;

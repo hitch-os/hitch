@@ -38,6 +38,17 @@ impl IsoInfo {
             .map(str::to_string);
         (!name.is_empty()).then_some(IsoInfo { name, arch })
     }
+
+    /// The system's name without its version, e.g. `Lubuntu` or `Ubuntu Studio`.
+    pub fn product(&self) -> &str {
+        let end = self
+            .name
+            .split_whitespace()
+            .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))
+            .and_then(|w| self.name.find(w))
+            .unwrap_or(self.name.len());
+        self.name[..end].trim()
+    }
 }
 
 /// One entry of `install-sources.yaml`.
@@ -450,6 +461,10 @@ mod tests {
         assert_eq!(i.arch.as_deref(), Some("amd64"));
         let m = IsoInfo::parse("Linux Mint 22 \"Wilma\" - Release amd64 20240722").unwrap();
         assert_eq!(m.name, "Linux Mint 22");
+        assert_eq!(m.product(), "Linux Mint");
+        let s =
+            IsoInfo::parse("Ubuntu Studio 26.04 LTS \"Resolute Raccoon\" - Release amd64").unwrap();
+        assert_eq!(s.product(), "Ubuntu Studio");
         assert!(IsoInfo::parse("").is_none());
     }
 
