@@ -786,6 +786,32 @@ pub fn save_prefs(path: &Path, prefs: &Prefs) {
 mod tests {
     use super::*;
 
+    /// The real update path against the live releases: build with `HITCH_VERSION` set to an
+    /// older release and `HITCH_UPDATE_TEST_DIR` pointing at that release's unpacked portable
+    /// folder, then `cargo test -p hitch-gui live_portable_update -- --ignored`. It finds the
+    /// newer Beta release, downloads it, checks the signature and checksum and starts the
+    /// swapper, which replaces the folder once this test exits.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "needs the network and a portable folder"]
+    async fn live_portable_update() {
+        use iced::futures::StreamExt;
+        let dir = PathBuf::from(std::env::var("HITCH_UPDATE_TEST_DIR").expect("set the folder"));
+        let kind = InstallKind::WindowsPortable(dir.clone());
+        let found = check(Channel::Beta, kind.clone())
+            .await
+            .expect("a newer Beta release");
+        eprintln!("{CURRENT_VERSION} -> {} ({})", found.tag, found.asset_name);
+        let mut events = std::pin::pin!(apply_stream(found, kind, dir.join("work")));
+        let mut last = None;
+        while let Some(ev) = events.next().await {
+            if let Event::Finished(r) = ev {
+                last = Some(r);
+            }
+        }
+        assert_eq!(last.expect("finished"), Ok(Applied::ExitNow));
+    }
+
     /// A server that answers byte ranges, slowly and in small pieces, and drops the first
     /// connection of each range halfway: the parts come back whole and in the right place.
     #[tokio::test(flavor = "multi_thread")]

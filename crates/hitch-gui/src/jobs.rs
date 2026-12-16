@@ -1659,6 +1659,83 @@ mod tests {
         assert_eq!(age_words(3 * 86400), "3 days ago");
     }
 
+    /// "Copy a disk image" to virtual disks, end to end with a real `qemu-img` (on the PATH):
+    /// a qcow2 with known bytes goes to a raw, a VHDX and a qcow2 target, and each one reads
+    /// back as the same disk. `cargo test -p hitch-gui copy_image_to_virtual -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs qemu-img"]
+    async fn copy_image_to_virtual_disks() {
+        use iced::futures::StreamExt;
+        let dir = std::env::temp_dir().join(format!("hitch-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // A raw disk with a pattern, made into the qcow2 the user would pick.
+        let raw = dir.join("src.img");
+        let data: Vec<u8> = (0..(4u32 << 20)).map(|i| (i * 7 % 251) as u8).collect();
+        std::fs::write(&raw, &data).unwrap();
+        let src = dir.join("lab.qcow2");
+        let st = std::process::Command::new(qemu_img())
+            .args(["convert", "-f", "raw", "-O", "qcow2"])
+            .arg(&raw)
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let img = inspect_image(src.clone()).await.unwrap();
+        assert_eq!((img.format, img.size_bytes), ("qcow2", 4 << 20));
+        let outs = ["out.img", "out.vhdx", "out.qcow2"].map(|n| dir.join(n));
+        let job = Job {
+            demo: false,
+            family: Family::Casper,
+            entry_id: String::new(),
+            iso: None,
+            download: None,
+            work: dir.join("work"),
+            targets: outs
+                .iter()
+                .map(|p| (format!("vdisk:{}", p.display()), String::new()))
+                .collect(),
+            language: hitch_core::lang::LANGUAGES[0],
+            keyboard: "us",
+            direct_to_drive: false,
+            boot_label: None,
+            this_pc: false,
+            windows_edition_index: None,
+            windows_hostname: None,
+            windows_account: None,
+            copy_image: Some((src.clone(), img.format)),
+        };
+        let mut events = std::pin::pin!(run(job));
+        let mut finished = 0;
+        while let Some(ev) = events.next().await {
+            match ev {
+                Event::Helper(HelperEvent::Finished { .. }) => finished += 1,
+                Event::Helper(HelperEvent::Error { message, .. }) => panic!("{message}"),
+                Event::Failed(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        assert_eq!(finished, 3);
+        for out in &outs {
+            let back = dir.join("back.img");
+            let fmt = hitch_core::drive::virtual_format(&out.display().to_string()).unwrap();
+            let st = std::process::Command::new(qemu_img())
+                .args(["convert", "-f", fmt, "-O", "raw"])
+                .arg(out)
+                .arg(&back)
+                .status()
+                .unwrap();
+            assert!(st.success());
+            assert!(
+                std::fs::read(&back).unwrap() == data,
+                "{} differs",
+                out.display()
+            );
+            std::fs::remove_file(&back).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn a_raw_image_is_read_without_qemu_img() {
         let dir = std::env::temp_dir().join(format!("hitch-img-{}", std::process::id()));
