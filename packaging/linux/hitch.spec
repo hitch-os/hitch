@@ -1,4 +1,4 @@
-Name:           hitch
+Name:           hitch-os
 Version:        %{_version}
 Release:        %{_release}%{?dist}
 Summary:        Install full, persistent Linux systems onto USB drives
@@ -17,6 +17,9 @@ Requires:       libxkbcommon-x11
 Requires:       fontconfig
 Recommends:     udisks2
 Recommends:     polkit
+# Until 0.2.0 the package was called hitch, as is an unrelated TLS proxy in Fedora (1.8):
+# this replaces only ours.
+Obsoletes:      hitch < 0.2.0
 
 %global debug_package %{nil}
 

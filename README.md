@@ -65,20 +65,20 @@ through your package manager.
 ```bash
 curl -fsSL https://hitch-os.github.io/hitch/apt/hitch.gpg | sudo tee /usr/share/keyrings/hitch-archive-keyring.gpg >/dev/null
 echo "deb [arch=amd64 signed-by=/usr/share/keyrings/hitch-archive-keyring.gpg] https://hitch-os.github.io/hitch/apt stable main" | sudo tee /etc/apt/sources.list.d/hitch.list >/dev/null
-sudo apt update && sudo apt install hitch
+sudo apt update && sudo apt install hitch-os
 ```
 
 **Fedora (`dnf`):**
 ```bash
 sudo curl -fsSL https://hitch-os.github.io/hitch/rpm/hitch.repo -o /etc/yum.repos.d/hitch.repo
-sudo dnf install hitch
+sudo dnf install hitch-os
 ```
 
 **openSUSE (`zypper`):**
 ```bash
 sudo zypper addrepo --refresh https://hitch-os.github.io/hitch/rpm/hitch.repo
 sudo zypper --gpg-auto-import-keys refresh
-sudo zypper install hitch
+sudo zypper install hitch-os
 ```
 
 **Arch Linux, CachyOS (`pacman`):**
@@ -86,7 +86,7 @@ sudo zypper install hitch
 curl -fsSL https://hitch-os.github.io/hitch/arch/hitch.asc | sudo pacman-key --add -
 sudo pacman-key --lsign-key "$(curl -fsSL https://hitch-os.github.io/hitch/arch/hitch.asc | gpg --show-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
 printf '\n[hitch]\nServer = https://hitch-os.github.io/hitch/arch/$arch\n' | sudo tee -a /etc/pacman.conf >/dev/null
-sudo pacman -Sy hitch
+sudo pacman -Sy hitch-os
 ```
 
 An AUR `PKGBUILD` and `winget` manifests are in [`packaging/`](packaging/).

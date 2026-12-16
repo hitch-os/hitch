@@ -28,6 +28,10 @@ All notable changes to Hitch are documented in this file.
 - The first-start screen names Ubuntu's flavours (Lubuntu, Kubuntu, ...) instead of "Ubuntu".
 
 ### Changed
+- **The Linux packages are now called `hitch-os`** (`apt install hitch-os`, `dnf install
+  hitch-os`, `pacman -S hitch-os`). Debian, Ubuntu and Fedora have an unrelated TLS proxy
+  called `hitch` with a higher version, which `apt install hitch` picked instead. Existing
+  installs move over by themselves on the next upgrade, and the other `hitch` is never touched.
 - Pre-releases reach only the Beta update channel, not the package repositories or `install.sh`.
 - The builder VM's tools are fetched by the app over the PC's own connection (much faster than
   from inside the VM); old Alpine downloads are removed.

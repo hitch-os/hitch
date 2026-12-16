@@ -280,14 +280,14 @@ jobs:
             "$deb_root/usr/bin" \
             "$deb_root/usr/share/applications" \
             "$deb_root/usr/share/icons" \
-            "$deb_root/usr/share/doc/hitch"
+            "$deb_root/usr/share/doc/hitch-os"
           install -m 755 target/release/hitch-os target/release/hitch-build target/release/hitch-helper guest/hitch-setup "$deb_root/usr/bin/"
           install -m 644 assets/linux/hitch-os.desktop "$deb_root/usr/share/applications/"
           cp -r assets/brand/linux/hicolor "$deb_root/usr/share/icons/"
-          install -m 644 LICENSE NOTICE "$deb_root/usr/share/doc/hitch/"
+          install -m 644 LICENSE NOTICE "$deb_root/usr/share/doc/hitch-os/"
           size_kb=$(du -sk "$deb_root/usr" | awk '{print $1}')
           cat > "$deb_root/DEBIAN/control" <<EOF
-          Package: hitch
+          Package: hitch-os
           Version: ${pkg_ver}
           Section: utils
           Priority: optional
@@ -297,12 +297,34 @@ jobs:
           Homepage: https://github.com/hitch-os/hitch
           Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1
           Recommends: udisks2, polkitd | policykit-1
+          Breaks: hitch (<< 0.2.0~)
+          Replaces: hitch (<< 0.2.0~)
           Description: Install full, persistent Linux systems onto USB drives
            Hitch builds portable Linux installations from official distro ISOs on your
            own PC and writes them to one or more USB or secondary drives at once.
           EOF
-          dpkg-deb --root-owner-group --build "$deb_root" "dist/hitch_${pkg_ver}_amd64.deb"
-          dpkg-deb --info "dist/hitch_${pkg_ver}_amd64.deb"
+          dpkg-deb --root-owner-group --build "$deb_root" "dist/hitch-os_${pkg_ver}_amd64.deb"
+          dpkg-deb --info "dist/hitch-os_${pkg_ver}_amd64.deb"
+          # Until 0.2.0 the package was called hitch, as is an unrelated TLS proxy in Debian,
+          # Ubuntu and Fedora with a higher version (1.7.2): without this, `apt upgrade` on a PC
+          # with our repository would swap Hitch for it. The epoch puts ours ahead.
+          trans_root="dist/deb-transitional"
+          mkdir -p "$trans_root/DEBIAN" "$trans_root/usr/share/doc/hitch"
+          install -m 644 LICENSE "$trans_root/usr/share/doc/hitch/"
+          cat > "$trans_root/DEBIAN/control" <<EOF
+          Package: hitch
+          Version: 1:${pkg_ver}
+          Section: oldlibs
+          Priority: optional
+          Architecture: all
+          Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
+          Homepage: https://github.com/hitch-os/hitch
+          Depends: hitch-os (>= ${pkg_ver})
+          Description: transitional package for hitch-os
+           Hitch's package is now called hitch-os. This package only brings it in and can
+           be removed.
+          EOF
+          dpkg-deb --root-owner-group --build "$trans_root" "dist/hitch_${pkg_ver}_all.deb"
 
           # 3. Fedora / openSUSE .rpm
           rpm_top="$PWD/dist/rpmbuild"
@@ -347,7 +369,7 @@ jobs:
       - name: Smoke-test .deb (install, run GUI headless, uninstall)
         run: |
           set -euxo pipefail
-          sudo apt-get install -y ./dist/hitch_*_amd64.deb
+          sudo apt-get install -y ./dist/hitch-os_*_amd64.deb
           /usr/bin/hitch-build --version
           /usr/bin/hitch-helper --version
           /usr/bin/hitch-helper list | head -c 200; echo
@@ -358,7 +380,8 @@ jobs:
             timeout 60 /usr/bin/hitch-os
           ls -la /tmp/deb-shots
           test -s /tmp/deb-shots/1-system.png
-          sudo apt-get remove -y hitch
+          dpkg-deb --field dist/hitch_*_all.deb Package Version Depends
+          sudo apt-get remove -y hitch-os
       - name: Smoke-test AppImage (run GUI headless)
         run: |
           set -euxo pipefail
@@ -372,19 +395,21 @@ jobs:
         run: |
           set -euxo pipefail
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest bash -euxo pipefail -c '
-            dnf install -y --setopt=install_weak_deps=False /dist/hitch-*.rpm
+            dnf install -y --setopt=install_weak_deps=False /dist/hitch-os-*.rpm
             hitch-build --version
             hitch-helper --version
             test -f /usr/share/applications/hitch-os.desktop
-            rpm -V hitch
+            rpm -V hitch-os
+            rpm -q --obsoletes hitch-os | grep -x "hitch < 0.2.0"
           '
       - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: |
             dist/hitch-linux-x86_64.tar.gz
-            dist/hitch_*_amd64.deb
-            dist/hitch-*.rpm
+            dist/hitch-os_*_amd64.deb
+            dist/hitch_*_all.deb
+            dist/hitch-os-*.rpm
             dist/Hitch-*-x86_64.AppImage
           retention-days: 14
 
@@ -494,7 +519,7 @@ jobs:
           if [[ "${GITHUB_REF_NAME}" != *-* ]]; then
           # 1. APT repository (Debian / Ubuntu / Mint / Zorin / Pop!_OS / LMDE / Kali)
           mkdir -p apt/pool/main apt/dists/stable/main/binary-amd64
-          cp "$GITHUB_WORKSPACE"/release-linux/hitch_*_amd64.deb apt/pool/main/
+          cp "$GITHUB_WORKSPACE"/release-linux/hitch-os_*_amd64.deb "$GITHUB_WORKSPACE"/release-linux/hitch_*_all.deb apt/pool/main/
           gpg --armor --export "$KEY_ID" > apt/hitch.asc
           gpg --export "$KEY_ID" > apt/hitch.gpg
           (
@@ -515,7 +540,7 @@ jobs:
 
           # 2. DNF / YUM repository (Fedora / openSUSE)
           mkdir -p rpm/x86_64
-          cp "$GITHUB_WORKSPACE"/release-linux/hitch-*.rpm rpm/x86_64/
+          cp "$GITHUB_WORKSPACE"/release-linux/hitch-os-*.rpm rpm/x86_64/
           gpg --armor --export "$KEY_ID" > rpm/hitch.asc
           cat > ~/.rpmmacros <<EOF
           %_signature gpg
@@ -523,7 +548,7 @@ jobs:
           %__gpg /usr/bin/gpg
           %_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback
           EOF
-          rpmsign --addsign rpm/x86_64/hitch-*.rpm
+          rpmsign --addsign rpm/x86_64/hitch-os-*.rpm
           createrepo_c --update rpm/x86_64
           gpg --batch --yes --detach-sign --armor --default-key "$KEY_ID" \
             -o rpm/x86_64/repodata/repomd.xml.asc rpm/x86_64/repodata/repomd.xml
@@ -554,8 +579,10 @@ jobs:
           isize=$(du -sb "$pkg_root" | awk '{print $1}')
           bdate=$(date +%s)
           cat > "$pkg_root/.PKGINFO" <<PKGINFO
-          pkgname = hitch
-          pkgbase = hitch
+          pkgname = hitch-os
+          pkgbase = hitch-os
+          replaces = hitch<0.2.0
+          conflict = hitch<0.2.0
           pkgver = ${arch_ver}-1
           pkgdesc = Install full, persistent Linux systems and Windows To Go onto USB or secondary drives
           url = https://hitch-os.github.io
@@ -578,7 +605,7 @@ jobs:
           optdepend = hivex: set Windows To Go registry keys on Linux
           optdepend = efibootmgr: register UEFI boot menu entries in This PC only mode
           PKGINFO
-          pkg_file="hitch-${arch_ver}-1-x86_64.pkg.tar.zst"
+          pkg_file="hitch-os-${arch_ver}-1-x86_64.pkg.tar.zst"
           (cd "$pkg_root" && tar --zstd -cf "$repo_dir/arch/x86_64/$pkg_file" .PKGINFO usr)
           gpg --batch --yes --detach-sign --default-key "$KEY_ID" \
             -o "arch/x86_64/${pkg_file}.sig" "arch/x86_64/${pkg_file}"
@@ -586,16 +613,16 @@ jobs:
           sha256=$(sha256sum "arch/x86_64/${pkg_file}" | awk '{print $1}')
           pgpsig=$(base64 -w0 "arch/x86_64/${pkg_file}.sig")
           db_stage="$(mktemp -d)"
-          mkdir -p "$db_stage/hitch-${arch_ver}-1"
-          cat > "$db_stage/hitch-${arch_ver}-1/desc" <<DESC
+          mkdir -p "$db_stage/hitch-os-${arch_ver}-1"
+          cat > "$db_stage/hitch-os-${arch_ver}-1/desc" <<DESC
           %FILENAME%
           ${pkg_file}
 
           %NAME%
-          hitch
+          hitch-os
 
           %BASE%
-          hitch
+          hitch-os
 
           %VERSION%
           ${arch_ver}-1
@@ -646,8 +673,14 @@ jobs:
           ntfs-3g: mount NTFS partitions for Windows To Go
           hivex: set Windows To Go registry keys on Linux
           efibootmgr: register UEFI boot menu entries in This PC only mode
+
+          %REPLACES%
+          hitch<0.2.0
+
+          %CONFLICTS%
+          hitch<0.2.0
           DESC
-          (cd "$db_stage" && tar -czf "$repo_dir/arch/x86_64/hitch.db.tar.gz" "hitch-${arch_ver}-1")
+          (cd "$db_stage" && tar -czf "$repo_dir/arch/x86_64/hitch.db.tar.gz" "hitch-os-${arch_ver}-1")
           cp "arch/x86_64/hitch.db.tar.gz" "arch/x86_64/hitch.db"
           gpg --batch --yes --detach-sign --default-key "$KEY_ID" \
             -o "arch/x86_64/hitch.db.tar.gz.sig" "arch/x86_64/hitch.db.tar.gz"

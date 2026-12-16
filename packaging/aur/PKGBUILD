@@ -15,8 +15,8 @@ optdepends=(
     'hivex: set Windows To Go registry keys on Linux'
     'efibootmgr: register UEFI boot menu entries in This PC only mode'
 )
-provides=('hitch')
-conflicts=('hitch')
+provides=('hitch-os')
+conflicts=('hitch-os' 'hitch<0.2.0')
 source=(
     "hitch-linux-x86_64-${pkgver}.tar.gz::https://github.com/hitch-os/hitch/releases/download/${_tag}/hitch-linux-x86_64.tar.gz"
 )
