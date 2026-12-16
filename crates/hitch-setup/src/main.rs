@@ -45,38 +45,6 @@ fn os_name(os_release: &str, product: Option<&str>) -> Option<String> {
     Some(pretty)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::os_name;
-
-    const UBUNTU: &str =
-        "PRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\n";
-
-    #[test]
-    fn a_flavour_is_named_on_its_own_os_release() {
-        assert_eq!(
-            os_name(UBUNTU, Some("Lubuntu\n")).unwrap(),
-            "Lubuntu 26.04.1 LTS"
-        );
-        assert_eq!(
-            os_name(UBUNTU, Some("Ubuntu Studio")).unwrap(),
-            "Ubuntu Studio 26.04.1 LTS"
-        );
-        assert_eq!(
-            os_name(UBUNTU, Some("Ubuntu")).unwrap(),
-            "Ubuntu 26.04.1 LTS"
-        );
-        assert_eq!(os_name(UBUNTU, None).unwrap(), "Ubuntu 26.04.1 LTS");
-        // A PRETTY_NAME that doesn't start with NAME is kept.
-        let mint = "PRETTY_NAME=\"Linux Mint 22.3\"\nNAME=\"Linux Mint\"\n";
-        assert_eq!(
-            os_name(mint, Some("Linux Mint")).unwrap(),
-            "Linux Mint 22.3"
-        );
-        assert!(os_name("NAME=x\n", None).is_none());
-    }
-}
-
 fn read_hostname() -> String {
     std::fs::read_to_string("/etc/hostname")
         .ok()
@@ -223,5 +191,37 @@ fn main() -> ExitCode {
             eprintln!("hitch-setup: {e:#}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::os_name;
+
+    const UBUNTU: &str =
+        "PRETTY_NAME=\"Ubuntu 26.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"26.04\"\n";
+
+    #[test]
+    fn a_flavour_is_named_on_its_own_os_release() {
+        assert_eq!(
+            os_name(UBUNTU, Some("Lubuntu\n")).unwrap(),
+            "Lubuntu 26.04.1 LTS"
+        );
+        assert_eq!(
+            os_name(UBUNTU, Some("Ubuntu Studio")).unwrap(),
+            "Ubuntu Studio 26.04.1 LTS"
+        );
+        assert_eq!(
+            os_name(UBUNTU, Some("Ubuntu")).unwrap(),
+            "Ubuntu 26.04.1 LTS"
+        );
+        assert_eq!(os_name(UBUNTU, None).unwrap(), "Ubuntu 26.04.1 LTS");
+        // A PRETTY_NAME that doesn't start with NAME is kept.
+        let mint = "PRETTY_NAME=\"Linux Mint 22.3\"\nNAME=\"Linux Mint\"\n";
+        assert_eq!(
+            os_name(mint, Some("Linux Mint")).unwrap(),
+            "Linux Mint 22.3"
+        );
+        assert!(os_name("NAME=x\n", None).is_none());
     }
 }
