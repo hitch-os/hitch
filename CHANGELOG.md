@@ -41,6 +41,13 @@ All notable changes to Hitch are documented in this file.
 - Package metadata (deb, rpm, pacman, AUR, winget) gives the license as Apache-2.0.
 
 ### Fixed
+- **Windows To Go on Linux** is stopped on the System screen for now ("Windows only for now"):
+  a drive made there had no working boot configuration and stopped at error 0xc000000f.
+- **Linux AppImage:** installs that need root (direct-to-drive, and the fallbacks when the
+  rootless way is unavailable) failed with "Permission to change drives was not given".
+- **First-start account screen** on systems without `/dev/fb0` (Fedora 44 and later): it now
+  draws through DRM instead of falling back to text, and it makes the account on Fedora Atomic,
+  Bazzite and openSUSE Leap 16 too.
 - Drag and drop on Windows (the installer no longer starts Hitch elevated).
 - In the Windows builder VM, Fedora, Arch, CachyOS and openSUSE builds could fail when the new
   partitions showed up late.

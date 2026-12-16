@@ -112,6 +112,8 @@ pub struct Wizard {
     pub tools_found: Option<std::collections::BTreeSet<String>>,
     /// This PC's package manager, for the install command.
     pub package_manager: Option<hitch_core::tools::PackageManager>,
+    /// Hitch runs on Linux (Windows To Go can't be made there yet).
+    pub linux_host: bool,
     /// Free bytes in the work folder, once known.
     pub work_free: Option<u64>,
     /// Write straight to the target drive without a temporary image (when supported).
@@ -261,6 +263,7 @@ impl Wizard {
             internal_confirm: String::new(),
             tools_found: None,
             package_manager: None,
+            linux_host: cfg!(target_os = "linux"),
             work_free: None,
             direct_to_drive: true,
             windows_editions: Vec::new(),
@@ -382,6 +385,12 @@ impl Wizard {
 
     pub fn picked_entry(&self) -> Option<&CatalogEntry> {
         self.picked.as_deref().and_then(|id| self.catalog.get(id))
+    }
+
+    /// Whether `e` can only be made on Windows here: Windows To Go built on Linux gets no
+    /// working boot configuration yet (it needs bcdboot), so it would not start.
+    pub fn needs_windows(&self, e: &CatalogEntry) -> bool {
+        self.linux_host && e.family == Family::Windows
     }
 
     /// Whether "Ask on first start" uses the system's own setup screens (else Hitch asks on
@@ -597,8 +606,15 @@ impl Wizard {
                 if self.image.is_some() {
                     return None;
                 }
-                if self.picked.is_none() {
+                let Some(e) = self.picked_entry() else {
                     return Some("Pick a system first.".into());
+                };
+                if self.needs_windows(e) {
+                    return Some(
+                        "Windows To Go can be made on Windows only for now: a drive made on \
+                         Linux doesn't start yet. Run Hitch on a Windows PC for it."
+                            .into(),
+                    );
                 }
                 if self.source == Source::Iso(None) {
                     return Some("Choose the ISO file to use.".into());
@@ -937,6 +953,26 @@ pub(crate) mod tests {
             drive("/dev/nvme0n1", 1000, Bus::Nvme, true),
         ]);
         w
+    }
+
+    #[test]
+    fn windows_to_go_needs_windows_on_linux() {
+        let mut w = wizard();
+        let id = w
+            .catalog
+            .entries
+            .iter()
+            .find(|e| e.family == Family::Windows)
+            .map(|e| e.id.clone())
+            .expect("a Windows entry");
+        w.screen = Screen::System;
+        w.pick(&id);
+        w.source = Source::Iso(Some("win.iso".into()));
+        w.linux_host = true;
+        let b = w.blocker().expect("blocked on Linux");
+        assert!(b.contains("Windows only for now"), "{b}");
+        w.linux_host = false;
+        assert_eq!(w.blocker(), None, "on Windows");
     }
 
     /// Windows To Go on CachyOS without wimlib and ntfs-3g (as one tester had it): the Review
