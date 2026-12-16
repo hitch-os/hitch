@@ -28,6 +28,7 @@ pub enum DriveState {
     Waiting,
     Writing,
     Verifying,
+    Converting,
     Personalizing,
     Done,
     Failed,
@@ -56,7 +57,9 @@ impl DriveProgress {
             _ if self.total_bytes == 0 => 0.0,
             // Writing is the first half when verifying, the whole bar otherwise.
             DriveState::Writing => 0.5 * self.done_bytes as f32 / self.total_bytes as f32,
-            DriveState::Verifying => 0.5 + 0.5 * self.done_bytes as f32 / self.total_bytes as f32,
+            DriveState::Verifying | DriveState::Converting => {
+                0.5 + 0.5 * self.done_bytes as f32 / self.total_bytes as f32
+            }
             DriveState::Failed => self.done_bytes as f32 / self.total_bytes as f32,
         }
     }
@@ -66,6 +69,7 @@ impl DriveProgress {
             DriveState::Waiting => "Waiting".into(),
             DriveState::Writing => "Writing".into(),
             DriveState::Verifying => "Checking".into(),
+            DriveState::Converting => "Converting".into(),
             DriveState::Personalizing => "Finishing".into(),
             DriveState::Done if self.verified => "Ready · checked".into(),
             DriveState::Done => "Ready".into(),
@@ -281,6 +285,7 @@ impl Progress {
                     d.state = match phase {
                         Phase::Writing => DriveState::Writing,
                         Phase::Verifying => DriveState::Verifying,
+                        Phase::Converting => DriveState::Converting,
                     };
                     d.done_bytes = done_bytes;
                     d.total_bytes = total_bytes;
@@ -567,6 +572,22 @@ mod tests {
             total_bytes: 1000,
             bytes_per_sec: speed,
         })
+    }
+
+    #[test]
+    fn a_virtual_disk_shows_its_conversion_as_the_second_half() {
+        let mut p = progress();
+        p.apply(Event::Build(BuildEvent::Done {
+            image: "os.img".into(),
+            size_bytes: 1000,
+        }));
+        let t = "/dev/sdb";
+        p.apply(written(t, Phase::Writing, 1000, 50_000_000));
+        let d = |p: &Progress| p.drives.iter().find(|d| d.target == t).unwrap().clone();
+        assert_eq!(d(&p).fraction(), 0.5);
+        p.apply(written(t, Phase::Converting, 400, 50_000_000));
+        assert_eq!(d(&p).state_label(), "Converting");
+        assert!((d(&p).fraction() - 0.7).abs() < 1e-6);
     }
 
     #[test]

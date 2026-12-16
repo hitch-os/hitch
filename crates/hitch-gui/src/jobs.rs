@@ -628,7 +628,7 @@ async fn copy_image_job(
             }))
             .await;
         let converted = match check_room(&out, None, len) {
-            Ok(()) => qemu_img_convert(image, format, &out, to, None, tx).await,
+            Ok(()) => qemu_img_convert(image, format, &out, to, Report::Drive(target), tx).await,
             Err(e) => Err(e),
         };
         match converted {
@@ -665,7 +665,7 @@ async fn copy_image_job(
                 }))
                 .await;
             let raw = job.work.join("copy.img");
-            qemu_img_convert(image, format, &raw, "raw", Some(step), tx).await?;
+            qemu_img_convert(image, format, &raw, "raw", Report::Build, tx).await?;
             raw
         };
         drives = write_drives(job, &raw, &real, tx).await;
@@ -685,15 +685,26 @@ async fn copy_image_job(
 
 /// `qemu-img convert` from `src` (format `from`) to `dst` (format `to`); with `step`, its
 /// progress (`-p`) is shown as that build step's.
+/// Where [`qemu_img_convert`] reports its progress.
+#[derive(Clone, Copy)]
+enum Report<'a> {
+    /// As the build step's percentage.
+    Build,
+    /// As this target's "Converting" half of its bar.
+    Drive(&'a str),
+}
+
 async fn qemu_img_convert(
     src: &Path,
     from: &str,
     dst: &Path,
     to: &str,
-    step: Option<u32>,
+    report: Report<'_>,
     tx: &mut mpsc::Sender<Event>,
 ) -> Result<(), String> {
     use tokio::io::AsyncReadExt;
+    let len = std::fs::metadata(src).map(|m| m.len()).unwrap_or(0);
+    let t0 = std::time::Instant::now();
     if src == dst {
         return Err(format!("{} is the image itself", dst.display()));
     }
@@ -736,15 +747,28 @@ async fn qemu_img_convert(
                 .next()
                 .and_then(|p| p.trim().parse::<f32>().ok());
             line.clear();
-            if let (Some(_), Some(p)) = (step, pct) {
-                let p = p.clamp(0.0, 100.0) as u8;
-                if last != Some(p) {
-                    last = Some(p);
-                    let _ = tx
-                        .send(Event::Build(BuildEvent::Progress { percent: p }))
-                        .await;
-                }
+            let Some(p) = pct.map(|p| p.clamp(0.0, 100.0) as u8) else {
+                continue;
+            };
+            if last == Some(p) {
+                continue;
             }
+            last = Some(p);
+            let event = match report {
+                Report::Build => Event::Build(BuildEvent::Progress { percent: p }),
+                Report::Drive(target) => {
+                    let done = len / 100 * p as u64;
+                    let secs = t0.elapsed().as_secs_f64().max(0.001);
+                    Event::Helper(HelperEvent::Progress {
+                        target: target.into(),
+                        phase: Phase::Converting,
+                        done_bytes: done,
+                        total_bytes: len,
+                        bytes_per_sec: (done as f64 / secs) as u64,
+                    })
+                }
+            };
+            let _ = tx.send(event).await;
         }
     }
     let o = child.wait_with_output().await.map_err(|e| e.to_string())?;
@@ -935,34 +959,9 @@ async fn make_virtual_disk(
                 format.to_ascii_uppercase()
             )))
             .await;
-        let mut args = vec!["convert", "-O", format];
-        if format == "vhdx" || format == "vpc" {
-            args.extend(["-o", "subformat=dynamic"]);
-        }
-        let mut cmd = tokio::process::Command::new(qemu_img());
-        cmd.args(&args).arg(&raw).arg(&out);
-        no_window(&mut cmd);
-        let res = cmd.output().await;
+        let res = qemu_img_convert(&raw, "raw", &out, format, Report::Drive(target), tx).await;
         let _ = std::fs::remove_file(&raw);
-        match res {
-            Ok(o) if o.status.success() => {}
-            Ok(o) => {
-                let full = disk_full_note(&out);
-                let _ = std::fs::remove_file(&out);
-                return Err(format!(
-                    "qemu-img could not write {}: {}{full}",
-                    out.display(),
-                    String::from_utf8_lossy(&o.stderr).trim()
-                ));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(
-                    "qemu-img is needed for this format. Install it (Debian/Ubuntu: qemu-utils, Fedora: qemu-img, Arch: qemu-img), or save as a raw .img"
-                        .into(),
-                );
-            }
-            Err(e) => return Err(format!("running qemu-img: {e}")),
-        }
+        res?;
     }
     let _ = tx
         .send(Event::Helper(HelperEvent::Finished {

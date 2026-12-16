@@ -47,6 +47,8 @@ pub enum HelperEvent {
 pub enum Phase {
     Writing,
     Verifying,
+    /// A virtual disk being made from the written raw copy (the app's qemu-img step).
+    Converting,
 }
 
 /// Messages from the builder (`hitch-build`), one JSON object per line, like the helper's.
