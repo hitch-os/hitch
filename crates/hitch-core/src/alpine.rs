@@ -130,9 +130,10 @@ pub const BASE: &[&str] = &["alpine-base"];
 
 /// The packages to fetch for `wanted`: their dependencies, and the ones apk adds by
 /// `install_if` once those are in, from `packages` (all repositories' indexes, searched in
-/// order), leaving out what `installed` (and its dependencies) already has. A dependency is
-/// met by the package of that name, else by the first package providing it. Errors name what
-/// no index has.
+/// order). `installed` (with its dependencies) counts for `install_if` conditions, but its
+/// packages are fetched too when `wanted` needs them: the live system doesn't have all of
+/// them, and apk wants the index's version. A dependency is met by the package of that name,
+/// else by the first package providing it. Errors name what no index has.
 pub fn resolve(
     packages: &[Package],
     wanted: &[&str],
@@ -157,7 +158,7 @@ pub fn resolve(
             queue.extend(p.depends.iter().map(String::as_str));
         }
     }
-    let mut chosen: BTreeSet<&str> = have.clone();
+    let mut chosen: BTreeSet<&str> = BTreeSet::new();
     let mut queue: VecDeque<&str> = wanted.iter().copied().collect();
     loop {
         while let Some(dep) = queue.pop_front() {
@@ -170,20 +171,29 @@ pub fn resolve(
             }
         }
         // `install_if`: a package comes once all its conditions hold.
-        let has = |c: &str| {
-            chosen.contains(c)
-                || chosen
+        let in_set = |set: &BTreeSet<&str>, c: &str| {
+            set.contains(c)
+                || set
                     .iter()
                     .any(|n| by_name[n].provides.iter().any(|x| x == c))
         };
+        let has = |c: &str| in_set(&chosen, c) || in_set(&have, c);
         let triggered: Vec<&str> = packages
             .iter()
-            .filter(|p| !p.install_if.is_empty() && !chosen.contains(p.name.as_str()))
+            .filter(|p| {
+                !p.install_if.is_empty()
+                    && !chosen.contains(p.name.as_str())
+                    && !have.contains(p.name.as_str())
+            })
             .filter(|p| {
                 p.install_if.iter().all(|c| match c.strip_prefix('!') {
                     Some(not) => !has(not),
                     None => has(c),
                 })
+                // Brought by what we add, not by the base system alone (that has its own).
+                && p.install_if
+                    .iter()
+                    .any(|c| !c.starts_with('!') && in_set(&chosen, c))
             })
             .map(|p| p.name.as_str())
             .collect();
@@ -200,11 +210,7 @@ pub fn resolve(
             missing.join(", ")
         ));
     }
-    Ok(chosen
-        .into_iter()
-        .filter(|n| !have.contains(n))
-        .map(|n| by_name[n].clone())
-        .collect())
+    Ok(chosen.into_iter().map(|n| by_name[n].clone()).collect())
 }
 
 /// "alpine-virt-3.25.0-x86_64.iso" -> "v3.25".
@@ -309,6 +315,17 @@ P:evil/../name\nV:1\n\n";
             .collect();
         assert!(got.contains(&"util-linux-openrc".into()), "{got:?}");
         assert!(!got.contains(&"openrc".into()), "{got:?}");
+        // What the tools need is fetched even when the base system depends on it too (the
+        // live system lacks some of it, as readline for podman).
+        let got: Vec<String> = resolve(&all(), &["sgdisk"], &["sgdisk"])
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert!(
+            got.contains(&"sgdisk".into()) && got.contains(&"musl".into()),
+            "{got:?}"
+        );
     }
 
     #[test]
