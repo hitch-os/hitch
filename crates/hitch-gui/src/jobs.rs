@@ -1779,6 +1779,71 @@ enum ToolErr {
     Failed(String),
 }
 
+/// The tools as root can start them. An AppImage's files sit in a FUSE mount that only the
+/// user who started it can open, so pkexec (root) could not even start them: they are
+/// copied, with `hitch-setup` (which `hitch-build` puts on the drives), into a folder of the
+/// user's own that root can read. Elsewhere the path is used as it is.
+#[cfg(target_os = "linux")]
+fn stage_for_root(program: &Path) -> Result<PathBuf, String> {
+    let Some(appdir) = std::env::var_os("APPDIR").map(PathBuf::from) else {
+        return Ok(program.to_path_buf());
+    };
+    if std::env::var_os("APPIMAGE").is_none() || !program.starts_with(&appdir) {
+        return Ok(program.to_path_buf());
+    }
+    stage_tools(program, &staging_dir()).map_err(|e| {
+        format!(
+            "could not prepare {} to run as root: {e}",
+            program.display()
+        )
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn staging_dir() -> PathBuf {
+    // The user's runtime folder (tmpfs, only theirs), else their cache.
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir())
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("hitch-tools")
+}
+
+/// Copies `program` and the Hitch tools beside it into `dir` (only the user's), returning the
+/// copy of `program`.
+#[cfg(target_os = "linux")]
+fn stage_tools(program: &Path, dir: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let from = program.parent().unwrap_or(Path::new("."));
+    let name = program
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("no file name"))?;
+    for tool in ["hitch-build", "hitch-helper", "hitch-setup"] {
+        let src = from.join(tool);
+        if src.is_file() {
+            let dst = dir.join(tool);
+            // A new file each time (never one already there), then made executable.
+            let tmp = dir.join(format!(".{tool}.part"));
+            let _ = std::fs::remove_file(&tmp);
+            std::fs::copy(&src, &tmp)?;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700))?;
+            std::fs::rename(&tmp, &dst)?;
+        }
+    }
+    let staged = dir.join(name);
+    if !staged.is_file() {
+        std::fs::copy(program, &staged)?;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(staged)
+}
+
 /// Run a tool (through pkexec when `elevate` is set on Linux and we are not root),
 /// forwarding each stdout line it prints.
 async fn run_tool(
@@ -1811,8 +1876,9 @@ async fn run_tool_once(
         if !elevate || is_root() {
             cmd = tokio::process::Command::new(program);
         } else {
+            let staged = stage_for_root(program).map_err(ToolErr::Failed)?;
             cmd = tokio::process::Command::new("pkexec");
-            cmd.arg(program);
+            cmd.arg(staged);
         }
     }
     #[cfg(not(target_os = "linux"))]
@@ -1891,10 +1957,22 @@ async fn run_tool_once(
     }
     if reported {
         Err(ToolErr::Failed(String::new())) // the tool already said what went wrong
-    } else if status.code() == Some(126) || status.code() == Some(127) {
+    } else if elevate && status.code() == Some(126) {
+        // pkexec: the password prompt was dismissed or the account may not do this.
         Err(ToolErr::Failed(
             "Permission to change drives was not given.".into(),
         ))
+    } else if elevate && status.code() == Some(127) {
+        // pkexec: no authentication agent, or the program could not be run as root.
+        Err(ToolErr::Failed(format!(
+            "Could not get permission to change drives (no password prompt could be shown, or \
+             the tool could not be started as root){}",
+            if tail.is_empty() {
+                String::new()
+            } else {
+                format!(": {tail}")
+            }
+        )))
     } else {
         Err(ToolErr::Failed(format!(
             "{} stopped ({status}){}",
@@ -2081,6 +2159,35 @@ async fn demo_job(job: &Job, tx: &mut mpsc::Sender<Event>) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tools_are_copied_out_of_an_appimage_for_root() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("hitch-stage-{}", std::process::id()));
+        let app = base.join("mount/usr/bin");
+        std::fs::create_dir_all(&app).unwrap();
+        for t in ["hitch-build", "hitch-helper", "hitch-setup"] {
+            std::fs::write(app.join(t), t).unwrap();
+        }
+        let dir = base.join("run/hitch-tools");
+        let staged = stage_tools(&app.join("hitch-build"), &dir).unwrap();
+        assert_eq!(staged, dir.join("hitch-build"));
+        assert_eq!(std::fs::read_to_string(&staged).unwrap(), "hitch-build");
+        // hitch-build finds hitch-setup beside itself.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("hitch-setup")).unwrap(),
+            "hitch-setup"
+        );
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&staged), 0o700);
+        // A second run replaces the copies with the current tools.
+        std::fs::write(app.join("hitch-build"), "newer").unwrap();
+        stage_tools(&app.join("hitch-build"), &dir).unwrap();
+        assert_eq!(std::fs::read_to_string(&staged).unwrap(), "newer");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     #[test]
     fn an_image_is_used_again_only_when_everything_matches() {
