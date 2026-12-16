@@ -12,7 +12,7 @@ optdepends=(
     'podman: build Fedora Atomic, Bazzite, and NixOS drives'
     'wimlib: build Windows To Go drives on Linux'
     'ntfs-3g: mount NTFS partitions for Windows To Go'
-    'hivex: set Windows To Go registry keys on Linux'
+    'hivex: Windows To Go registry and boot store on Linux'
     'efibootmgr: register UEFI boot menu entries in This PC only mode'
     'qemu-img: save systems as virtual disks'
 )

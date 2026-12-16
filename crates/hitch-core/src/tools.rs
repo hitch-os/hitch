@@ -95,6 +95,11 @@ pub const NTFS_3G: Tool = tool(
     "writing to the Windows partition",
     ["ntfs-3g", "ntfs-3g", "ntfs-3g", "ntfs-3g"],
 );
+pub const HIVEXREGEDIT: Tool = tool(
+    "hivexregedit",
+    "the Windows registry and boot store",
+    ["libwin-hivex-perl", "perl-hivex", "perl-Win-Hivex", "hivex"],
+);
 pub const QEMU_IMG: Tool = tool(
     "qemu-img",
     "virtual disk formats",
@@ -113,6 +118,7 @@ pub const ALL: &[&Tool] = &[
     &WIMLIB,
     &MKFS_NTFS,
     &NTFS_3G,
+    &HIVEXREGEDIT,
     &QEMU_IMG,
 ];
 
@@ -125,7 +131,14 @@ pub fn for_family(family: Family) -> Vec<&'static Tool> {
         Arch => vec![&SGDISK, &MKFS_VFAT, &MKFS_EXT4, &ZSTD],
         Atomic => vec![&SGDISK, &MKFS_EXT4, &PODMAN],
         NixOs => vec![&SGDISK, &MKFS_VFAT, &MKFS_EXT4, &PODMAN],
-        Windows => vec![&SGDISK, &MKFS_VFAT, &WIMLIB, &MKFS_NTFS, &NTFS_3G],
+        Windows => vec![
+            &SGDISK,
+            &MKFS_VFAT,
+            &WIMLIB,
+            &MKFS_NTFS,
+            &NTFS_3G,
+            &HIVEXREGEDIT,
+        ],
     }
 }
 
@@ -242,14 +255,17 @@ mod tests {
         let have = ["sgdisk", "mkfs.vfat"];
         let miss = missing(&for_family(Family::Windows), |c| have.contains(&c));
         let names: Vec<&str> = miss.iter().map(|t| t.command).collect();
-        assert_eq!(names, ["wimlib-imagex", "mkfs.ntfs", "ntfs-3g"]);
+        assert_eq!(
+            names,
+            ["wimlib-imagex", "mkfs.ntfs", "ntfs-3g", "hivexregedit"]
+        );
         assert_eq!(
             PackageManager::Apt.install_command(&miss),
-            "sudo apt install wimtools ntfs-3g"
+            "sudo apt install wimtools ntfs-3g libwin-hivex-perl"
         );
         assert_eq!(
             PackageManager::Dnf.install_command(&miss),
-            "sudo dnf install wimlib-utils ntfsprogs ntfs-3g"
+            "sudo dnf install wimlib-utils ntfsprogs ntfs-3g perl-hivex"
         );
     }
 

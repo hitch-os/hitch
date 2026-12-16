@@ -17,11 +17,12 @@ Requires:       libxkbcommon-x11
 Requires:       fontconfig
 Recommends:     udisks2
 Recommends:     polkit
-# Windows To Go (wimlib, NTFS), virtual disks (qemu-img), Fedora builds (erofs). Fedora and
+# Windows To Go (wimlib, NTFS, hivexregedit), virtual disks (qemu-img), Fedora builds (erofs). Fedora and
 # openSUSE name some of them differently; this one package serves both.
 Recommends:     (wimlib-utils or wimtools)
 Recommends:     ntfsprogs
 Recommends:     ntfs-3g
+Recommends:     (perl-hivex or perl-Win-Hivex)
 Recommends:     (qemu-img or qemu-tools)
 Recommends:     erofs-utils
 Suggests:       podman

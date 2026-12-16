@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       distro:
-        description: ubuntu, debian, lmde, kali, fedora, mint, zorin, pop, or a flavour (kubuntu, xubuntu, lubuntu, ubuntu-mate, ubuntu-budgie, ubuntustudio, ubuntu-unity, ubuntucinnamon, edubuntu, ubuntukylin)
+        description: ubuntu, debian, lmde, kali, fedora, mint, zorin, pop, windows (Windows To Go made on Linux, from Microsoft's evaluation ISO; other inputs ignored), or a flavour (kubuntu, xubuntu, lubuntu, ubuntu-mate, ubuntu-budgie, ubuntustudio, ubuntu-unity, ubuntucinnamon, edubuntu, ubuntukylin)
         default: ubuntu
       release:
         description: Release (empty for the newest; ubuntu defaults to 24.04)
@@ -51,7 +51,7 @@ jobs:
   ubuntu:
     name: ${{ inputs.distro }} ${{ inputs.release }} ${{ inputs.flavour }} (${{ inputs.builder }}, account ${{ inputs.account }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -64,7 +64,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 qemu-utils ovmf gdisk dosfstools e2fsprogs squashfs-tools erofs-utils zstd podman uidmap openssl jq curl aria2
+            qemu-system-x86 qemu-utils ovmf gdisk dosfstools e2fsprogs squashfs-tools erofs-utils zstd podman uidmap openssl jq curl aria2 \
+            wimtools ntfs-3g libwin-hivex-perl libhivex-bin
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -96,7 +97,13 @@ jobs:
         if: startsWith(inputs.builder, 'vm')
         run: |
           cargo build --release -p hitch-builder --target x86_64-unknown-linux-musl
+      - name: Build and boot Windows To Go
+        if: inputs.distro == 'windows'
+        env:
+          WORK: ${{ runner.temp }}/boot-test
+        run: ci/boot-test-windows.sh target/release/hitch-build target/release/hitch-helper
       - name: Build and boot
+        if: inputs.distro != 'windows'
         env:
           WORK: ${{ runner.temp }}/boot-test
           BUILDER: ${{ inputs.builder }}
@@ -123,4 +130,6 @@ jobs:
             ${{ runner.temp }}/boot-test/setup-*.png
             ${{ runner.temp }}/boot-test/prompt.log
             ${{ runner.temp }}/boot-test/os.vm/
+            ${{ runner.temp }}/boot-test/win-*.png
+            ${{ runner.temp }}/boot-test/setupact.log
           if-no-files-found: ignore

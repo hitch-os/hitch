@@ -26,8 +26,10 @@ pub fn personalize<D: Read + Write + Seek>(
     disk: &mut D,
     conf: Option<&FirstbootConf>,
 ) -> Result<Personalized> {
+    let before = gpt::read(disk).context("reading the partition table")?;
     let r =
         gpt::rewrite_guids(disk, &mut gpt::random_guid).context("giving the drive new GUIDs")?;
+    follow_in_bcd(disk, &before).context("giving the Windows boot store the new GUIDs")?;
     let fs_uuid = new_fs_uuid(disk).context("giving the root filesystem a new UUID")?;
     if let Some(c) = conf {
         let text = c.render().map_err(|e| anyhow!("{e}"))?;
@@ -38,6 +40,53 @@ pub fn personalize<D: Read + Write + Seek>(
         firstboot_conf: conf.is_some(),
         fs_uuid,
     })
+}
+
+/// Windows's boot store names its partitions by GPT GUID and the disk by the disk GUID: swap
+/// in the new ones, in `EFI/Microsoft/Boot/BCD` and its logs. A drive without one is left as
+/// it is.
+fn follow_in_bcd<D: Read + Write + Seek>(disk: &mut D, before: &gpt::Gpt) -> Result<()> {
+    let after = gpt::read(disk)?;
+    let mut pairs = vec![(before.disk_guid, after.disk_guid)];
+    for p in &before.partitions {
+        if let Some(q) = after.partitions.iter().find(|q| q.number == p.number) {
+            pairs.push((p.unique_guid, q.unique_guid));
+        }
+    }
+    let Some(esp) = after.esp().cloned() else {
+        return Ok(());
+    };
+    let part = Slice::new(disk, esp.offset_bytes(), esp.len_bytes())?;
+    let fs = fatfs::FileSystem::new(part, fatfs::FsOptions::new())
+        .context("the EFI partition is not a FAT filesystem")?;
+    if let Ok(dir) = fs.root_dir().open_dir("EFI/Microsoft/Boot") {
+        for entry in dir.iter() {
+            let entry = entry?;
+            if !entry.is_file() || !entry.file_name().to_ascii_uppercase().starts_with("BCD") {
+                continue;
+            }
+            let mut file = entry.to_file();
+            let mut data = Vec::new();
+            file.read_to_end(&mut data)?;
+            let mut hit = false;
+            for (old, new) in &pairs {
+                let mut i = 0;
+                while let Some(pos) = data[i..].windows(16).position(|w| w == old) {
+                    let at = i + pos;
+                    data[at..at + 16].copy_from_slice(new);
+                    i = at + 16;
+                    hit = true;
+                }
+            }
+            if hit {
+                file.seek(SeekFrom::Start(0))?;
+                file.write_all(&data)?;
+                file.flush()?;
+            }
+        }
+    }
+    fs.unmount()?;
+    Ok(())
 }
 
 /// A new UUID for the root filesystem, also where the EFI partition names the old one
@@ -259,6 +308,19 @@ pub(crate) mod tests {
         d
     }
 
+    fn read_esp_bytes(d: &mut std::io::Cursor<Vec<u8>>, path: &str) -> Vec<u8> {
+        let esp = gpt::read(d).unwrap().esp().unwrap().clone();
+        let part = Slice::new(d, esp.offset_bytes(), esp.len_bytes()).unwrap();
+        let fs = fatfs::FileSystem::new(part, fatfs::FsOptions::new()).unwrap();
+        let mut b = Vec::new();
+        fs.root_dir()
+            .open_file(path)
+            .unwrap()
+            .read_to_end(&mut b)
+            .unwrap();
+        b
+    }
+
     fn read_esp_file(d: &mut std::io::Cursor<Vec<u8>>, path: &str) -> String {
         let esp = gpt::read(d).unwrap().esp().unwrap().clone();
         let part = Slice::new(d, esp.offset_bytes(), esp.len_bytes()).unwrap();
@@ -384,6 +446,32 @@ pub(crate) mod tests {
         let r = personalize(&mut d, None).unwrap();
         assert!(r.fs_uuid.is_err());
         assert!(read_esp_file(&mut d, "EFI/BOOT/grub.cfg").contains(&old));
+    }
+
+    #[test]
+    fn the_windows_boot_store_follows_the_new_guids() {
+        let mut d = disk();
+        let before = gpt::read(&mut d).unwrap();
+        let (dg, pg) = (before.disk_guid, before.partitions[0].unique_guid);
+        let mut store = b"regf....".to_vec();
+        store.extend_from_slice(&pg);
+        store.extend_from_slice(b"..");
+        store.extend_from_slice(&dg);
+        write_esp_file(&mut d, "EFI/Microsoft/Boot/BCD", &store).unwrap();
+        write_esp_file(&mut d, "EFI/Microsoft/Boot/other.bin", &store).unwrap();
+        personalize(&mut d, None).unwrap();
+        let after = gpt::read(&mut d).unwrap();
+        let mut want = b"regf....".to_vec();
+        want.extend_from_slice(&after.partitions[0].unique_guid);
+        want.extend_from_slice(b"..");
+        want.extend_from_slice(&after.disk_guid);
+        assert_ne!(want, store);
+        assert_eq!(read_esp_bytes(&mut d, "EFI/Microsoft/Boot/BCD"), want);
+        // Only the store and its logs are touched.
+        assert_eq!(
+            read_esp_bytes(&mut d, "EFI/Microsoft/Boot/other.bin"),
+            store
+        );
     }
 
     #[test]

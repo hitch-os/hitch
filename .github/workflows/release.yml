@@ -296,7 +296,7 @@ jobs:
           Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
           Homepage: https://github.com/hitch-os/hitch
           Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1
-          Recommends: udisks2, polkitd | policykit-1, wimtools, ntfs-3g, qemu-utils, erofs-utils
+          Recommends: udisks2, polkitd | policykit-1, wimtools, ntfs-3g, libwin-hivex-perl, qemu-utils, erofs-utils
           Suggests: podman, efibootmgr
           Breaks: hitch (<< 0.2.0~)
           Replaces: hitch (<< 0.2.0~)
@@ -603,7 +603,7 @@ jobs:
           optdepend = podman: build Fedora Atomic, Bazzite, and NixOS drives
           optdepend = wimlib: build Windows To Go drives on Linux
           optdepend = ntfs-3g: mount NTFS partitions for Windows To Go
-          optdepend = hivex: set Windows To Go registry keys on Linux
+          optdepend = hivex: Windows To Go registry and boot store on Linux
           optdepend = efibootmgr: register UEFI boot menu entries in This PC only mode
           optdepend = qemu-img: save systems as virtual disks
           PKGINFO
@@ -673,7 +673,7 @@ jobs:
           podman: build Fedora Atomic, Bazzite, and NixOS drives
           wimlib: build Windows To Go drives on Linux
           ntfs-3g: mount NTFS partitions for Windows To Go
-          hivex: set Windows To Go registry keys on Linux
+          hivex: Windows To Go registry and boot store on Linux
           efibootmgr: register UEFI boot menu entries in This PC only mode
           qemu-img: save systems as virtual disks
 

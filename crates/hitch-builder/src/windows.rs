@@ -23,7 +23,7 @@ use anyhow::{Result, anyhow, bail};
 use hitch_core::protocol::BuildEvent;
 
 use crate::host::{Cmd, Host};
-use crate::togo;
+use crate::{bcd, togo};
 
 pub const STEPS: &[&str] = &[
     "Reading the Windows ISO",
@@ -452,15 +452,23 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
     } else {
         cx.run(Cmd::new("truncate").args(["-s", &size_bytes.to_string(), &s(&req.out)]))?;
     }
+    // The BCD names partitions by GUID, so they are chosen here (the writer swaps them in the
+    // BCD too when it gives a drive new ones).
+    let guid = || hitch_core::gpt::random_guid().map_err(|e| anyhow!("{e}"));
+    let (disk_guid, esp_guid, win_guid) = (guid()?, guid()?, guid()?);
+    let gs = hitch_core::gpt::guid_string;
     cx.run(Cmd::new("sgdisk").args([
         "--clear",
+        &format!("--disk-guid={}", gs(&disk_guid)),
         &format!("--new=1:1MiB:+{}MiB", togo::ESP_SIZE_MIB),
+        &format!("--partition-guid=1:{}", gs(&esp_guid)),
         "--typecode=1:ef00",
         &format!("--change-name=1:{}", togo::ESP_LABEL),
         "--new=2:0:+16MiB",
         "--typecode=2:0c01",
         "--change-name=2:Microsoft reserved partition",
         "--new=3:0:0",
+        &format!("--partition-guid=3:{}", gs(&win_guid)),
         "--typecode=3:0700",
         "--change-name=3:hitch-win",
         &s(&req.out),
@@ -514,12 +522,12 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
              \"SanPolicy\"=dword:00000004\r\n",
             0o644,
         )?;
-        let _ = cx.run(Cmd::new("hivexregedit").args([
+        cx.run(Cmd::new("hivexregedit").args([
             "--merge",
             "--prefix=HKEY_LOCAL_MACHINE\\SYSTEM",
             &s(&sys_hive),
             &s(&reg_patch),
-        ]));
+        ]))?;
     }
 
     // 5. Installing UEFI bootloader
@@ -530,24 +538,49 @@ fn build_on_linux(req: &WindowsBuild, cx: &mut Ctx) -> Result<Built> {
     cx.host.create_dir_all(&boot_efi_dir)?;
     cx.host.create_dir_all(&ms_boot_dir)?;
 
-    let bootmgfw = win_mnt.join("Windows/Boot/EFI/bootmgfw.efi");
+    // As bcdboot does: the whole Windows/Boot/EFI folder (boot manager, memtest, languages),
+    // the fonts, and the boot manager again on the removable path.
+    let boot_src = win_mnt.join("Windows/Boot/EFI");
+    let bootmgfw = boot_src.join("bootmgfw.efi");
     if !cx.host.exists(&bootmgfw) {
         bail!("applied Windows image is missing Windows/Boot/EFI/bootmgfw.efi");
     }
+    cx.run(Cmd::new("cp").args(["-r", &format!("{}/.", s(&boot_src)), &s(&ms_boot_dir)]))?;
     cx.run(Cmd::new("cp").args([&s(&bootmgfw), &s(&boot_efi_dir.join("bootx64.efi"))]))?;
-    cx.run(Cmd::new("cp").args([&s(&bootmgfw), &s(&ms_boot_dir.join("bootmgfw.efi"))]))?;
     let fonts_src = win_mnt.join("Windows/Boot/Fonts");
     if cx.host.exists(&fonts_src) {
         let _ = cx.run(Cmd::new("cp").args(["-r", &s(&fonts_src), &s(&ms_boot_dir)]));
     }
-    // Copy template UEFI BCD from the ISO if present.
-    for bcd_rel in ["efi/microsoft/boot/bcd", "EFI/Microsoft/Boot/BCD"] {
-        let src = iso_mnt.join(bcd_rel);
-        if cx.host.exists(&src) {
-            cx.run(Cmd::new("cp").args([&s(&src), &s(&ms_boot_dir.join("BCD"))]))?;
-            break;
-        }
+    // The BCD: the image's own template with bcdboot's objects for this drive. (The ISO's BCD
+    // is the installer's and stops at 0xc000000f.)
+    let template = win_mnt.join("Windows/System32/config/BCD-Template");
+    if !cx.host.exists(&template) {
+        bail!("applied Windows image is missing Windows/System32/config/BCD-Template");
     }
+    let locale = [windows_locale(&req.lang), "en-US".to_string()]
+        .into_iter()
+        .find(|l| cx.host.exists(&boot_src.join(l).join("bootmgfw.efi.mui")))
+        .unwrap_or_else(|| "en-US".to_string())
+        .to_lowercase();
+    let store = bcd::BcdDrive {
+        disk: disk_guid,
+        esp: esp_guid,
+        windows: win_guid,
+        loader: guid()?,
+        resume: guid()?,
+        locale,
+        description: bcd::menu_name(&edition_name),
+    };
+    let bcd_path = ms_boot_dir.join("BCD");
+    let bcd_reg = req.work.join("bcd.reg");
+    cx.host.write_file(&bcd_reg, &bcd::reg(&store), 0o644)?;
+    cx.run(Cmd::new("cp").args([&s(&template), &s(&bcd_path)]))?;
+    cx.run(Cmd::new("hivexregedit").args([
+        "--merge",
+        &format!("--prefix={}", bcd::PREFIX),
+        &s(&bcd_path),
+        &s(&bcd_reg),
+    ]))?;
 
     // 6. Finishing the disk image
     cx.next_step();

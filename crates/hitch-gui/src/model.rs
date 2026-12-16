@@ -995,7 +995,7 @@ pub(crate) mod tests {
         assert!(!w.review_ready(), "Erase and install stays off");
         assert_eq!(
             w.install_command().as_deref(),
-            Some("sudo pacman -S --needed wimlib ntfs-3g")
+            Some("sudo pacman -S --needed wimlib ntfs-3g hivex")
         );
         w.tools_found = Some(
             [
@@ -1004,6 +1004,7 @@ pub(crate) mod tests {
                 "wimlib-imagex",
                 "mkfs.ntfs",
                 "ntfs-3g",
+                "hivexregedit",
             ]
             .map(String::from)
             .into(),

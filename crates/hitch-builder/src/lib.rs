@@ -10,6 +10,7 @@
 
 pub mod arch;
 pub mod atomic;
+pub mod bcd;
 pub mod casper;
 pub mod debian;
 pub mod fedora;
