@@ -105,6 +105,8 @@ if [ "$containers" = yes ]; then
     # needs neither netavark's firewall rules nor nftables.
     mkdir -p /etc/containers
     printf '[containers]\nnetns = "host"\n' >/etc/containers/containers.conf
+    # bootc looks at the host's /run/udev, which Alpine (no udev) has not.
+    mkdir -p /run/udev
     # podman needs cgroups and shared mounts.
     rc-service cgroups start >/dev/null 2>&1 || true
     mount --make-rshared /
