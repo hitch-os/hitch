@@ -158,10 +158,14 @@ impl App {
             .map(PathBuf::from)
             .or_else(saved_work_folder)
             .unwrap_or_else(|| std::env::temp_dir().join("hitch"));
-        // Update downloads went to the work folder before they got their own; tidy those up.
-        for e in std::fs::read_dir(&work).into_iter().flatten().flatten() {
-            if e.file_name().to_string_lossy().starts_with("update-") {
-                let _ = std::fs::remove_file(e.path());
+        // A finished update's download: the installer has run by the time the new version
+        // starts (one still in use goes next time). Older versions downloaded into the work
+        // folder: tidy those up too.
+        for dir in [jobs::beside_app("updates"), work.clone()] {
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if e.file_name().to_string_lossy().starts_with("update-") {
+                    let _ = std::fs::remove_file(e.path());
+                }
             }
         }
         let update_kind = update::InstallKind::detect();
