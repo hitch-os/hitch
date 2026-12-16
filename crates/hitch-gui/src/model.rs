@@ -646,7 +646,8 @@ impl Wizard {
     pub fn internal_confirm_target(&self) -> Option<String> {
         self.selected_drives()
             .into_iter()
-            .find(|d| d.bus != hitch_core::Bus::Usb)
+            // A virtual disk is a file: nothing on a drive is erased.
+            .find(|d| d.bus != hitch_core::Bus::Usb && !d.is_virtual())
             .map(|d| {
                 let m = d.model.trim();
                 if m.is_empty() {
@@ -886,6 +887,15 @@ pub(crate) mod tests {
             drive("/dev/nvme0n1", 1000, Bus::Nvme, true),
         ]);
         w
+    }
+
+    #[test]
+    fn a_virtual_disk_needs_no_typed_confirmation() {
+        let mut w = wizard();
+        w.pick("ubuntu-desktop@24.04");
+        w.add_virtual_disk("H:/hitch/hitch.vhdx");
+        assert!(w.selected_drives().iter().any(|d| d.is_virtual()));
+        assert_eq!(w.internal_confirm_target(), None);
     }
 
     #[test]
