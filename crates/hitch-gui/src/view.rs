@@ -836,6 +836,9 @@ fn card<'a>(app: &'a App, e: &'a hitch_core::CatalogEntry) -> E<'a> {
     if e.support == hitch_core::Support::Experimental {
         chips = chips.push(chip("Experimental"));
     }
+    if app.wizard.needs_linux(e) {
+        chips = chips.push(chip("Linux only for now"));
+    }
     let tick: E<'a> = if b > 0.02 {
         let size = (22.0 * b.clamp(0.0, 1.2)).max(1.0);
         container(

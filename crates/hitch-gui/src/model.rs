@@ -112,6 +112,8 @@ pub struct Wizard {
     pub tools_found: Option<std::collections::BTreeSet<String>>,
     /// This PC's package manager, for the install command.
     pub package_manager: Option<hitch_core::tools::PackageManager>,
+    /// Hitch runs on Windows (builds go through the builder VM).
+    pub windows_host: bool,
     /// Free bytes in the work folder, once known.
     pub work_free: Option<u64>,
     /// Write straight to the target drive without a temporary image (when supported).
@@ -261,6 +263,7 @@ impl Wizard {
             internal_confirm: String::new(),
             tools_found: None,
             package_manager: None,
+            windows_host: cfg!(windows),
             work_free: None,
             direct_to_drive: true,
             windows_editions: Vec::new(),
@@ -382,6 +385,12 @@ impl Wizard {
 
     pub fn picked_entry(&self) -> Option<&CatalogEntry> {
         self.picked.as_deref().and_then(|id| self.catalog.get(id))
+    }
+
+    /// Whether `e` can only be built on Linux here: Fedora Atomic (Bazzite, Silverblue, ...)
+    /// and NixOS come from online images, which Windows' builder VM can't build yet.
+    pub fn needs_linux(&self, e: &CatalogEntry) -> bool {
+        self.windows_host && matches!(e.family, Family::Atomic | Family::NixOs)
     }
 
     /// Whether "Ask on first start" uses the system's own setup screens (else Hitch asks on
@@ -597,8 +606,14 @@ impl Wizard {
                 if self.image.is_some() {
                     return None;
                 }
-                if self.picked.is_none() {
+                let Some(e) = self.picked_entry() else {
                     return Some("Pick a system first.".into());
+                };
+                if self.needs_linux(e) {
+                    return Some(format!(
+                        "{} can't be built on Windows yet. Run Hitch on Linux for it (a live USB works too).",
+                        e.edition_name()
+                    ));
                 }
                 if self.source == Source::Iso(None) {
                     return Some("Choose the ISO file to use.".into());
@@ -937,6 +952,29 @@ pub(crate) mod tests {
             drive("/dev/nvme0n1", 1000, Bus::Nvme, true),
         ]);
         w
+    }
+
+    #[test]
+    fn atomic_and_nixos_need_linux_on_windows() {
+        let mut w = wizard();
+        w.screen = Screen::System;
+        w.source = Source::Download;
+        for id in ["bazzite", "nixos"] {
+            let id = w
+                .catalog
+                .entries
+                .iter()
+                .find(|e| e.id == id || e.id.starts_with(&format!("{id}@")))
+                .map(|e| e.id.clone())
+                .expect(id);
+            w.pick(&id);
+            w.source = Source::Download;
+            w.windows_host = true;
+            let b = w.blocker().expect("blocked on Windows");
+            assert!(b.contains("can't be built on Windows yet"), "{b}");
+            w.windows_host = false;
+            assert_eq!(w.blocker(), None, "{id} on Linux");
+        }
     }
 
     /// Windows To Go on CachyOS without wimlib and ntfs-3g (as one tester had it): the Review
