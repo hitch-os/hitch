@@ -24,6 +24,8 @@ All notable changes to Hitch are documented in this file.
   NixOS now build in the Windows builder VM too.
 - **Tool check on Linux:** the Review screen lists any tools the build needs that this PC lacks
   (e.g. wimlib and ntfs-3g for Windows To Go) with the install command for this distribution.
+- Windows To Go on Linux: the edition picker (Home, Pro, Education, ...) lists what the ISO
+  holds, as on Windows (read through udisks, no password).
 - Windows To Go: the finished screen says the first start restarts on its own a few times
   while Windows sets itself up.
 - **Copy log** on the progress screen, with Hitch's version and the OS, for bug reports.

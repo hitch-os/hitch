@@ -167,10 +167,99 @@ pub fn list_iso_editions(iso: &Path) -> Vec<WimEdition> {
             .status();
         editions
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::editions(iso)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = iso;
         Vec::new()
+    }
+}
+
+/// On Linux: attach the ISO read-only through udisks (no root: allowed for the desktop's
+/// user), read the WIM from where it is mounted, then detach it again.
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::{WimEdition, read_wim_editions};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    pub fn editions(iso: &Path) -> Vec<WimEdition> {
+        let Some(dev) = loop_setup(iso) else {
+            return Vec::new();
+        };
+        // A desktop may mount it on its own as soon as it appears.
+        let mut ours = false;
+        let mut at = None;
+        for _ in 0..20 {
+            at = mountpoint(&dev);
+            if at.is_some() {
+                break;
+            }
+            if !ours {
+                ours =
+                    udisks(&["mount", "--no-user-interaction", "-o", "ro", "-b", &dev]).is_some();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        let editions = at
+            .and_then(|m| {
+                ["sources/install.wim", "sources/install.esd"]
+                    .iter()
+                    .find_map(|p| read_wim_editions(&m.join(p)).ok().filter(|v| !v.is_empty()))
+            })
+            .unwrap_or_default();
+        let _ = udisks(&["unmount", "--no-user-interaction", "-b", &dev]);
+        let _ = udisks(&["loop-delete", "--no-user-interaction", "-b", &dev]);
+        editions
+    }
+
+    fn udisks(args: &[&str]) -> Option<String> {
+        let out = Command::new("udisksctl").args(args).output().ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    fn loop_setup(iso: &Path) -> Option<String> {
+        let iso = iso.to_str()?;
+        let out = udisks(&["loop-setup", "--no-user-interaction", "-r", "-f", iso])?;
+        parse_loop_device(&out)
+    }
+
+    /// `Mapped file /x.iso as /dev/loop7.` -> `/dev/loop7`
+    pub fn parse_loop_device(out: &str) -> Option<String> {
+        let dev = out.rsplit(" as ").next()?.trim().trim_end_matches('.');
+        (dev.starts_with("/dev/loop") && !dev.contains(char::is_whitespace))
+            .then(|| dev.to_string())
+    }
+
+    fn mountpoint(dev: &str) -> Option<PathBuf> {
+        let out = Command::new("lsblk")
+            .args(["-n", "-o", "MOUNTPOINT", dev])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .find(|l| l.starts_with('/'))
+            .map(PathBuf::from)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn reads_the_loop_device_udisks_names() {
+        assert_eq!(
+            parse_loop_device("Mapped file /home/a/Win11.iso as /dev/loop7.\n").as_deref(),
+            Some("/dev/loop7")
+        );
+        assert_eq!(
+            parse_loop_device("Mapped file /media/as the iso as x.iso as /dev/loop12.").as_deref(),
+            Some("/dev/loop12")
+        );
+        assert_eq!(parse_loop_device("Error setting up loop device"), None);
     }
 }
 
