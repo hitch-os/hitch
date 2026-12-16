@@ -24,9 +24,9 @@ pub fn current_version() -> &'static str {
     CURRENT_VERSION
 }
 
-/// Optional minisign public key for `SHA256SUMS.minisig` on GitHub Releases. Once the
-/// maintainer sets a real `RW...` key here, every self-update requires a valid signature.
-const RELEASE_PUBKEY: Option<&str> = None;
+/// Hitch's release key (minisign 2, SLH-DSA). Every release's `SHA256SUMS` is signed with it
+/// (`ci/sign-sums.sh`), and every self-update requires a valid `SHA256SUMS.minisig`.
+const RELEASE_PUBKEY: Option<&str> = Some(include_str!("../../../assets/keys/hitch-release.pub"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
