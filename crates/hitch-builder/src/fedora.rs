@@ -256,6 +256,9 @@ fn build_root(req: &FedoraBuild, cx: &mut Ctx) -> Result<Built> {
         &format!("--change-name=2:{}", togo::ROOT_LABEL),
         &loop_dev,
     ]))?;
+    // Add the new partitions: `-u` only updates known ones, and where the kernel didn't
+    // re-read the table after sgdisk (the Windows builder VM) there are none yet.
+    let _ = cx.run(Cmd::new("partx").args(["-a", &loop_dev]));
     let _ = cx.run(Cmd::new("partx").args(["-u", &loop_dev]));
     let _ = cx.run(Cmd::new("udevadm").arg("settle"));
     let esp_part = format!("{loop_dev}p1");

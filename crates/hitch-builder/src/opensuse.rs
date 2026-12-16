@@ -293,6 +293,9 @@ fn build_native(req: &OpenSuseBuild, cx: &mut Ctx) -> Result<Built> {
             &format!("--change-name=2:{}", togo::ROOT_LABEL),
             &l,
         ]))?;
+        // Add the new partitions: `-u` only updates known ones, and where the kernel didn't
+        // re-read the table after sgdisk (the Windows builder VM) there are none yet.
+        let _ = cx.run(Cmd::new("partx").args(["-a", &l]));
         let _ = cx.run(Cmd::new("partx").args(["-u", &l]));
         l
     } else {
