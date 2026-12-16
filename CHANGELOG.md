@@ -2,6 +2,64 @@
 
 All notable changes to Hitch are documented in this file.
 
+## [0.2.0] - unreleased
+
+### Added
+- **Save as a virtual disk:** on the Drives screen, save the system as a `.vmdk` (VMware,
+  VirtualBox, QEMU), `.vhdx` (Hyper-V), `.vdi` (VirtualBox), `.qcow2`, `.vhd` or raw `.img` file,
+  with its own disk IDs, account and first-start settings. No typed confirmation, since nothing
+  is erased. Hitch checks the free space first, and the progress bar shows the conversion.
+  Windows releases bundle `qemu-img`.
+- **Copy a disk image:** copy an existing `.img`, `.raw`, `.vhdx`, `.vhd`, `.qcow2`, `.vmdk` or
+  `.vdi` exactly onto drives or into other virtual disk formats (System screen, or drop the file
+  on it).
+- **Live catalog:** the list of systems is published signed (Hitch's release key) and fetched
+  on start, so new releases and fixes reach the app without a new version.
+- **Signed updates:** every release's `SHA256SUMS` is signed with Hitch's post-quantum minisign 2
+  key (SLH-DSA); the updater refuses updates without a valid signature. Updates download over up
+  to four connections, into an `updates` folder next to the app, and are deleted once applied.
+- **Offline builds on Windows:** "Get ready for offline use" keeps Alpine's ISO and the builder
+  VM's tools in an `offline` folder next to the app; builds from an ISO then need no network.
+- **Every system builds on Windows:** Fedora Atomic (Silverblue, Kinoite, ...), Bazzite and
+  NixOS now build in the Windows builder VM too.
+- **Tool check on Linux:** the Review screen lists any tools the build needs that this PC lacks
+  (e.g. wimlib and ntfs-3g for Windows To Go) with the install command for this distribution.
+- **Copy log** on the progress screen, with Hitch's version and the OS, for bug reports.
+- The first-start screen names Ubuntu's flavours (Lubuntu, Kubuntu, ...) instead of "Ubuntu".
+
+### Changed
+- Pre-releases reach only the Beta update channel, not the package repositories or `install.sh`.
+- The builder VM's tools are fetched by the app over the PC's own connection (much faster than
+  from inside the VM); old Alpine downloads are removed.
+- The work folder holds builds only.
+- Package metadata (deb, rpm, pacman, AUR, winget) gives the license as Apache-2.0.
+
+### Fixed
+- Drag and drop on Windows (the installer no longer starts Hitch elevated).
+- In the Windows builder VM, Fedora, Arch, CachyOS and openSUSE builds could fail when the new
+  partitions showed up late.
+- A restart or power cut while the first account was being made left an account without a
+  password that blocked the username; the next start now removes it and asks again.
+- The System screen's drop box no longer turns into a tall column next to a long ISO name.
+
+## [0.1.0] - 2026-12-16
+
+The first stable release.
+
+### Added (since 0.1.0-rc.5)
+- **Windows To Go** (supported): from a Windows ISO you supply, on Windows (DISM, bcdboot) or
+  Linux (wimlib); edition picker, computer name, a preset account, and a direct-to-drive mode for
+  a single drive.
+- **NixOS** (GNOME, KDE Plasma, Xfce, Minimal), declarative, keeping its drive IDs, hostname and
+  time zone across `nixos-rebuild`.
+- **This PC only** mode: a UEFI boot entry on first start, and Windows feature upgrades allowed.
+- Direct-to-drive builds on Linux.
+- Self-updater progress bar, resumed downloads, and an automatic restart after a silent Windows
+  update; the version badge switches the update channel.
+- Packages: self-updating AppImage via `install.sh`, a signed pacman repository, AUR and winget
+  manifests, zypper instructions.
+- Erasing an internal drive asks you to type its name.
+
 ## [0.1.0-rc.5] - 2026-12-15
 
 ### Added

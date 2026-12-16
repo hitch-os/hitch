@@ -423,9 +423,21 @@ jobs:
           if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
             prerelease+=(--prerelease)
           fi
+          # The release's own section of CHANGELOG.md ("## [0.2.0] - ...") goes first; GitHub's
+          # generated list of changes follows (pre-releases have only that).
+          notes=()
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## [$version]" '
+            index($0, v) == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }' "$GITHUB_WORKSPACE/src/CHANGELOG.md" > ../release-notes.md
+          if grep -q '[^[:space:]]' ../release-notes.md; then
+            notes=(--notes-file ../release-notes.md)
+          fi
           gh release create "${GITHUB_REF_NAME}" \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Hitch ${GITHUB_REF_NAME}" \
+            "${notes[@]}" \
             --generate-notes \
             "${prerelease[@]}" \
             -- *

@@ -40,6 +40,8 @@ Plug it into any PC, pick it from the boot menu, and it's your computer.
   anyone's images.
 - **Or a virtual disk.** Save the same system as a `.vmdk` (VMware, VirtualBox, QEMU), `.vhdx`
   (Hyper-V), `.vdi` or `.qcow2` file, with its own IDs and account, no drive needed.
+- **Copy a disk image.** Have an image already (`.img`, `.vhdx`, `.vmdk`, `.qcow2`, `.vdi`...)?
+  Hitch copies it exactly onto as many drives as you like, or into another virtual disk format.
 - **Safe by design.** The disk your PC runs from is never on the list, a separate helper checks
   every drive again before writing, and erasing an internal drive means typing its name.
   Every drive is read back and checked after writing.
@@ -152,12 +154,15 @@ USB 3 stick or a small external SSD feels like a normal PC. Hitch warns you abou
 <details><summary><b>Does Hitch collect anything?</b></summary>
 
 No. There is no telemetry. The app talks only to each distribution's servers (to download and
-check systems), endoflife.date (to see which releases are supported) and GitHub (for updates).
+check systems), endoflife.date (to see which releases are supported), GitHub (for updates and
+the list of systems) and, on Windows, Alpine Linux's servers (for the small builder VM and its
+tools).
 </details>
 
 ## Coming next
 
-- **Virtual disks to drives:** copy an existing virtual disk onto real drives.
+- **Kali downloads:** Kali's live ISO is offered only as a torrent, so Hitch will download it
+  that way.
 - **Older PCs:** Legacy BIOS (MBR) boot alongside UEFI.
 - **ARM64:** Hitch on Windows on ARM and ARM64 Linux, and ARM64 drives.
 - **Several systems on one drive**, with a shared boot menu.
