@@ -8,3 +8,6 @@ Thumbs.db
 # Contributor notes live in a separate private repo, checked out here.
 /docs/
 /CLAUDE.md
+# Signing keys (minisign; password-protected). Kept here, never committed.
+/.secrets/
+*.key
