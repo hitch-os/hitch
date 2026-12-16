@@ -1,0 +1,10 @@
+version = 1
+serial = 5
+
+[[entry]]
+id = "test"
+name = "Test OS"
+family = "casper"
+source = "iso"
+support = "supported"
+secure_boot = "works"

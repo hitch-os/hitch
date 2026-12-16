@@ -1,0 +1,76 @@
+name: Publish catalog
+
+# The app downloads https://hitch-os.github.io/hitch/catalog.toml on start and uses it when it is
+# signed by Hitch's release key, in a format it reads, and has a higher `serial` than its own.
+# This publishes catalog/catalog.toml after CI passes on main (so it parses), when it changed.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One writer of gh-pages at a time (release.yml's repository publish writes it too).
+concurrency:
+  group: gh-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Sign and publish catalog.toml
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Compare with the published catalog
+        id: compare
+        run: |
+          set -euo pipefail
+          serial() { sed -n 's/^serial[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$1" | head -n1; }
+          new=$(serial catalog/catalog.toml)
+          [[ -n "$new" ]] || { echo "::error::catalog/catalog.toml has no serial"; exit 1; }
+          if curl -fsSL -o published.toml https://hitch-os.github.io/hitch/catalog.toml; then
+            if cmp -s published.toml catalog/catalog.toml; then
+              echo "The published catalog is the same: nothing to do."
+              echo "changed=no" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            old=$(serial published.toml)
+            if [[ -n "$old" ]] && (( new <= old )); then
+              echo "::error::catalog/catalog.toml changed but its serial ($new) is not above the published one ($old). Raise it."
+              exit 1
+            fi
+          fi
+          echo "Publishing catalog serial $new"
+          echo "changed=yes" >> "$GITHUB_OUTPUT"
+      - name: Sign
+        if: steps.compare.outputs.changed == 'yes'
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          cp catalog/catalog.toml catalog.toml
+          bash ci/sign-sums.sh catalog.toml
+      - name: Publish on gh-pages
+        if: steps.compare.outputs.changed == 'yes'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          pages=$(mktemp -d)
+          git clone --depth 1 --branch gh-pages \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$pages"
+          cp catalog.toml catalog.toml.minisig "$pages/"
+          cd "$pages"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add catalog.toml catalog.toml.minisig
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish catalog $(sed -n 's/^serial[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' catalog.toml | head -n1)"
+            git push origin gh-pages
+          fi

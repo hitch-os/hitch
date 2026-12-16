@@ -436,6 +436,10 @@ jobs:
     # After the GitHub Release exists: updates.json is made from the release list.
     needs: [linux, publish]
     runs-on: ubuntu-24.04
+    # One writer of gh-pages at a time (catalog.yml publishes the catalog there too).
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:

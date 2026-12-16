@@ -122,6 +122,8 @@ pub enum Message {
     Maximized(bool),
     /// The releases each catalog template offers now (read from the distros' lists).
     Releases(Releases),
+    /// A newer signed catalog from Hitch's site: (catalog, its text, its signature).
+    CatalogFetched(Option<(Catalog, String, String)>),
     Resized(Size),
     UpdateFound(Option<update::Available>),
     ApplyUpdate,
@@ -133,6 +135,9 @@ pub enum Message {
 }
 
 const CATALOG: &str = include_str!("../../../catalog/catalog.toml");
+/// Hitch's release key (minisign 2, SLH-DSA): signs each release's SHA256SUMS and the
+/// published catalog.
+pub const RELEASE_KEY: &str = include_str!("../../../assets/keys/hitch-release.pub");
 
 impl App {
     fn new() -> (App, Task<Message>) {
@@ -140,7 +145,10 @@ impl App {
         let demo = shots.is_some()
             || std::env::args().any(|a| a == "--demo")
             || std::env::var("HITCH_DEMO").is_ok_and(|v| v == "1");
-        let base_catalog = Catalog::from_toml(CATALOG).expect("the bundled catalog parses");
+        let bundled = Catalog::from_toml(CATALOG).expect("the bundled catalog parses");
+        // The newest catalog this app has seen: one downloaded before (checked again), else
+        // its own.
+        let base_catalog = load_catalog(bundled.serial).unwrap_or(bundled);
         let work = std::env::var_os("HITCH_WORK")
             .map(PathBuf::from)
             .or_else(saved_work_folder)
@@ -191,6 +199,10 @@ impl App {
             tasks.push(Task::perform(
                 jobs::discover_releases(app.base_catalog.clone()),
                 Message::Releases,
+            ));
+            tasks.push(Task::perform(
+                jobs::fetch_catalog(app.base_catalog.serial),
+                Message::CatalogFetched,
             ));
             if update_kind.can_self_update() && update_prefs.enabled {
                 tasks.push(Task::perform(
@@ -489,6 +501,18 @@ impl App {
                 save_releases(&found);
                 self.wizard.set_catalog(self.base_catalog.expand(&found));
             }
+            Message::CatalogFetched(None) => {}
+            Message::CatalogFetched(Some((cat, text, sig))) => {
+                save_catalog(&text, &sig);
+                self.base_catalog = cat;
+                let known = load_releases().unwrap_or_default();
+                self.wizard.set_catalog(self.base_catalog.expand(&known));
+                // New templates have releases of their own to find.
+                return Task::perform(
+                    jobs::discover_releases(self.base_catalog.clone()),
+                    Message::Releases,
+                );
+            }
             Message::Resized(size) => {
                 self.narrow = is_narrow(size);
                 return chrome::act(chrome::Chrome::Resized);
@@ -744,6 +768,26 @@ type Releases = std::collections::HashMap<String, Vec<hitch_core::releases::Rele
 /// Last time's releases, next to the settings (used until the lists are read again).
 fn releases_file() -> Option<PathBuf> {
     Some(settings_file()?.parent()?.join("releases.json"))
+}
+
+fn catalog_file() -> Option<PathBuf> {
+    Some(settings_file()?.parent()?.join("catalog.toml"))
+}
+
+/// The catalog downloaded before, if it is still signed, readable and newer than `serial`.
+fn load_catalog(serial: u64) -> Option<Catalog> {
+    let f = catalog_file()?;
+    let text = std::fs::read_to_string(&f).ok()?;
+    let sig = std::fs::read_to_string(f.with_extension("toml.minisig")).ok()?;
+    Catalog::newer_signed(&text, &sig, RELEASE_KEY, serial).ok()
+}
+
+fn save_catalog(text: &str, sig: &str) {
+    if let Some(f) = catalog_file() {
+        let _ = f.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(&f, text);
+        let _ = std::fs::write(f.with_extension("toml.minisig"), sig);
+    }
 }
 
 fn updates_file() -> Option<PathBuf> {

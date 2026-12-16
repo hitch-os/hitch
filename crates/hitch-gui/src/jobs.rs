@@ -992,6 +992,31 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Where the signed catalog is published (by `.github/workflows/catalog.yml`).
+const CATALOG_URL: &str = "https://hitch-os.github.io/hitch/catalog.toml";
+
+/// The published catalog, when it is signed by Hitch's key, in this app's format and newer
+/// than `serial`: (catalog, text, signature). Anything else, offline included: `None`.
+pub async fn fetch_catalog(serial: u64) -> Option<(hitch_core::Catalog, String, String)> {
+    let http = client().ok()?;
+    let get = async |url: String| -> Option<String> {
+        http.get(&url)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .ok()?
+            .error_for_status()
+            .ok()?
+            .text()
+            .await
+            .ok()
+    };
+    let text = get(CATALOG_URL.to_string()).await?;
+    let sig = get(format!("{CATALOG_URL}.minisig")).await?;
+    let cat = hitch_core::Catalog::newer_signed(&text, &sig, crate::RELEASE_KEY, serial).ok()?;
+    Some((cat, text, sig))
+}
+
 /// Which releases each catalog template offers now: the supported ones from the distros' own
 /// lists (endoflife.date where a distro has none), keeping those whose ISO is really there.
 /// Offline, a template keeps its `known` releases. Small requests only.
@@ -1647,6 +1672,19 @@ mod tests {
         assert!(inspect_image(empty).await.is_err());
         assert!(inspect_image(dir.join("x.iso")).await.is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `cargo test -p hitch-gui -- --ignored`: the published catalog is signed by Hitch's key
+    /// and at least as new as the built-in one.
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn the_published_catalog_is_signed_and_current() {
+        let bundled = hitch_core::Catalog::from_toml(crate::CATALOG).unwrap();
+        let (cat, _, _) = fetch_catalog(bundled.serial - 1)
+            .await
+            .expect("catalog.toml and its signature are published and check out");
+        assert!(cat.serial >= bundled.serial);
+        assert!(!cat.entries.is_empty());
     }
 
     /// `cargo test -p hitch-gui -- --ignored`: every catalog download resolves against the

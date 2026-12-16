@@ -10,7 +10,12 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Catalog {
+    /// The catalog's format; this app reads [`FORMAT_VERSION`].
     pub version: u32,
+    /// Raised with every published change. A downloaded catalog is only used when its serial
+    /// is higher than the one the app has, so an older signed catalog can't be replayed.
+    #[serde(default)]
+    pub serial: u64,
     #[serde(rename = "entry", default)]
     pub entries: Vec<CatalogEntry>,
 }
@@ -139,7 +144,14 @@ pub enum CatalogError {
     DuplicateId(String),
     #[error("catalog signature error: {0}")]
     Signature(String),
+    #[error("catalog format {0} is not one this app reads")]
+    Format(u32),
+    #[error("catalog serial {0} is not newer than {1}")]
+    NotNewer(u64, u64),
 }
+
+/// The catalog format this app reads.
+pub const FORMAT_VERSION: u32 = 1;
 
 /// Verify a minisign signature (`sig`, the `.minisig` text) over `data` against `pubkey`
 /// (either a base64 `RW...` key or a two-line `.pub` file).
@@ -173,6 +185,24 @@ impl Catalog {
     pub fn from_signed_toml(toml: &str, sig: &str, pubkey: &str) -> Result<Self, CatalogError> {
         verify_signature(toml.as_bytes(), sig, pubkey)?;
         Self::from_toml(toml)
+    }
+
+    /// A downloaded catalog, to be used in place of one with serial `current`: signed by
+    /// `pubkey`, in this app's format, and newer.
+    pub fn newer_signed(
+        toml: &str,
+        sig: &str,
+        pubkey: &str,
+        current: u64,
+    ) -> Result<Self, CatalogError> {
+        let cat = Self::from_signed_toml(toml, sig, pubkey)?;
+        if cat.version != FORMAT_VERSION {
+            return Err(CatalogError::Format(cat.version));
+        }
+        if cat.serial <= current {
+            return Err(CatalogError::NotNewer(cat.serial, current));
+        }
+        Ok(cat)
     }
 
     pub fn get(&self, id: &str) -> Option<&CatalogEntry> {
@@ -217,6 +247,7 @@ impl Catalog {
         }
         Catalog {
             version: self.version,
+            serial: self.serial,
             entries,
         }
     }
@@ -317,6 +348,34 @@ support = "supported"
             Catalog::from_signed_toml("version = 1\n", sig, pubkey),
             Err(CatalogError::Signature(_))
         ));
+    }
+
+    /// A downloaded catalog is used only when signed, in this app's format, and newer.
+    #[test]
+    fn a_downloaded_catalog_must_be_signed_readable_and_newer() {
+        let key = include_str!("../testdata/catalog-signed/test.pub");
+        let good = include_str!("../testdata/catalog-signed/good.toml");
+        let good_sig = include_str!("../testdata/catalog-signed/good.toml.minisig");
+        let cat = Catalog::newer_signed(good, good_sig, key, 4).unwrap();
+        assert_eq!((cat.serial, cat.entries.len()), (5, 1));
+        assert!(matches!(
+            Catalog::newer_signed(good, good_sig, key, 5),
+            Err(CatalogError::NotNewer(5, 5))
+        ));
+        let changed = good.replace("Test OS", "Evil OS");
+        assert!(matches!(
+            Catalog::newer_signed(&changed, good_sig, key, 0),
+            Err(CatalogError::Signature(_))
+        ));
+        let future = include_str!("../testdata/catalog-signed/future.toml");
+        let future_sig = include_str!("../testdata/catalog-signed/future.toml.minisig");
+        assert!(matches!(
+            Catalog::newer_signed(future, future_sig, key, 0),
+            Err(CatalogError::Format(2))
+        ));
+        // Hitch's own key did not sign these.
+        let hitch = include_str!("../../../assets/keys/hitch-release.pub");
+        assert!(Catalog::newer_signed(good, good_sig, hitch, 0).is_err());
     }
 
     /// minisign 2's default keys are post-quantum (SLH-DSA, `U0...`); Hitch's own key is one.

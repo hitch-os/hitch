@@ -1,8 +1,10 @@
-# Hitch distro catalog (sample).
-# In releases this file is signed (minisign) and downloaded on startup.
+# Hitch distro catalog. Built into the app, and published signed (minisign, Hitch's release
+# key) on every change to main: the app downloads it on start and uses it when it is newer.
+# Raise `serial` with every change (date + counter: YYYYMMDDNN); publishing refuses otherwise.
 # Hitch never hosts distro images: `homepage` points to each project's own site.
 
 version = 1
+serial = 2026121601
 
 [[entry]]
 id = "ubuntu-desktop"
