@@ -15,6 +15,15 @@ need() {
     }
 }
 
+# Installed from a package (hitch-os from apt, dnf, zypper or pacman, or hitch-bin from the AUR):
+# a second copy here would shadow its menu entry with this one.
+if [ -x /usr/bin/hitch-os ] && [ -z "${HITCH_FORCE:-}" ]; then
+    echo "Hitch is already installed from a package (/usr/bin/hitch-os): start it from the app"
+    echo "menu or with 'hitch-os'; it updates with your other packages."
+    echo "To install the AppImage as well anyway: HITCH_FORCE=1 sh install.sh"
+    exit 0
+fi
+
 need curl
 need sha256sum
 
