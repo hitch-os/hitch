@@ -62,7 +62,10 @@ if [ -d /mnt/hitch/apk ]; then
     # The app fetched the tools into a local repository: no network needed. apk still checks
     # the index's signature (Alpine's keys) and each package against it.
     log_event "builder VM: installing tools from the copy the app fetched"
-    : >/etc/apk/repositories
+    # The boot medium's own repository stays: it has the base system's packages, which the
+    # app does not fetch.
+    grep '^/media/' /etc/apk/repositories >/tmp/repositories || true
+    mv /tmp/repositories /etc/apk/repositories
     for r in /mnt/hitch/apk/*; do
         [ -f "$r/x86_64/APKINDEX.tar.gz" ] && echo "$r" >>/etc/apk/repositories
     done

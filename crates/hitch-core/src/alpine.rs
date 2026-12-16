@@ -36,6 +36,9 @@ pub struct Package {
     pub depends: Vec<String>,
     /// What else it provides, e.g. `cmd:sgdisk` or `so:libuuid.so.1`.
     pub provides: Vec<String>,
+    /// `install_if`: apk adds this package by itself once all of these are installed (how
+    /// `util-linux` brings `lsblk`, `flock` and the rest). `!name`: only while name is not.
+    pub install_if: Vec<String>,
     /// Which repository's index listed it.
     pub repo: String,
 }
@@ -61,7 +64,7 @@ pub fn parse_index(text: &str, repo: &str) -> Vec<Package> {
     let mut out = Vec::new();
     for record in text.split("\n\n") {
         let (mut name, mut version) = (None, None);
-        let (mut depends, mut provides) = (Vec::new(), Vec::new());
+        let (mut depends, mut provides, mut install_if) = (Vec::new(), Vec::new(), Vec::new());
         for line in record.lines() {
             let Some((key, value)) = line.split_once(':') else {
                 continue;
@@ -76,6 +79,7 @@ pub fn parse_index(text: &str, repo: &str) -> Vec<Package> {
                         .map(|d| bare(d).to_string()),
                 ),
                 "p" => provides.extend(value.split_whitespace().map(|p| bare(p).to_string())),
+                "i" => install_if.extend(value.split_whitespace().map(|p| bare(p).to_string())),
                 _ => {}
             }
         }
@@ -92,6 +96,7 @@ pub fn parse_index(text: &str, repo: &str) -> Vec<Package> {
                     version,
                     depends,
                     provides,
+                    install_if,
                     repo: repo.to_string(),
                 });
             }
@@ -100,10 +105,20 @@ pub fn parse_index(text: &str, repo: &str) -> Vec<Package> {
     out
 }
 
-/// Every package `wanted` needs, dependencies included, from `packages` (all repositories'
-/// indexes, searched in order). A dependency is met by the package of that name, else by the
-/// first package providing it. Errors name what no index has.
-pub fn resolve(packages: &[Package], wanted: &[&str]) -> Result<Vec<Package>, String> {
+/// What the live system has installed before the tools come (its world is `alpine-base`; the
+/// packages are on the Alpine ISO, which the VM keeps as a repository too).
+pub const BASE: &[&str] = &["alpine-base"];
+
+/// The packages to fetch for `wanted`: their dependencies, and the ones apk adds by
+/// `install_if` once those are in, from `packages` (all repositories' indexes, searched in
+/// order), leaving out what `installed` (and its dependencies) already has. A dependency is
+/// met by the package of that name, else by the first package providing it. Errors name what
+/// no index has.
+pub fn resolve(
+    packages: &[Package],
+    wanted: &[&str],
+    installed: &[&str],
+) -> Result<Vec<Package>, String> {
     let mut by_name: HashMap<&str, &Package> = HashMap::new();
     let mut by_provide: HashMap<&str, &Package> = HashMap::new();
     for p in packages {
@@ -112,17 +127,51 @@ pub fn resolve(packages: &[Package], wanted: &[&str]) -> Result<Vec<Package>, St
             by_provide.entry(x.as_str()).or_insert(p);
         }
     }
-    let mut chosen: BTreeSet<&str> = BTreeSet::new();
-    let mut queue: VecDeque<&str> = wanted.iter().copied().collect();
     let mut missing = Vec::new();
+    // What the system has: `installed` and everything it depends on.
+    let mut have: BTreeSet<&str> = BTreeSet::new();
+    let mut queue: VecDeque<&str> = installed.iter().copied().collect();
     while let Some(dep) = queue.pop_front() {
-        let Some(p) = by_name.get(dep).or_else(|| by_provide.get(dep)) else {
-            missing.push(dep.to_string());
-            continue;
-        };
-        if chosen.insert(p.name.as_str()) {
+        if let Some(p) = by_name.get(dep).or_else(|| by_provide.get(dep))
+            && have.insert(p.name.as_str())
+        {
             queue.extend(p.depends.iter().map(String::as_str));
         }
+    }
+    let mut chosen: BTreeSet<&str> = have.clone();
+    let mut queue: VecDeque<&str> = wanted.iter().copied().collect();
+    loop {
+        while let Some(dep) = queue.pop_front() {
+            let Some(p) = by_name.get(dep).or_else(|| by_provide.get(dep)) else {
+                missing.push(dep.to_string());
+                continue;
+            };
+            if chosen.insert(p.name.as_str()) {
+                queue.extend(p.depends.iter().map(String::as_str));
+            }
+        }
+        // `install_if`: a package comes once all its conditions hold.
+        let has = |c: &str| {
+            chosen.contains(c)
+                || chosen
+                    .iter()
+                    .any(|n| by_name[n].provides.iter().any(|x| x == c))
+        };
+        let triggered: Vec<&str> = packages
+            .iter()
+            .filter(|p| !p.install_if.is_empty() && !chosen.contains(p.name.as_str()))
+            .filter(|p| {
+                p.install_if.iter().all(|c| match c.strip_prefix('!') {
+                    Some(not) => !has(not),
+                    None => has(c),
+                })
+            })
+            .map(|p| p.name.as_str())
+            .collect();
+        if triggered.is_empty() {
+            break;
+        }
+        queue.extend(triggered);
     }
     if !missing.is_empty() {
         missing.sort();
@@ -132,7 +181,11 @@ pub fn resolve(packages: &[Package], wanted: &[&str]) -> Result<Vec<Package>, St
             missing.join(", ")
         ));
     }
-    Ok(chosen.into_iter().map(|n| by_name[n].clone()).collect())
+    Ok(chosen
+        .into_iter()
+        .filter(|n| !have.contains(n))
+        .map(|n| by_name[n].clone())
+        .collect())
 }
 
 /// "alpine-virt-3.25.0-x86_64.iso" -> "v3.25".
@@ -161,6 +214,11 @@ C:Q1def=\nP:sgdisk\nV:1.0.10-r1\nD:so:libc.musl-x86_64.so.1 so:libuuid.so.1 so:l
 P:libuuid\nV:2.42.4-r3\nD:so:libc.musl-x86_64.so.1\np:so:libuuid.so.1=1.3.0\n\n\
 P:libstdc++\nV:15.2.0-r9\nD:so:libc.musl-x86_64.so.1 libgcc>=15.2.0\np:so:libstdc++.so.6=6.0.34\n\n\
 P:libgcc\nV:15.2.0-r9\nD:so:libc.musl-x86_64.so.1\n\n\
+P:util-linux\nV:2.42.4-r3\n\n\
+P:lsblk\nV:2.42.4-r3\nD:so:libc.musl-x86_64.so.1\ni:util-linux=2.42.4-r3\n\n\
+P:util-linux-openrc\nV:2.42.4-r3\ni:util-linux=2.42.4-r3 openrc\n\n\
+P:util-linux-doc\nV:2.42.4-r3\ni:util-linux=2.42.4-r3 docs\n\n\
+P:openrc\nV:0.62-r0\n\n\
 P:evil/../name\nV:1\n\n";
     const COMMUNITY: &str = "P:zstd\nV:1.5.7-r2\nD:so:libc.musl-x86_64.so.1\n";
 
@@ -173,7 +231,7 @@ P:evil/../name\nV:1\n\n";
     #[test]
     fn an_index_is_read_and_odd_names_are_left_out() {
         let p = all();
-        assert_eq!(p.len(), 6);
+        assert_eq!(p.len(), 11);
         let s = p.iter().find(|p| p.name == "sgdisk").unwrap();
         assert_eq!(s.file_name(), "sgdisk-1.0.10-r1.apk");
         assert_eq!(
@@ -190,7 +248,7 @@ P:evil/../name\nV:1\n\n";
 
     #[test]
     fn dependencies_are_followed_through_provides_and_repos() {
-        let got = resolve(&all(), &["sgdisk", "zstd"]).unwrap();
+        let got = resolve(&all(), &["sgdisk", "zstd"], &[]).unwrap();
         let names: Vec<&str> = got.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(
             names,
@@ -207,8 +265,36 @@ P:evil/../name\nV:1\n\n";
     }
 
     #[test]
+    fn install_if_brings_the_parts_once_their_conditions_hold() {
+        let names = |w: &[&str]| -> Vec<String> {
+            resolve(&all(), w, &[])
+                .unwrap()
+                .into_iter()
+                .map(|p| p.name)
+                .collect()
+        };
+        let got = names(&["util-linux"]);
+        assert!(
+            got.contains(&"lsblk".into()) && got.contains(&"musl".into()),
+            "{got:?}"
+        );
+        assert!(!got.contains(&"util-linux-openrc".into()), "no openrc yet");
+        let got = names(&["util-linux", "openrc"]);
+        assert!(got.contains(&"util-linux-openrc".into()), "{got:?}");
+        assert!(!got.contains(&"util-linux-doc".into()), "no docs");
+        // openrc already installed: it counts for install_if but is not fetched.
+        let got: Vec<String> = resolve(&all(), &["util-linux"], &["openrc"])
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        assert!(got.contains(&"util-linux-openrc".into()), "{got:?}");
+        assert!(!got.contains(&"openrc".into()), "{got:?}");
+    }
+
+    #[test]
     fn a_missing_package_is_named() {
-        let e = resolve(&all(), &["sgdisk", "nosuch"]).unwrap_err();
+        let e = resolve(&all(), &["sgdisk", "nosuch"], &[]).unwrap_err();
         assert!(e.contains("nosuch"), "{e}");
     }
 }

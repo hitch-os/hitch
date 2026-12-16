@@ -1334,7 +1334,7 @@ async fn alpine_repo(
         };
         packages.extend(alpine::parse_index(&apkindex_text(&bytes)?, r));
     }
-    let needed = alpine::resolve(&packages, alpine::GUEST_PACKAGES)?;
+    let needed = alpine::resolve(&packages, alpine::GUEST_PACKAGES, alpine::BASE)?;
     let missing: Vec<_> = needed
         .iter()
         .filter(|p| {
