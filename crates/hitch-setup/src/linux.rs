@@ -1,4 +1,5 @@
-//! Linux framebuffer (`/dev/fb0`), VT raw keyboard, `/dev/input/mice`, and account creation.
+//! Linux screen (`/dev/fb0`, else DRM), VT raw keyboard, `/dev/input/mice`, and account
+//! creation.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -159,32 +160,8 @@ impl Framebuffer {
         let dst = unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) };
 
         if self.bpp == 32 {
-            let r_byte = (self.r_off / 8) as usize;
-            let g_byte = (self.g_off / 8) as usize;
-            let b_byte = (self.b_off / 8) as usize;
-            for y in 0..h {
-                let srow = &src[y * src_stride..y * src_stride + w * 4];
-                let dstart = y * self.stride;
-                if dstart + w * 4 > dst.len() {
-                    break;
-                }
-                let drow = &mut dst[dstart..dstart + w * 4];
-                for x in 0..w {
-                    let si = x * 4;
-                    let di = x * 4;
-                    let mut px = [0u8; 4];
-                    if r_byte < 4 {
-                        px[r_byte] = srow[si];
-                    }
-                    if g_byte < 4 {
-                        px[g_byte] = srow[si + 1];
-                    }
-                    if b_byte < 4 {
-                        px[b_byte] = srow[si + 2];
-                    }
-                    drow[di..di + 4].copy_from_slice(&px);
-                }
-            }
+            let bytes = [self.r_off / 8, self.g_off / 8, self.b_off / 8].map(|b| b as usize);
+            blit32(pixmap, dst, self.stride, w, h, bytes);
         } else if self.bpp == 16 {
             for y in 0..h {
                 let srow = &src[y * src_stride..y * src_stride + w * 4];
@@ -203,6 +180,84 @@ impl Framebuffer {
                     drow[x * 2] = bytes[0];
                     drow[x * 2 + 1] = bytes[1];
                 }
+            }
+        }
+    }
+}
+
+/// Copies `w`×`h` pixels of `pixmap` into a 32-bit screen buffer, red, green and blue going to
+/// the byte positions in `rgb` (the fourth byte stays 0).
+fn blit32(pixmap: &Pixmap, dst: &mut [u8], stride: usize, w: usize, h: usize, rgb: [usize; 3]) {
+    let src = pixmap.data();
+    let src_stride = pixmap.width() as usize * 4;
+    for y in 0..h {
+        let srow = &src[y * src_stride..y * src_stride + w * 4];
+        let dstart = y * stride;
+        if dstart + w * 4 > dst.len() {
+            break;
+        }
+        let drow = &mut dst[dstart..dstart + w * 4];
+        for x in 0..w {
+            let mut px = [0u8; 4];
+            for (c, &b) in rgb.iter().enumerate() {
+                if b < 4 {
+                    px[b] = srow[x * 4 + c];
+                }
+            }
+            drow[x * 4..x * 4 + 4].copy_from_slice(&px);
+        }
+    }
+}
+
+/// Where the setup screen is drawn: the framebuffer device when the kernel has one, else
+/// DRM (Fedora 44 and later have no `/dev/fb0`).
+pub struct Screen {
+    pub width: u32,
+    pub height: u32,
+    /// What it draws on, for the log: `/dev/fb0` or `DRM /dev/dri/card0`.
+    pub kind: String,
+    out: Out,
+}
+
+enum Out {
+    Fb(Framebuffer),
+    Drm(crate::drm::Drm),
+}
+
+impl Screen {
+    pub fn open() -> Result<Self> {
+        let fb_err = match Framebuffer::open() {
+            Ok(fb) => {
+                return Ok(Self {
+                    width: fb.width,
+                    height: fb.height,
+                    kind: "/dev/fb0".into(),
+                    out: Out::Fb(fb),
+                });
+            }
+            Err(e) => e,
+        };
+        match crate::drm::Drm::open() {
+            Ok(d) => Ok(Self {
+                width: d.width,
+                height: d.height,
+                kind: format!("DRM {}", d.path),
+                out: Out::Drm(d),
+            }),
+            Err(e) => bail!("no screen: {fb_err:#}; DRM: {e:#}"),
+        }
+    }
+
+    pub fn present(&mut self, pixmap: &Pixmap) {
+        match &mut self.out {
+            Out::Fb(fb) => fb.present(pixmap),
+            Out::Drm(d) => {
+                let w = (d.width as usize).min(pixmap.width() as usize);
+                let h = (d.height as usize).min(pixmap.height() as usize);
+                let stride = d.stride;
+                // XRGB8888 little-endian: blue, green, red, unused.
+                blit32(pixmap, d.pixels(), stride, w, h, [2, 1, 0]);
+                d.flush();
             }
         }
     }
@@ -536,6 +591,12 @@ fn available_groups() -> String {
         }
     }
     found.join(",")
+}
+
+/// A line for the log and for stderr (the journal).
+pub fn note(msg: &str) {
+    eprintln!("hitch-setup: {msg}");
+    log_line(msg);
 }
 
 pub fn log_line(msg: &str) {

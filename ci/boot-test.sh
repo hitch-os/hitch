@@ -16,6 +16,8 @@
 # and Hitch's own prompt (hitch-account), which this test answers over a second serial port
 # (prompt.log), then checks the account exists before the login screen. Desktops also get a
 # screenshot (first-start.png) of what the first start shows.
+# HITCH_ACCOUNT=ask-screen is ask with Hitch's graphical account screen (hitch-setup) on tty1,
+# as on a real PC: the test types into it through QEMU's keyboard and saves setup-screen.png.
 #
 # HITCH_TWIN=yes also writes a second drive from the same image (its own GUIDs, hostname
 # hitch-twin) and plugs it in ahead of the stick, as when two Hitch drives sit in one PC.
@@ -37,6 +39,11 @@ helper_bin=$(realpath "$2")
 probe_src=$(realpath "$(dirname "$0")/first-start-probe.sh")
 repo_dir=$(realpath "$(dirname "$0")/..")
 account=${HITCH_ACCOUNT:-preset}
+screen=no
+if [[ $account == ask-screen ]]; then
+    account=ask
+    screen=yes
+fi
 twin=${HITCH_TWIN:-no}
 guest_bin=
 # BUILDER=vm-offline: as vm, but the VM's tools come from a local repository fetched by the app's
@@ -393,10 +400,14 @@ UNIT
 sudo mkdir -p "$probe_unit_dir/graphical.target.wants"
 sudo ln -sf "${probe_unit_dir#"$probe_root"}/hitch-ci-probe.service" \
     "$probe_unit_dir/graphical.target.wants/hitch-ci-probe.service"
-# Hitch's account prompt on the second serial port, where this test can answer it.
+# Hitch's account prompt on the second serial port, where this test can answer it; with
+# ask-screen it stays on tty1 (graphical) and only its messages go to the serial console.
 sudo mkdir -p "$probe_unit_dir/hitch-account.service.d"
-printf '[Service]\nTTYPath=/dev/ttyS1\n' |
-    sudo tee "$probe_unit_dir/hitch-account.service.d/ci.conf" >/dev/null
+if [[ $screen == yes ]]; then
+    printf '[Service]\nStandardError=journal+console\n'
+else
+    printf '[Service]\nTTYPath=/dev/ttyS1\n'
+fi | sudo tee "$probe_unit_dir/hitch-account.service.d/ci.conf" >/dev/null
 if [[ -f "$probe_root/etc/selinux/config" ]]; then
     if [[ -d mnt/ostree/deploy ]]; then
         sudo mount --bind "$stateroot_dir/var" "$probe_root/var"
@@ -526,6 +537,52 @@ for ((i = 0; i < timeout_s; i += 5)); do
     fi
     kill -0 "$qemu" 2>/dev/null || { result=exited; break; }
 done
+# ask-screen: fill in Hitch's graphical account screen with QEMU's keyboard, as a person would.
+monitor() {
+    python3 - "$@" <<'PY' || true
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX)
+s.connect("monitor.sock")
+for cmd in sys.argv[1:]:
+    s.sendall(cmd.encode() + b"\n")
+    time.sleep(0.15)
+time.sleep(2)
+s.close()
+PY
+}
+type_keys() {
+    local text=$1 keys=() c i
+    for ((i = 0; i < ${#text}; i++)); do
+        c=${text:i:1}
+        case $c in
+            -) keys+=("sendkey minus") ;;
+            ' ') keys+=("sendkey spc") ;;
+            *) keys+=("sendkey $c") ;;
+        esac
+    done
+    monitor "${keys[@]}"
+}
+if [[ $result == finished && $screen == yes ]]; then
+    for ((i = 0; i < 180; i += 3)); do
+        grep -qE 'hitch-setup: drawing on|graphical setup unavailable|Your name: ' serial.log && break
+        kill -0 "$qemu" 2>/dev/null || break
+        sleep 3
+    done
+    sleep 5
+    monitor "screendump setup-screen.png -f png"
+    [[ -f setup-screen.png ]] && echo "screenshot: setup-screen.png"
+    # Name, then Tab past Username (suggested: ci) and Computer name to Password.
+    type_keys ci
+    monitor "sendkey tab" "sendkey tab" "sendkey tab"
+    type_keys hitch-ci-password
+    monitor "sendkey tab"
+    type_keys hitch-ci-password
+    monitor "screendump setup-filled.png -f png" "sendkey ret"
+    for ((i = 0; i < 60; i += 3)); do
+        grep -q 'hitch-setup: created the account' serial.log && break
+        sleep 3
+    done
+fi
 # Desktops: wait for the probe's report on the first start, then take a screenshot.
 # Servers with account=ask: wait for Hitch's account prompt to finish creating the account.
 if [[ $result == finished && $flavour != *server* ]]; then
@@ -578,7 +635,10 @@ if [[ $account == ask && $system_setup == yes ]]; then
 elif [[ $account == ask ]]; then
     expect "hitch-firstboot: no account preset; asking for it before the login screen" \
         "no account preset, Hitch asks"
-    if grep -q 'Created the account ci' prompt.log; then
+    if [[ $screen == yes ]]; then
+        expect 'hitch-setup: drawing on ' "Hitch's graphical account screen opened"
+        expect 'hitch-setup: created the account ci' "the graphical screen created the account"
+    elif grep -q 'Created the account ci' prompt.log; then
         echo "ok:   Hitch's prompt created the account"
     else
         echo "FAIL: Hitch's prompt created the account"; fail=1

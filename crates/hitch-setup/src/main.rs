@@ -10,6 +10,8 @@ mod render;
 mod state;
 
 #[cfg(target_os = "linux")]
+mod drm;
+#[cfg(target_os = "linux")]
 mod linux;
 
 use std::process::ExitCode;
@@ -65,7 +67,7 @@ fn run() -> anyhow::Result<()> {
     use anyhow::Context;
     use tiny_skia::Pixmap;
 
-    use crate::linux::{Framebuffer, Input, InputEvent, TtyGuard};
+    use crate::linux::{Input, InputEvent, Screen, TtyGuard};
     use crate::render::{Fonts, draw};
     use crate::state::{Action, DoneState, Field, FormState};
 
@@ -75,7 +77,11 @@ fn run() -> anyhow::Result<()> {
     linux::undo_pending();
 
     let fonts = Fonts::load_system()?;
-    let mut fb = Framebuffer::open()?;
+    let mut fb = Screen::open()?;
+    linux::note(&format!(
+        "drawing on {} ({}x{})",
+        fb.kind, fb.width, fb.height
+    ));
     let _tty = TtyGuard::enter(0)?;
     let mut input = Input::open(0);
 
@@ -148,6 +154,7 @@ fn run() -> anyhow::Result<()> {
                         linux::apply_hostname(&host, &state.initial_hostname);
                         match linux::create_account(&name, &user, &state.password) {
                             Ok(()) => {
+                                linux::note(&format!("created the account {user}"));
                                 state.password.clear();
                                 state.confirm.clear();
                                 state.done = Some(DoneState {

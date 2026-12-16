@@ -120,9 +120,10 @@ create_account() {
 main() {
     [[ -e $MARK ]] || exit 0
     undo_pending
-    # On a local virtual console with a framebuffer, launch the graphical setup screen.
-    # Serial consoles (headless servers, CI) and systems without /dev/fb0 fall through to text.
-    if [[ -x /usr/lib/hitch/hitch-setup && -c /dev/fb0 ]]; then
+    # On a local virtual console with a screen (/dev/fb0, or DRM where the kernel has no fb0,
+    # as on Fedora 44), launch the graphical setup screen. Serial consoles (headless servers,
+    # CI) and systems with no screen fall through to text.
+    if [[ -x /usr/lib/hitch/hitch-setup ]] && { [[ -c /dev/fb0 ]] || compgen -G '/dev/dri/card*' >/dev/null; }; then
         case "$(tty 2>/dev/null || true)" in
             /dev/tty[0-9]*)
                 if /usr/lib/hitch/hitch-setup; then
