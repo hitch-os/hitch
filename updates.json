@@ -1,5 +1,48 @@
 [
   {
+    "tag_name": "v0.2.0",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "Hitch-0.2.0-Setup.exe",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/Hitch-0.2.0-Setup.exe"
+      },
+      {
+        "name": "Hitch-0.2.0-x86_64.AppImage",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/Hitch-0.2.0-x86_64.AppImage"
+      },
+      {
+        "name": "hitch-linux-x86_64.tar.gz",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/hitch-linux-x86_64.tar.gz"
+      },
+      {
+        "name": "hitch-os-0.2.0-1.x86_64.rpm",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/hitch-os-0.2.0-1.x86_64.rpm"
+      },
+      {
+        "name": "hitch-os_0.2.0_amd64.deb",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/hitch-os_0.2.0_amd64.deb"
+      },
+      {
+        "name": "hitch-windows-x64.zip",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/hitch-windows-x64.zip"
+      },
+      {
+        "name": "hitch_0.2.0_all.deb",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/hitch_0.2.0_all.deb"
+      },
+      {
+        "name": "SHA256SUMS",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/SHA256SUMS"
+      },
+      {
+        "name": "SHA256SUMS.minisig",
+        "browser_download_url": "https://github.com/hitch-os/hitch/releases/download/v0.2.0/SHA256SUMS.minisig"
+      }
+    ]
+  },
+  {
     "tag_name": "v0.2.0-rc.6",
     "draft": false,
     "prerelease": true,
