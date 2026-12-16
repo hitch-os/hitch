@@ -45,8 +45,11 @@ All notable changes to Hitch are documented in this file.
 - Package metadata (deb, rpm, pacman, AUR, winget) gives the license as Apache-2.0.
 
 ### Fixed
-- **Windows To Go on Linux** is stopped on the System screen for now ("Windows only for now"):
-  a drive made there had no working boot configuration and stopped at error 0xc000000f.
+- **Windows To Go made on Linux** starts: Hitch now writes the boot configuration (BCD) itself,
+  as bcdboot does on Windows. Before, the drive got the installer's and stopped at error
+  0xc000000f.
+- **Windows To Go, several drives at once:** each drive's boot configuration follows the new
+  partition IDs the drive gets, so every drive starts, not only the first.
 - **Windows To Go:** the PC's own internal disks now start offline on a portable drive, as
   Windows To Go intends (SanPolicy 4 is written into the drive's registry; the unattend.xml
   setting it was in never took effect).

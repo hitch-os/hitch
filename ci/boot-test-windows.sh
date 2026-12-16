@@ -5,8 +5,8 @@
 # Builds from Microsoft's Windows 11 Enterprise evaluation ISO (portable, preset account),
 # gives the image new GPT GUIDs as the writer does for every drive (so the BCD has to follow),
 # boots it as a USB stick with UEFI Secure Boot, lets Windows set itself up, shuts it down
-# with the power button, then checks on the disk that setup finished and that the drive is
-# portable with the host's disks offline.
+# with the power button, then checks on the disk that setup finished and that the host's
+# disks are kept offline.
 #
 # Env: WORK (work folder), WIN_ISO_URL (another ISO link), WIN_MINUTES (time Windows gets
 # before the power button, default 35). Needs root (sudo), KVM, qemu-system-x86, ovmf,
@@ -140,6 +140,9 @@ case $state in
         fail=1
         ;;
 esac
-[[ $portable == 1 ]] || { echo "FAIL: PortableOperatingSystem is not 1"; fail=1; }
+# Windows sets PortableOperatingSystem again at every start from how it was started: QEMU's
+# USB stick doesn't count as a Windows To Go drive (setupact.log: "Portable = 0"), a real one
+# does. So it is only reported here.
+[[ $portable == 1 ]] || echo "note: PortableOperatingSystem is $portable after Windows ran (expected in QEMU)"
 [[ $san == 4 ]] || { echo "FAIL: SanPolicy is not 4 (host disks offline)"; fail=1; }
 exit "$fail"
