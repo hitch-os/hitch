@@ -32,4 +32,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 winresource = "0.1"
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["time", "macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["time", "macros", "rt-multi-thread", "net"] }

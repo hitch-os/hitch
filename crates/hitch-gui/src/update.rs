@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
 use std::time::{Duration, Instant};
 
 const UPDATES_CDN: &str = "https://hitch-os.github.io/hitch/updates.json";
@@ -368,6 +369,120 @@ pub async fn check(channel: Channel, kind: InstallKind) -> Option<Available> {
     None
 }
 
+/// Files at least this big are fetched over `PARALLEL_PARTS` connections at once.
+const PARALLEL_MIN_BYTES: u64 = 8 << 20;
+const PARALLEL_PARTS: u64 = 4;
+
+/// The file's size, if the server answers byte-range requests (asks for its first byte).
+async fn range_total(http: &reqwest::Client, url: &str) -> Option<u64> {
+    let resp = http
+        .get(url)
+        .header(reqwest::header::RANGE, "bytes=0-0")
+        .send()
+        .await
+        .ok()?;
+    if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+        return None;
+    }
+    // "bytes 0-0/12345"
+    let cr = resp
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)?
+        .to_str()
+        .ok()?;
+    cr.rsplit_once('/')?.1.trim().parse().ok()
+}
+
+/// Fetch `url` (`total` bytes) into `dest` as `PARALLEL_PARTS` ranges at once, each written at
+/// its own place in the file and resumed on its own if its connection drops.
+async fn download_parts(
+    http: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    total: u64,
+    got: &AtomicU64,
+) -> Result<(), String> {
+    std::fs::File::create(dest)
+        .and_then(|f| f.set_len(total))
+        .map_err(|e| format!("creating {}: {e}", dest.display()))?;
+    let part = total.div_ceil(PARALLEL_PARTS);
+    let parts = (0..PARALLEL_PARTS)
+        .map(|i| i * part)
+        .filter(|&start| start < total)
+        .map(|start| download_range(http, url, dest, start, (start + part).min(total) - 1, got));
+    for r in iced::futures::future::join_all(parts).await {
+        r?;
+    }
+    Ok(())
+}
+
+/// Bytes `start..=end` of `url` into the same place in `dest`, resuming up to 6 times.
+async fn download_range(
+    http: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    start: u64,
+    end: u64,
+    got: &AtomicU64,
+) -> Result<(), String> {
+    use std::io::{Seek, SeekFrom};
+    let mut pos = start;
+    let mut last_err = String::from("no attempt made");
+    for attempt in 1..=6 {
+        if attempt > 1 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        let resp = http
+            .get(url)
+            .header(reqwest::header::RANGE, format!("bytes={pos}-{end}"))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status());
+        let mut resp = match resp {
+            Ok(r) if r.status() == reqwest::StatusCode::PARTIAL_CONTENT => r,
+            Ok(r) => {
+                return Err(format!(
+                    "the server ignored the byte range ({})",
+                    r.status()
+                ));
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                continue;
+            }
+        };
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(dest)
+            .map_err(|e| format!("opening {}: {e}", dest.display()))?;
+        file.seek(SeekFrom::Start(pos))
+            .map_err(|e| format!("saving update: {e}"))?;
+        loop {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    let take = (chunk.len() as u64).min(end + 1 - pos) as usize;
+                    file.write_all(&chunk[..take])
+                        .map_err(|e| format!("saving update: {e}"))?;
+                    pos += take as u64;
+                    got.fetch_add(take as u64, AtomicOrdering::Relaxed);
+                    if pos > end {
+                        return Ok(());
+                    }
+                }
+                Ok(None) => {
+                    last_err = format!("connection closed at byte {pos}");
+                    break;
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
 /// Stream progress while downloading, verifying (`SHA256SUMS` + minisign signature when
 /// configured), and applying `update`.
 pub fn apply_stream(
@@ -438,12 +553,50 @@ async fn apply_inner(
     let dest = work.join(format!("update-{}", update.asset_name));
     let _ = std::fs::remove_file(&dest);
 
-    // Download with automatic HTTP Range resume (up to 5 attempts) so transient CDN
-    // connection drops on large installers (~90 MB) recover seamlessly.
     let mut done: u64 = 0;
     let mut total: Option<u64> = None;
     let mut last_err = String::new();
+
+    // Several connections at once when the server takes byte ranges (GitHub's does): one
+    // connection to its file servers is often much slower than the line.
+    let mut fetched = false;
+    if let Some(n) = range_total(&http, &update.asset_url).await
+        && n >= PARALLEL_MIN_BYTES
+    {
+        total = Some(n);
+        let got = AtomicU64::new(0);
+        let finished = AtomicBool::new(false);
+        let work = async {
+            let r = download_parts(&http, &update.asset_url, &dest, n, &got).await;
+            finished.store(true, AtomicOrdering::Relaxed);
+            r
+        };
+        let ticker = async {
+            while !finished.load(AtomicOrdering::Relaxed) {
+                send_progress(Stage::Downloading, got.load(AtomicOrdering::Relaxed), total);
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        };
+        let (r, ()) = iced::futures::join!(work, ticker);
+        match r {
+            Ok(()) => {
+                done = n;
+                fetched = true;
+            }
+            // Start again over one connection, the way that always worked.
+            Err(_) => {
+                let _ = std::fs::remove_file(&dest);
+                total = None;
+            }
+        }
+    }
+
+    // One connection, with automatic HTTP Range resume (up to 5 attempts) so transient CDN
+    // connection drops on large installers (~90 MB) recover seamlessly.
     for attempt in 1..=5 {
+        if fetched {
+            break;
+        }
         let mut req = http.get(&update.asset_url);
         if done > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={done}-"));
@@ -632,6 +785,76 @@ pub fn save_prefs(path: &Path, prefs: &Prefs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that answers byte ranges, slowly and in small pieces, and drops the first
+    /// connection of each range halfway: the parts come back whole and in the right place.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn parallel_download_reassembles_the_file() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let data: Vec<u8> = (0..(PARALLEL_MIN_BYTES as usize + 123_457))
+            .map(|i| (i * 31 % 251) as u8)
+            .collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let served = std::sync::Arc::new(data.clone());
+        let drops = std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let data = served.clone();
+                let drops = drops.clone();
+                tokio::spawn(async move {
+                    let mut req = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                        let n = sock.read(&mut buf).await.unwrap();
+                        if n == 0 {
+                            return;
+                        }
+                        req.extend_from_slice(&buf[..n]);
+                    }
+                    let req = String::from_utf8_lossy(&req).to_ascii_lowercase();
+                    let range = req
+                        .lines()
+                        .find_map(|l| l.strip_prefix("range: bytes="))
+                        .unwrap()
+                        .trim()
+                        .to_string();
+                    let (a, b) = range.split_once('-').unwrap();
+                    let a: usize = a.parse().unwrap();
+                    let b: usize = b.parse().unwrap();
+                    let body = &data[a..=b];
+                    let head = format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{}\r\nConnection: close\r\n\r\n",
+                        body.len(),
+                        data.len()
+                    );
+                    sock.write_all(head.as_bytes()).await.unwrap();
+                    // Each range's first connection breaks off halfway.
+                    let cut = body.len() > 1 && drops.lock().unwrap().insert(b);
+                    let send = if cut { &body[..body.len() / 2] } else { body };
+                    for piece in send.chunks(256 << 10) {
+                        if sock.write_all(piece).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        let url = format!("http://{addr}/Hitch-Setup.exe");
+        let http = reqwest::Client::new();
+        assert_eq!(range_total(&http, &url).await, Some(data.len() as u64));
+        let dir = std::env::temp_dir().join(format!("hitch-parallel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("out.bin");
+        let got = AtomicU64::new(0);
+        download_parts(&http, &url, &dest, data.len() as u64, &got)
+            .await
+            .unwrap();
+        assert!(std::fs::read(&dest).unwrap() == data, "file differs");
+        assert_eq!(got.load(AtomicOrdering::Relaxed), data.len() as u64);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn semver_orders_prereleases_below_final() {
