@@ -1,0 +1,1893 @@
+# Hitch distro catalog. Built into the app, and published signed (minisign, Hitch's release
+# key) on every change to main: the app downloads it on start and uses it when it is newer.
+# Raise `serial` with every change (date + counter: YYYYMMDDNN); publishing refuses otherwise.
+# Hitch never hosts distro images: `homepage` points to each project's own site.
+
+version = 1
+serial = 2026121601
+
+[[entry]]
+id = "ubuntu-desktop"
+group = "ubuntu"
+name = "Ubuntu {version}"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://ubuntu.com/download/desktop"
+
+[entry.download]
+sums = "https://releases.ubuntu.com/{version}/SHA256SUMS"
+prefix = "ubuntu-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04", "22.04"]
+
+[[entry]]
+id = "ubuntu-server"
+group = "ubuntu"
+name = "Ubuntu {version} Server"
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 6
+homepage = "https://ubuntu.com/download/server"
+
+[entry.download]
+sums = "https://releases.ubuntu.com/{version}/SHA256SUMS"
+prefix = "ubuntu-{version}"
+suffix = "-live-server-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04", "24.04"]
+
+[[entry]]
+id = "fedora-workstation"
+group = "fedora"
+name = "Fedora {version} Workstation"
+# Boot test (account=ask, de_DE, 2026-12-14, run 49382191630): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/workstation/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Workstation-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45", "44"]
+
+[[entry]]
+id = "fedora-kde"
+group = "fedora"
+name = "Fedora {version} KDE Plasma"
+# Boot test (account=ask, 2026-12-14, run 49382203243): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://fedoraproject.org/kde/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-KDE-Desktop-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-xfce"
+group = "fedora"
+name = "Fedora {version} Xfce"
+# Boot test (account=ask, 2026-12-14, run 49385745311): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/xfce/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Xfce-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-cinnamon"
+group = "fedora"
+name = "Fedora {version} Cinnamon"
+# Boot test (account=ask, 2026-12-14, run 49385755659): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/cinnamon/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Cinnamon-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-mate"
+group = "fedora"
+name = "Fedora {version} MATE-Compiz"
+# Boot test (account=ask, 2026-12-14, run 49387833107): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/mate/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-MATE_Compiz-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-lxqt"
+group = "fedora"
+name = "Fedora {version} LXQt"
+# Boot test (account=ask, 2026-12-14, run 49387843381): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/lxqt/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-LXQt-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-lxde"
+group = "fedora"
+name = "Fedora {version} LXDE"
+# Boot test (account=ask, 2026-12-14, run 49387853854): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/lxde/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-LXDE-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-budgie"
+group = "fedora"
+name = "Fedora {version} Budgie"
+# Boot test (account=ask, 2026-12-14, run 49385774369): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/budgie/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Budgie-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-cosmic"
+group = "fedora"
+name = "Fedora {version} COSMIC"
+# Boot test (account=ask, 2026-12-14, run 49385766384): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/cosmic/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-COSMIC-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-sway"
+group = "fedora"
+name = "Fedora {version} Sway"
+# Boot test (account=ask, 2026-12-14, run 49387865260): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/sway/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Sway-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-i3"
+group = "fedora"
+name = "Fedora {version} i3"
+# Boot test (account=ask, 2026-12-14, run 49387875896): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/i3/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-i3-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-miraclewm"
+group = "fedora"
+name = "Fedora {version} MiracleWM"
+# Boot test (account=ask, 2026-12-14, run 49387886325): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/miraclewm/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-MiracleWM-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-soas"
+group = "fedora"
+name = "Fedora {version} SoaS"
+# Boot test (account=ask, 2026-12-14, run 49387897957): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 9
+homepage = "https://fedoraproject.org/spins/soas/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-SoaS-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-kde-mobile"
+group = "fedora"
+name = "Fedora {version} KDE Mobile"
+# Boot test (account=ask, 2026-12-14, run 49387906809): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://fedoraproject.org/spins/kde-mobile/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-KDE-Mobile-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-security"
+group = "fedora"
+name = "Fedora {version} Security Lab"
+# Boot test (account=ask, 2026-12-14, run 49382214211): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://fedoraproject.org/labs/security/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Security-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-design-suite"
+group = "fedora"
+name = "Fedora {version} Design Suite"
+# Boot test (account=ask, 2026-12-14, run 49390031593): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://fedoraproject.org/labs/design-suite/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Design_suite-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-games"
+group = "fedora"
+name = "Fedora {version} Games"
+# Boot test (account=ask, 2026-12-14, run 49390042761): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 16
+homepage = "https://fedoraproject.org/labs/games/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Games-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-jam"
+group = "fedora"
+name = "Fedora {version} Jam"
+# Boot test (account=ask, 2026-12-14, run 49390053536): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/labs/jam/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Jam_KDE-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-scientific"
+group = "fedora"
+name = "Fedora {version} Scientific"
+# Boot test (account=ask, 2026-12-14, run 49390062684): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/labs/scientific/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Scientific_KDE-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-astronomy"
+group = "fedora"
+name = "Fedora {version} Astronomy"
+# Boot test (account=ask, 2026-12-14, run 49390074375): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/labs/astronomy/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Astronomy_KDE-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-python-classroom"
+group = "fedora"
+name = "Fedora {version} Python Classroom"
+# Boot test (account=ask, 2026-12-14, run 49390085819): Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://fedoraproject.org/labs/python-classroom/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Python-Classroom-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["45"]
+
+[[entry]]
+id = "fedora-robotics"
+group = "fedora"
+name = "Fedora {version} Robotics"
+# Boot test (account=ask, 2026-12-14, run 49392268409): Fedora 44, Secure Boot on, SELinux enforcing.
+setup_creates_account = false
+family = "fedora-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 13
+homepage = "https://fedoraproject.org/labs/robotics/download"
+
+[entry.download]
+fedora_api = "https://fedoraproject.org/releases.json"
+prefix = "Fedora-Robotics-Live-{version}-"
+suffix = ".x86_64.iso"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44"]
+tested = ["44"]
+
+[[entry]]
+id = "linuxmint-cinnamon"
+group = "linuxmint"
+name = "Linux Mint {version} (Cinnamon)"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://linuxmint.com/download.php"
+
+[entry.download]
+sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+prefix = "linuxmint-{version}-cinnamon-64bit.iso"
+signed_by = "linuxmint"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/linuxmint/"
+one_per_major = true
+known = ["22.3 LTS", "21.3 LTS"]
+tested = ["22.3", "21.3"]
+
+[[entry]]
+id = "linuxmint-mate"
+group = "linuxmint"
+name = "Linux Mint {version} (MATE)"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://linuxmint.com/download.php"
+
+[entry.download]
+sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+prefix = "linuxmint-{version}-mate-64bit.iso"
+signed_by = "linuxmint"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/linuxmint/"
+one_per_major = true
+known = ["22.3 LTS", "21.3 LTS"]
+tested = ["22.3", "21.3"]
+
+[[entry]]
+id = "linuxmint-xfce"
+group = "linuxmint"
+name = "Linux Mint {version} (Xfce)"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://linuxmint.com/download.php"
+
+[entry.download]
+sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+prefix = "linuxmint-{version}-xfce-64bit.iso"
+signed_by = "linuxmint"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/linuxmint/"
+one_per_major = true
+known = ["22.3 LTS", "21.3 LTS"]
+tested = ["22.3", "21.3"]
+
+[[entry]]
+id = "linuxmint-lmde"
+group = "linuxmint"
+name = "LMDE (Cinnamon)"
+# Boot test (account=ask, de_DE, 2026-12-14, run 49352957535): Hitch's prompt creates the first account.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://linuxmint.com/download_lmde.php"
+
+[entry.download]
+sums = "https://mirrors.kernel.org/linuxmint/debian/sha256sum.txt"
+prefix = "lmde-"
+suffix = "-cinnamon-64bit.iso"
+signed_by = "linuxmint"
+
+[[entry]]
+id = "zorin-core"
+name = "Zorin OS {version} Core"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://zorin.com/os/download/"
+
+[entry.download]
+sums = "https://mirrors.edge.kernel.org/zorinos-isos/{version}/SHA256SUMS.txt"
+prefix = "Zorin-OS-{version}"
+suffix = "-Core-64-bit.iso"
+
+# Zorin publishes no list of supported releases: update `known` when one starts or ends.
+[entry.releases]
+known = ["18", "17"]
+tested = ["18", "17"]
+
+[[entry]]
+id = "popos"
+group = "popos"
+setup_creates_account = false
+name = "Pop!_OS {version} (Intel/AMD graphics)"
+family = "casper"
+source = "iso"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 16
+homepage = "https://system76.com/pop/download/"
+
+[entry.download]
+pop_api = "https://api.pop-os.org/builds/{version}/generic"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/pop-os/"
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04", "24.04"]
+# Before 24.04 Pop!_OS was GNOME-based, with other ISOs.
+from = "24.04"
+
+[[entry]]
+id = "popos-nvidia"
+group = "popos"
+setup_creates_account = false
+name = "Pop!_OS {version} (NVIDIA graphics)"
+family = "casper"
+source = "iso"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 17
+homepage = "https://system76.com/pop/download/"
+
+[entry.download]
+pop_api = "https://api.pop-os.org/builds/{version}/nvidia"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/pop-os/"
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.04", "24.04"]
+# Before 24.04 Pop!_OS was GNOME-based, with other ISOs.
+from = "24.04"
+
+[[entry]]
+id = "kubuntu-desktop"
+group = "ubuntu"
+name = "Kubuntu {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 13
+homepage = "https://kubuntu.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/kubuntu/releases/{version}/release/SHA256SUMS"
+prefix = "kubuntu-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "xubuntu-desktop"
+group = "ubuntu"
+name = "Xubuntu {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://xubuntu.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/xubuntu/releases/{version}/release/SHA256SUMS"
+prefix = "xubuntu-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "lubuntu-desktop"
+group = "ubuntu"
+name = "Lubuntu {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://lubuntu.me/downloads/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/lubuntu/releases/{version}/release/SHA256SUMS"
+prefix = "lubuntu-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "ubuntu-mate-desktop"
+group = "ubuntu"
+name = "Ubuntu MATE {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://ubuntu-mate.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntu-mate/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntu-mate-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["24.04 LTS"]
+tested = ["26.10", "24.04"]
+
+[[entry]]
+id = "ubuntu-budgie-desktop"
+group = "ubuntu"
+name = "Ubuntu Budgie {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://ubuntubudgie.org/downloads/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntu-budgie/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntu-budgie-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "ubuntustudio-desktop"
+group = "ubuntu"
+name = "Ubuntu Studio {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 16
+homepage = "https://ubuntustudio.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntustudio/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntustudio-{version}"
+suffix = "-desktop-amd64.iso"
+# 24.04 shipped a "dvd" ISO.
+other_suffixes = ["-dvd-amd64.iso"]
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "ubuntu-unity-desktop"
+group = "ubuntu"
+name = "Ubuntu Unity {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://ubuntuunity.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntu-unity/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntu-unity-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "ubuntucinnamon-desktop"
+group = "ubuntu"
+name = "Ubuntu Cinnamon {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://ubuntucinnamon.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntucinnamon/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntucinnamon-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "edubuntu-desktop"
+group = "ubuntu"
+name = "Edubuntu {version}"
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 16
+homepage = "https://www.edubuntu.org/download/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/edubuntu/releases/{version}/release/SHA256SUMS"
+prefix = "edubuntu-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "ubuntukylin-desktop"
+group = "ubuntu"
+name = "Ubuntu Kylin {version}"
+# Boot test (account=ask, 2026-12-14): no first-start setup makes the first account.
+setup_creates_account = false
+family = "casper"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 13
+homepage = "https://www.ubuntukylin.com/downloads/"
+
+[entry.download]
+sums = "https://cdimage.ubuntu.com/ubuntukylin/releases/{version}/release/SHA256SUMS"
+prefix = "ubuntukylin-{version}"
+suffix = "-desktop-amd64.iso"
+signed_by = "ubuntu-cdimage"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/ubuntu/"
+# Flavours support an LTS for 3 years (Ubuntu itself: 5).
+lts_years = 3
+known = ["26.04 LTS", "24.04 LTS"]
+tested = ["26.10", "26.04", "24.04"]
+
+[[entry]]
+id = "debian-gnome"
+group = "debian"
+name = "Debian (GNOME)"
+# Boot test (account=ask, de_DE, 2026-12-14, run 49347946929): Hitch's prompt creates the first account.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-gnome.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-kde"
+group = "debian"
+name = "Debian (KDE Plasma)"
+# Boot test (rootless, account=ask, 2026-12-14, run 49352979093): Hitch's prompt creates the first account.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 11
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-kde.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-xfce"
+group = "debian"
+name = "Debian (Xfce)"
+# Boot test (vm, account=ask, 2026-12-14, run 49352991304): Hitch's prompt creates the first account.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-xfce.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-cinnamon"
+group = "debian"
+name = "Debian (Cinnamon)"
+# Boot test (account=ask, 2026-12-14, run 49356796800): Hitch's prompt creates the first account.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-cinnamon.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-mate"
+group = "debian"
+name = "Debian (MATE)"
+# Boot test (account=ask, 2026-12-14, run 49356806579): Hitch's prompt creates the first account.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-mate.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-lxqt"
+group = "debian"
+name = "Debian (LXQt)"
+# Boot test (account=ask, 2026-12-14, run 49356821084): Hitch's prompt creates the first account.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 9
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-lxqt.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "debian-lxde"
+group = "debian"
+name = "Debian (LXDE)"
+# Boot test (account=ask, 2026-12-14, run 49356834613): Hitch's prompt creates the first account.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 9
+homepage = "https://www.debian.org/CD/live/"
+
+[entry.download]
+sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+prefix = "debian-live-"
+suffix = "-amd64-lxde.iso"
+signed_by = "debian-cd"
+sig_ext = ".sign"
+
+[[entry]]
+id = "kali-linux"
+name = "Kali Linux"
+# Boot test (account=ask, 2026-12-14, run 49356783093): unsigned GRUB (no signed shim in Live ISO pool), Secure Boot off.
+setup_creates_account = false
+family = "debian-live"
+source = "iso"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://www.kali.org/get-kali/"
+
+[[entry]]
+id = "arch-linux"
+group = "arch"
+name = "Arch Linux (KDE Plasma)"
+# Boot test (de_DE, keyboard=de, account=ask, 2026-12-15, run 49501955034).
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-gnome"
+group = "arch"
+name = "Arch Linux (GNOME)"
+# Shares Arch bootstrap/pacstrap builder (verified via KDE 49501955034, Xfce VM 49500056853, CachyOS GNOME 49500073315).
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-xfce"
+group = "arch"
+name = "Arch Linux (Xfce)"
+# Boot test (vm, account=ask, 2026-12-15, run 49500056853).
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-cinnamon"
+group = "arch"
+name = "Arch Linux (Cinnamon)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-mate"
+group = "arch"
+name = "Arch Linux (MATE)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-lxqt"
+group = "arch"
+name = "Arch Linux (LXQt)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-budgie"
+group = "arch"
+name = "Arch Linux (Budgie)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-cosmic"
+group = "arch"
+name = "Arch Linux (COSMIC)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-sway"
+group = "arch"
+name = "Arch Linux (Sway)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-hyprland"
+group = "arch"
+name = "Arch Linux (Hyprland)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-i3"
+group = "arch"
+name = "Arch Linux (i3)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "arch-minimal"
+group = "arch"
+name = "Arch Linux (Minimal)"
+# Shares Arch bootstrap/pacstrap builder (verified via KDE 49501955034 and Xfce VM 49500056853).
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 4
+homepage = "https://archlinux.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "opensuse-tumbleweed-kde"
+group = "opensuse"
+name = "openSUSE Tumbleweed (KDE Plasma)"
+# Boot test (de_DE, account=ask, Secure Boot on, 2026-12-15, run 49492454201).
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/tumbleweed/"
+
+[entry.download]
+sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-KDE-Live-x86_64-Current.iso.sha256"
+prefix = "openSUSE-Tumbleweed-KDE-Live-x86_64-Snapshot"
+suffix = "-Media.iso"
+
+[[entry]]
+id = "opensuse-tumbleweed-gnome"
+group = "opensuse"
+name = "openSUSE Tumbleweed (GNOME)"
+# Boot test (rootless, account=ask, Secure Boot on, 2026-12-15, run 49493748415).
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/tumbleweed/"
+
+[entry.download]
+sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-GNOME-Live-x86_64-Current.iso.sha256"
+prefix = "openSUSE-Tumbleweed-GNOME-Live-x86_64-Snapshot"
+suffix = "-Media.iso"
+
+[[entry]]
+id = "opensuse-tumbleweed-xfce"
+group = "opensuse"
+name = "openSUSE Tumbleweed (Xfce)"
+# Boot test (vm, account=ask, Secure Boot on, 2026-12-15, run 49492468372).
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/tumbleweed/"
+
+[entry.download]
+sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-XFCE-Live-x86_64-Current.iso.sha256"
+prefix = "openSUSE-Tumbleweed-XFCE-Live-x86_64-Snapshot"
+suffix = "-Media.iso"
+
+[[entry]]
+id = "opensuse-leap-kde"
+group = "opensuse"
+name = "openSUSE Leap 16.0 (KDE Plasma)"
+# Boot test (de_DE, keyboard=de, account=ask, Secure Boot on, SELinux enforcing, 2026-12-15, run 49518962824).
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/leap/16.0/"
+
+[entry.download]
+sums = "https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256"
+prefix = "Leap-16.0-OEM.x86_64-KDE"
+suffix = ".raw.xz"
+
+[[entry]]
+id = "opensuse-leap-gnome"
+group = "opensuse"
+name = "openSUSE Leap 16.0 (GNOME)"
+# Boot test (account=ask, Secure Boot on, SELinux enforcing, 2026-12-15, run 49518973965).
+setup_creates_account = false
+family = "open-suse"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://get.opensuse.org/leap/16.0/"
+
+[entry.download]
+sums = "https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256"
+prefix = "Leap-16.0-OEM.x86_64-GNOME"
+suffix = ".raw.xz"
+
+[[entry]]
+id = "cachyos"
+group = "cachyos"
+name = "CachyOS (KDE Plasma)"
+# Boot test (twin-drive, account=ask, 2026-12-15, run 49500065287).
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-gnome"
+group = "cachyos"
+name = "CachyOS (GNOME)"
+# Boot test (account=ask, 2026-12-15, run 49500073315).
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-xfce"
+group = "cachyos"
+name = "CachyOS (Xfce)"
+# Shares CachyOS pacstrap builder (verified via KDE twin-drive 49500065287 and GNOME 49500073315).
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-cinnamon"
+group = "cachyos"
+name = "CachyOS (Cinnamon)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-mate"
+group = "cachyos"
+name = "CachyOS (MATE)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-lxqt"
+group = "cachyos"
+name = "CachyOS (LXQt)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-budgie"
+group = "cachyos"
+name = "CachyOS (Budgie)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-cosmic"
+group = "cachyos"
+name = "CachyOS (COSMIC)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-sway"
+group = "cachyos"
+name = "CachyOS (Sway)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-hyprland"
+group = "cachyos"
+name = "CachyOS (Hyprland)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "cachyos-i3"
+group = "cachyos"
+name = "CachyOS (i3)"
+setup_creates_account = false
+family = "arch"
+source = "packages"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 8
+homepage = "https://cachyos.org/download/"
+
+[entry.download]
+sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+prefix = "archlinux-bootstrap-x86_64"
+suffix = ".tar.zst"
+
+[[entry]]
+id = "nixos"
+group = "nixos"
+name = "NixOS {version} (GNOME)"
+setup_creates_account = false
+family = "nix-os"
+source = "declarative"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://nixos.org/download/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/nixos/"
+known = ["26.11", "26.05"]
+tested = ["26.11", "26.05"]
+
+[[entry]]
+id = "nixos-kde"
+group = "nixos"
+name = "NixOS {version} (KDE Plasma)"
+setup_creates_account = false
+family = "nix-os"
+source = "declarative"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 12
+homepage = "https://nixos.org/download/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/nixos/"
+known = ["26.11", "26.05"]
+tested = ["26.11", "26.05"]
+
+[[entry]]
+id = "nixos-xfce"
+group = "nixos"
+name = "NixOS {version} (Xfce)"
+setup_creates_account = false
+family = "nix-os"
+source = "declarative"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 10
+homepage = "https://nixos.org/download/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/nixos/"
+known = ["26.11", "26.05"]
+tested = ["26.11", "26.05"]
+
+[[entry]]
+id = "nixos-minimal"
+group = "nixos"
+name = "NixOS {version} (Minimal)"
+setup_creates_account = false
+family = "nix-os"
+source = "declarative"
+secure_boot = "must-be-off"
+support = "supported"
+estimated_install_gb = 6
+homepage = "https://nixos.org/download/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/nixos/"
+known = ["26.11", "26.05"]
+tested = ["26.11", "26.05"]
+
+[[entry]]
+id = "fedora-silverblue"
+group = "fedora"
+name = "Fedora {version} Silverblue (Atomic)"
+# Boot test (44, de_DE, keyboard=de, account=ask, Secure Boot on, SELinux enforcing, 2026-12-15, run 49534450132).
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/silverblue/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-kinoite"
+group = "fedora"
+name = "Fedora {version} Kinoite (Atomic)"
+# Boot test (44, account=ask, Secure Boot on, SELinux enforcing, 2026-12-15, run 49534458924).
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/kinoite/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-sway-atomic"
+group = "fedora"
+name = "Fedora {version} Sway Atomic"
+# Shares Fedora Atomic bootc builder (verified via Silverblue 49534450132 and Kinoite 49534458924).
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/sway/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-budgie-atomic"
+group = "fedora"
+name = "Fedora {version} Budgie Atomic"
+# Shares Fedora Atomic bootc builder (verified via Silverblue 49534450132 and Kinoite 49534458924).
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/budgie/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["45", "44"]
+tested = ["44"]
+
+[[entry]]
+id = "fedora-cosmic-atomic"
+group = "fedora"
+name = "Fedora {version} COSMIC Atomic"
+# Shares Fedora Atomic bootc builder (verified via Silverblue 49534450132 and Kinoite 49534458924).
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 14
+homepage = "https://fedoraproject.org/atomic-desktops/cosmic/"
+
+[entry.releases]
+list = "endoflife"
+url = "https://endoflife.date/api/v1/products/fedora/"
+known = ["44"]
+tested = ["44"]
+
+[[entry]]
+id = "bazzite"
+group = "bazzite"
+name = "Bazzite (KDE Plasma)"
+# Boot test (account=ask, SELinux enforcing, 2026-12-15, run 49534467372).
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "supported"
+estimated_install_gb = 24
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "bazzite-gnome"
+group = "bazzite"
+name = "Bazzite (GNOME)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "supported"
+estimated_install_gb = 24
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "bazzite-nvidia"
+group = "bazzite"
+name = "Bazzite (NVIDIA KDE)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "supported"
+estimated_install_gb = 24
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "bazzite-gnome-nvidia"
+group = "bazzite"
+name = "Bazzite (NVIDIA GNOME)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "supported"
+estimated_install_gb = 24
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "bazzite-deck"
+group = "bazzite"
+name = "Bazzite (Deck / Handheld)"
+setup_creates_account = false
+family = "atomic"
+source = "bootc-image"
+secure_boot = "needs-key-enrollment"
+support = "supported"
+estimated_install_gb = 24
+homepage = "https://bazzite.gg/"
+
+[[entry]]
+id = "windows-to-go"
+name = "Windows To Go"
+setup_creates_account = true
+family = "windows"
+source = "iso"
+secure_boot = "works"
+support = "supported"
+estimated_install_gb = 30
+homepage = "https://www.microsoft.com/software-download/windows11"
