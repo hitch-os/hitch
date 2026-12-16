@@ -490,6 +490,105 @@ async fn write_all(job: &Job, image: &Path, tx: &mut mpsc::Sender<Event>) -> Res
     }
 }
 
+/// Free space on the volume `path` is (or will be) on.
+fn free_at(path: &Path) -> Option<u64> {
+    let mut p = path;
+    while !p.exists() {
+        p = p.parent()?;
+    }
+    fs4::available_space(p).ok()
+}
+
+/// " (the drive is full)" when `path`'s volume has next to nothing left: qemu-img reports a
+/// full disk as "Invalid argument".
+fn disk_full_note(path: &Path) -> &'static str {
+    match free_at(path) {
+        Some(f) if f < 256 << 20 => " (the drive is full)",
+        _ => "",
+    }
+}
+
+/// Whether `a` and `b` (or the folders they will be in) are on the same volume.
+fn same_volume(a: &Path, b: &Path) -> bool {
+    let existing = |p: &Path| {
+        let mut p = p.to_path_buf();
+        while !p.exists() {
+            if !p.pop() {
+                break;
+            }
+        }
+        p
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let dev = |p: &Path| std::fs::metadata(existing(p)).ok().map(|m| m.dev());
+        dev(a).is_some() && dev(a) == dev(b)
+    }
+    #[cfg(not(unix))]
+    {
+        // Drive letters (or \\server\share).
+        let root = |p: &Path| {
+            std::fs::canonicalize(existing(p)).ok().and_then(|c| {
+                c.components()
+                    .next()
+                    .map(|x| x.as_os_str().to_ascii_lowercase())
+            })
+        };
+        root(a).is_some() && root(a) == root(b)
+    }
+}
+
+/// Fail early, in words, when `out` (and the raw copy at `scratch`, if any) won't fit: the
+/// file would otherwise grow until the disk is full, and qemu-img only says "Invalid
+/// argument". `need` is the system's size, the most a virtual disk of it can take.
+fn check_room(out: &Path, scratch: Option<&Path>, need: u64) -> Result<(), String> {
+    use hitch_core::drive::human_bytes;
+    let place = |p: &Path| {
+        p.parent()
+            .map(|d| d.display().to_string())
+            .unwrap_or_else(|| p.display().to_string())
+    };
+    let Some(free) = free_at(out) else {
+        return Ok(());
+    };
+    let both = scratch.is_some_and(|s| same_volume(s, out));
+    let want = if both { need * 2 } else { need };
+    if free < want {
+        return Err(format!(
+            "{} has {} free, and {} needs up to {}{}. Free some space there or save it on another drive.",
+            place(out),
+            human_bytes(free),
+            out.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            human_bytes(want),
+            if both {
+                " (with its temporary copy)"
+            } else {
+                ""
+            }
+        ));
+    }
+    if let Some(s) = scratch.filter(|_| !both)
+        && let Some(f) = free_at(s)
+        && f < need
+    {
+        return Err(format!(
+            "The work folder ({}) has {} free; making {} needs {} there for a while.",
+            s.parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default(),
+            human_bytes(f),
+            out.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            human_bytes(need)
+        ));
+    }
+    Ok(())
+}
+
 /// "Copy a disk image": virtual disk targets are converted straight from the image; drives get
 /// a raw copy (the image itself when it is raw, else one made in the work folder), written
 /// exactly as it is.
@@ -528,7 +627,11 @@ async fn copy_image_job(
                 total_bytes: len,
             }))
             .await;
-        match qemu_img_convert(image, format, &out, to, None, tx).await {
+        let converted = match check_room(&out, None, len) {
+            Ok(()) => qemu_img_convert(image, format, &out, to, None, tx).await,
+            Err(e) => Err(e),
+        };
+        match converted {
             Ok(()) => {
                 let _ = tx
                     .send(Event::Helper(HelperEvent::Finished {
@@ -648,9 +751,10 @@ async fn qemu_img_convert(
     if o.status.success() {
         Ok(())
     } else {
+        let full = disk_full_note(dst);
         let _ = std::fs::remove_file(dst);
         Err(format!(
-            "qemu-img could not write {}: {}",
+            "qemu-img could not write {}: {}{full}",
             dst.display(),
             String::from_utf8_lossy(&o.stderr).trim()
         ))
@@ -736,6 +840,7 @@ async fn make_virtual_disk(
     } else {
         job.work.join(format!("vdisk-{}.img", n + 1))
     };
+    check_room(&out, (format != "raw").then_some(raw.as_path()), len)?;
     let _ = tx
         .send(Event::Helper(HelperEvent::Started {
             target: target.into(),
@@ -842,9 +947,10 @@ async fn make_virtual_disk(
         match res {
             Ok(o) if o.status.success() => {}
             Ok(o) => {
+                let full = disk_full_note(&out);
                 let _ = std::fs::remove_file(&out);
                 return Err(format!(
-                    "qemu-img could not write {}: {}",
+                    "qemu-img could not write {}: {}{full}",
                     out.display(),
                     String::from_utf8_lossy(&o.stderr).trim()
                 ));
@@ -2155,6 +2261,20 @@ mod tests {
         file.extend(gz(&second));
         assert_eq!(apkindex_text(&file).unwrap(), "P:zstd\nV:1.5.7-r2\n");
         assert!(apkindex_text(&gz(&tar_entry("DESCRIPTION", b"x"))).is_err());
+    }
+
+    #[test]
+    fn a_virtual_disk_that_cannot_fit_is_refused_before_writing() {
+        let dir = std::env::temp_dir();
+        let free = free_at(&dir).expect("free space");
+        let out = dir.join("hitch-room-test").join("big.vhd");
+        assert!(check_room(&out, None, 1 << 20).is_ok());
+        let e = check_room(&out, None, free + (1 << 40)).unwrap_err();
+        assert!(e.contains("free") && e.contains("big.vhd"), "{e}");
+        // Its temporary copy on the same volume counts too.
+        assert!(same_volume(&out, &dir.join("work").join("x.img")));
+        let e = check_room(&out, Some(&dir.join("x.img")), free / 2 + (1 << 30)).unwrap_err();
+        assert!(e.contains("temporary copy"), "{e}");
     }
 
     #[tokio::test]
