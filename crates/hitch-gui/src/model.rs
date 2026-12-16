@@ -946,6 +946,8 @@ pub(crate) mod tests {
 
     fn wizard() -> Wizard {
         let mut w = Wizard::new(catalog());
+        // The same on every test host (Windows To Go is stopped on Linux hosts).
+        w.linux_host = false;
         w.set_drives(vec![
             drive("/dev/sdb", 64, Bus::Usb, false),
             drive("/dev/sdc", 128, Bus::Usb, false),
@@ -1382,6 +1384,7 @@ pub(crate) mod tests {
     #[test]
     fn windows_needs_an_iso() {
         let mut w = Wizard::new(catalog());
+        w.linux_host = false;
         w.tab = Tab::Windows;
         let id = w.entries().first().map(|e| e.id.clone());
         if let Some(id) = id {
