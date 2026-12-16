@@ -442,13 +442,18 @@ impl App {
                     || {
                         rfd::FileDialog::new()
                             .set_title("Save the system as a virtual disk")
-                            .add_filter("VHDX (Hyper-V, Windows; not VirtualBox)", &["vhdx"])
+                            // Hitch systems boot with UEFI: Hyper-V runs those only from
+                            // VHDX (Generation 2), VirtualBox can't write VHDX.
+                            .add_filter("VMDK (VMware, VirtualBox, QEMU)", &["vmdk"])
+                            .add_filter("VHDX (Hyper-V)", &["vhdx"])
                             .add_filter("VDI (VirtualBox)", &["vdi"])
-                            .add_filter("VMDK (VMware, VirtualBox)", &["vmdk"])
-                            .add_filter("QCOW2 (QEMU, virt-manager, GNOME Boxes)", &["qcow2"])
-                            .add_filter("VHD (older Hyper-V, Azure, VirtualBox)", &["vhd"])
+                            .add_filter(
+                                "QCOW2 (QEMU, Proxmox, virt-manager, GNOME Boxes)",
+                                &["qcow2"],
+                            )
+                            .add_filter("VHD (VirtualBox, QEMU; not Hyper-V)", &["vhd"])
                             .add_filter("Raw disk image", &["img"])
-                            .set_file_name("hitch.vhdx")
+                            .set_file_name("hitch.vmdk")
                             .save_file()
                     },
                     Message::VirtualDiskChosen,

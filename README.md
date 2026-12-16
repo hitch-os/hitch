@@ -38,8 +38,8 @@ Plug it into any PC, pick it from the boot menu, and it's your computer.
 - **Straight from the source.** Hitch downloads each system from its own project's servers and
   checks the checksum and signature, or uses an ISO you already have. It never hosts or changes
   anyone's images.
-- **Or a virtual disk.** Save the same system as a `.vhdx` (Hyper-V), `.vdi` (VirtualBox), `.vmdk`
-  (VMware, VirtualBox) or `.qcow2` (QEMU) file, with its own IDs and account, no drive needed.
+- **Or a virtual disk.** Save the same system as a `.vmdk` (VMware, VirtualBox, QEMU), `.vhdx`
+  (Hyper-V), `.vdi` or `.qcow2` file, with its own IDs and account, no drive needed.
 - **Safe by design.** The disk your PC runs from is never on the list, a separate helper checks
   every drive again before writing, and erasing an internal drive means typing its name.
   Every drive is read back and checked after writing.

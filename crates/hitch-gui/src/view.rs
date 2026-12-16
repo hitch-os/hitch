@@ -987,7 +987,7 @@ fn drives(app: &App) -> E<'_> {
         if vdisks.is_empty() {
             list = list.push(
                 container(
-                    text("A .vhdx (Hyper-V), .vdi (VirtualBox), .vmdk (VMware) or .qcow2 (QEMU) file. No drive needed.")
+                    text("A .vmdk (VMware, VirtualBox, QEMU), .vhdx (Hyper-V), .vdi or .qcow2 file. No drive needed.")
                         .size(13),
                 )
                 .padding(14)
