@@ -1562,9 +1562,9 @@ fn progress(app: &App) -> E<'_> {
     let mut body = column![
         column![
             text(format!(
-                "{} · started {} min ago",
+                "{} · started {}",
                 context_line(app),
-                p.started.elapsed().as_secs() / 60
+                started_words(p.started.elapsed().as_secs())
             ))
             .size(13)
             .font(MEDIUM)
@@ -1656,7 +1656,7 @@ fn done(app: &App) -> E<'_> {
     let w = &app.wizard;
     let n = p.drives.len();
     let name = w.picked_entry().map(|e| e.name.as_str()).unwrap_or("");
-    let mins = p.took().as_secs().div_ceil(60);
+    let took_s = p.took().as_secs();
     let mut list = Column::new().spacing(8);
     for (i, d) in p.drives.iter().enumerate() {
         // Each drive's tick pops in after the one before it.
@@ -1753,7 +1753,7 @@ fn done(app: &App) -> E<'_> {
                     if n == 1 { "drive is" } else { "drives are" }
                 ),
                 format!(
-                    "{name}, {}. {}. Took {mins} minute{}.",
+                    "{name}, {}. {}. Took {}.",
                     match w.mode {
                         InstallMode::Portable => "portable",
                         InstallMode::ThisPc => "for this PC",
@@ -1763,7 +1763,7 @@ fn done(app: &App) -> E<'_> {
                     } else {
                         "Each one was checked after writing"
                     },
-                    if mins == 1 { "" } else { "s" }
+                    took_words(took_s)
                 )
             )
         ]
@@ -1879,4 +1879,32 @@ mod tests {
         let cols = linux_columns(&w.entries());
         assert_eq!(cols[2][0].edition_id(), "debian-kde");
     }
+}
+
+/// "under a minute", "1 minute", "12 minutes".
+fn took_words(secs: u64) -> String {
+    match secs.div_ceil(60) {
+        0 | 1 if secs < 60 => "under a minute".into(),
+        1 => "1 minute".into(),
+        m => format!("{m} minutes"),
+    }
+}
+
+/// "just now", "3 min ago".
+fn started_words(secs: u64) -> String {
+    match secs / 60 {
+        0 => "just now".into(),
+        m => format!("{m} min ago"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn elapsed_times_read_naturally() {
+    assert_eq!(took_words(0), "under a minute");
+    assert_eq!(took_words(59), "under a minute");
+    assert_eq!(took_words(60), "1 minute");
+    assert_eq!(took_words(61), "2 minutes");
+    assert_eq!(started_words(30), "just now");
+    assert_eq!(started_words(185), "3 min ago");
 }
