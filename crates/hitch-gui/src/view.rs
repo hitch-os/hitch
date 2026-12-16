@@ -602,12 +602,6 @@ fn system(app: &App) -> E<'_> {
                 .style(style::dashed),
         );
     }
-    source_row = source_row.push(
-        button(text("Copy a disk image…").size(13).font(MEDIUM))
-            .padding([8, 4])
-            .style(style::link)
-            .on_press(Message::ChooseImage),
-    );
     let mut source_col = Column::new().spacing(10);
     if let Some(img) = &w.image {
         // A disk image replaces the system: it is copied as it is.
@@ -653,7 +647,10 @@ fn system(app: &App) -> E<'_> {
                 app,
                 "Packages come straight from each distro's official servers."
             ),
-            vec![primary("Next: choose drives", next_msg(app))]
+            vec![
+                secondary("Copy a disk image…", Message::ChooseImage),
+                primary("Next: choose drives", next_msg(app))
+            ]
         )
     ]
     .into()
