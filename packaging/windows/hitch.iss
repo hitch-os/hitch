@@ -47,6 +47,10 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{autoprograms}\Hitch"; Filename: "{app}\hitch-os.exe"
 Name: "{autodesktop}\Hitch"; Filename: "{app}\hitch-os.exe"; Tasks: desktopicon
 
+[UninstallDelete]
+; Offline copies of the builder VM's parts (Alpine and its packages), made by the app.
+Type: filesandordirs; Name: "{app}\offline"
+
 [Run]
 Filename: "{app}\hitch-os.exe"; Description: "{cm:LaunchProgram,Hitch}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\hitch-os.exe"; Flags: nowait skipifnotsilent runasoriginaluser; Check: ShouldRelaunch

@@ -115,9 +115,16 @@ enum Cmd {
     },
     /// Build in the builder VM (QEMU + Alpine Linux): for Windows, or Linux without root.
     Vm {
-        /// Which builder to run inside the VM (`ubuntu`, `debian`, or `fedora`).
+        /// Which builder to run inside the VM (`ubuntu`, `debian`, `fedora`, `opensuse`,
+        /// `arch`), or `prepare`: only fetch the VM's tools into --apk-cache.
         #[arg(long, default_value = "ubuntu")]
         builder: String,
+        /// Folder keeping Alpine's packages between builds: filled when online, used when not.
+        #[arg(long)]
+        apk_cache: Option<PathBuf>,
+        /// Give the VM no network (tests building offline).
+        #[arg(long)]
+        no_network: bool,
         /// Alpine's virt ISO (alpine-virt-<version>-x86_64.iso), from alpinelinux.org.
         #[arg(long)]
         alpine_iso: PathBuf,
@@ -128,10 +135,12 @@ enum Cmd {
         /// QEMU (default: qemu/ next to this program, then the usual places).
         #[arg(long)]
         qemu: Option<PathBuf>,
+        /// The distro ISO (not needed for `prepare`).
         #[arg(long)]
-        iso: PathBuf,
+        iso: Option<PathBuf>,
+        /// The image to build (not needed for `prepare`).
         #[arg(long)]
-        out: PathBuf,
+        out: Option<PathBuf>,
         #[arg(long)]
         force: bool,
         #[arg(long)]
@@ -312,6 +321,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
     match cli.cmd {
         Cmd::Vm {
             builder,
+            apk_cache,
+            no_network,
             alpine_iso,
             guest,
             qemu,
@@ -328,12 +339,31 @@ fn run(cli: Cli) -> Result<ExitCode> {
             use hitch_builder::vm;
             if !matches!(
                 builder.as_str(),
-                "ubuntu" | "debian" | "fedora" | "opensuse" | "arch"
+                "ubuntu" | "debian" | "fedora" | "opensuse" | "arch" | vm::PREPARE
             ) {
                 bail!(
-                    "unknown VM builder {builder:?}; expected \"ubuntu\", \"debian\", \"fedora\", \"opensuse\", or \"arch\""
+                    "unknown VM builder {builder:?}; expected \"ubuntu\", \"debian\", \"fedora\", \"opensuse\", \"arch\" or \"prepare\""
                 );
             }
+            let prepare = builder == vm::PREPARE;
+            if prepare && apk_cache.is_none() {
+                bail!("prepare fills --apk-cache: pass it");
+            }
+            // Preparing builds nothing: the Alpine ISO stands in for the distro's, and the
+            // output is a scratch file in the work folder.
+            let iso = match iso {
+                Some(i) => i,
+                None if prepare => alpine_iso.clone(),
+                None => bail!("pass --iso"),
+            };
+            let out = match out {
+                Some(o) => o,
+                None if prepare => work
+                    .clone()
+                    .unwrap_or_else(|| std::env::temp_dir().join("hitch-prepare"))
+                    .join("prepare.img"),
+                None => bail!("pass --out"),
+            };
             if !iso.is_file() {
                 bail!("{} is not a file", iso.display());
             }
@@ -401,6 +431,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 args,
                 memory_mib: memory,
                 cpus,
+                apk_cache: apk_cache.map(|c| absolute(&c)).transpose()?,
+                no_network,
             };
             vm::run(&b, &mut emit)?;
             let _ = std::fs::remove_dir_all(&work);

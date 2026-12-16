@@ -36,6 +36,8 @@ pub struct App {
     pub drives_error: Option<String>,
     /// Why the disk image picked on the System screen can't be used.
     pub image_error: Option<String>,
+    /// Windows: whether the builder VM's offline copies are kept (see `jobs::offline_dir`).
+    pub offline: Offline,
     /// A drive listing is under way (on Windows one takes seconds): don't start another.
     pub listing: bool,
     pub progress: Option<Progress>,
@@ -75,6 +77,9 @@ pub enum Message {
     WorkChosen(Option<PathBuf>),
     ToggleDrive(hitch_core::DriveId),
     SelectAllUsb,
+    /// "Get ready for offline use" (Windows).
+    PrepareOffline,
+    OfflinePrepared(Result<PathBuf, String>),
     /// "Copy a disk image…" on the System screen.
     ChooseImage,
     ImageChosen(Option<PathBuf>),
@@ -153,6 +158,14 @@ impl App {
             .map(PathBuf::from)
             .or_else(saved_work_folder)
             .unwrap_or_else(|| std::env::temp_dir().join("hitch"));
+        // A finished self-update leaves its download (installer or zip) in the work folder;
+        // by the time the new version starts it has done its job. (One still in use, e.g. the
+        // installer finishing up, can't be removed and goes the next time.)
+        for e in std::fs::read_dir(&work).into_iter().flatten().flatten() {
+            if e.file_name().to_string_lossy().starts_with("update-") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
         let update_kind = update::InstallKind::detect();
         let update_prefs = updates_file()
             .map(|p| update::load_prefs(&p))
@@ -162,6 +175,11 @@ impl App {
             demo,
             drives_error: None,
             image_error: None,
+            offline: if cfg!(windows) && jobs::offline_ready(&jobs::offline_dir()) {
+                Offline::Ready
+            } else {
+                Offline::NotReady
+            },
             listing: true, // the first listing starts with the app
             progress: None,
             show_log: false,
@@ -361,6 +379,17 @@ impl App {
             }
             Message::ToggleDrive(id) => w.toggle(&id),
             Message::SelectAllUsb => w.select_all_usb(),
+            Message::PrepareOffline => {
+                if !matches!(self.offline, Offline::Preparing) && !self.demo {
+                    self.offline = Offline::Preparing;
+                    return Task::perform(
+                        jobs::prepare_offline(self.work.clone()),
+                        Message::OfflinePrepared,
+                    );
+                }
+            }
+            Message::OfflinePrepared(Ok(_)) => self.offline = Offline::Ready,
+            Message::OfflinePrepared(Err(e)) => self.offline = Offline::Failed(e),
             Message::ChooseImage => {
                 return dialog(
                     || {
@@ -755,6 +784,15 @@ impl App {
 
 /// Run a native file dialog on a worker thread (the blocking dialogs close reliably on
 /// Windows; the async ones could stay on screen after a pick).
+/// The builder VM's offline copies (Windows).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Offline {
+    NotReady,
+    Preparing,
+    Ready,
+    Failed(String),
+}
+
 fn dialog<T: Send + 'static>(
     f: impl FnOnce() -> Option<T> + Send + 'static,
     to_msg: impl Fn(Option<T>) -> Message + Send + 'static,

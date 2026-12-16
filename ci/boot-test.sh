@@ -38,7 +38,9 @@ probe_src=$(realpath "$(dirname "$0")/first-start-probe.sh")
 account=${HITCH_ACCOUNT:-preset}
 twin=${HITCH_TWIN:-no}
 guest_bin=
-if [[ ${BUILDER:-native} == vm ]]; then
+# BUILDER=vm-offline: as vm, but the build runs with the VM cut off from the network, its tools
+# from a package copy fetched beforehand (`--builder prepare`), as the app's offline builds do.
+if [[ ${BUILDER:-native} == vm* ]]; then
     guest_bin=$(realpath "${GUEST:?BUILDER=vm needs GUEST, a static hitch-build}")
 fi
 distro=${3:-ubuntu}
@@ -243,7 +245,7 @@ elif [[ $distro == fedora-atomic || $distro == bazzite ]]; then
     sudo "$build_bin" atomic --source "$atomic_source" --out "$build_out" --force \
         --kernel-arg console=ttyS0,115200 "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
-elif [[ ${BUILDER:-native} == vm ]]; then
+elif [[ ${BUILDER:-native} == vm* ]]; then
     say "Fetching Alpine's virt ISO for the builder VM"
     alpine=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64
     curl -fsSL "$alpine/latest-releases.yaml" -o alpine.yaml
@@ -253,10 +255,22 @@ elif [[ ${BUILDER:-native} == vm ]]; then
         virt && /sha256:/ { print f, $2; exit }' alpine.yaml)
     [[ -f $alpine_iso ]] || curl -fL --retry 3 -o "$alpine_iso" "$alpine/$alpine_iso"
     echo "$alpine_sum  $alpine_iso" | sha256sum -c -
+    vm_net=()
+    if [[ $BUILDER == vm-offline ]]; then
+        say "Keeping the builder VM's tools for an offline build"
+        "$build_bin" vm --builder prepare --alpine-iso "$alpine_iso" --guest "$guest_bin" \
+            --apk-cache apk-cache --work prepare-work | tee prepare.log
+        compgen -G 'apk-cache/*.apk' >/dev/null || { echo "no packages kept" >&2; exit 1; }
+        vm_net=(--apk-cache apk-cache --no-network)
+    fi
     say "Building os.img from $iso in the builder VM ($build_subcmd)"
     "$build_bin" vm --builder "$build_subcmd" --alpine-iso "$alpine_iso" --guest "$guest_bin" --iso "$iso" \
-        --out os.img --force --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
+        "${vm_net[@]}" --out os.img --force --kernel-arg console=ttyS0,115200 "${extra_build_args[@]}" "${lang_args[@]}" | tee build.log
     grep -q '"event":"done"' build.log
+    if [[ $BUILDER == vm-offline ]]; then
+        grep -q 'offline, installing tools from the copy' build.log ||
+            { echo "the offline build did not use the kept tools" >&2; exit 1; }
+    fi
 elif [[ ${BUILDER:-native} == rootless ]]; then
     say "Building os.img from $iso without root ($build_subcmd)"
     "$build_bin" "$build_subcmd" --iso "$iso" --out os.img --force \

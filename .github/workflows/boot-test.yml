@@ -15,7 +15,7 @@ on:
         description: Flavour (empty for the default; see ci/boot-test.sh)
         default: ""
       builder:
-        description: native (root on the runner), rootless (user namespace, no root), or vm (QEMU + Alpine, as on Windows)
+        description: native (root on the runner), rootless (user namespace, no root), vm (QEMU + Alpine, as on Windows), or vm-offline (vm, the build with no network, from tools kept beforehand)
         default: native
       lang:
         description: Language as a locale, e.g. de_DE (empty for English)
@@ -93,7 +93,7 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
       - name: Build the static hitch-build for the builder VM
-        if: inputs.builder == 'vm'
+        if: startsWith(inputs.builder, 'vm')
         run: |
           cargo build --release -p hitch-builder --target x86_64-unknown-linux-musl
       - name: Build and boot

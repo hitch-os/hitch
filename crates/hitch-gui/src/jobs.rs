@@ -339,13 +339,16 @@ async fn build_image(
                 "fetching Alpine Linux for the builder VM".into(),
             ))
             .await;
-        let alpine = alpine_iso(&job.work, tx).await?;
+        let offline = offline_dir();
+        let alpine = alpine_iso(&offline, &job.work, tx).await?;
         vec![
             "vm".to_string(),
             "--builder".into(),
             builder_cmd.into(),
             "--alpine-iso".into(),
             alpine.display().to_string(),
+            "--apk-cache".into(),
+            offline.join("apk").display().to_string(),
         ]
     };
     if matches!(job.family, Family::Atomic | Family::NixOs) {
@@ -1158,22 +1161,177 @@ async fn fetch_index(http: &reqwest::Client, spec: &DownloadSpec) -> Result<Stri
     String::from_utf8(index.to_vec()).map_err(|_| format!("{index_url} is not text"))
 }
 
-/// Alpine's virt ISO for the builder VM, from Alpine's own server, checked like a distro ISO.
-async fn alpine_iso(work: &Path, tx: &mut mpsc::Sender<Event>) -> Result<PathBuf, String> {
+/// Where the builder VM's offline copies are kept (Alpine's ISO, its packages): `offline` next
+/// to the app when this user can write there (portable folder, a per-user install, most
+/// installs outside Program Files), else the user's app data folder. Never the work folder,
+/// which defaults to the temp folder.
+pub fn offline_dir() -> PathBuf {
+    let writable = |d: &Path| {
+        let probe = d.join(format!(".hitch-probe-{}", std::process::id()));
+        std::fs::create_dir_all(d).is_ok()
+            && std::fs::write(&probe, b"").is_ok()
+            && std::fs::remove_file(&probe).is_ok()
+    };
+    if let Some(d) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.join("offline")))
+        // A development build's target folder is not an install.
+        .filter(|d| !d.components().any(|c| c.as_os_str() == "target"))
+        && writable(&d)
+    {
+        return d;
+    }
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Hitch"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(|d| PathBuf::from(d).join("hitch"))
+            .or_else(|| {
+                std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share/hitch"))
+            })
+    };
+    base.unwrap_or_else(|| std::env::temp_dir().join("hitch"))
+        .join("offline")
+}
+
+/// True when `dir` holds what an offline build needs: Alpine's ISO and its packages.
+pub fn offline_ready(dir: &Path) -> bool {
+    let has = |d: &Path, ok: &dyn Fn(&str) -> bool| {
+        std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|e| ok(&e.file_name().to_string_lossy()))
+    };
+    std::fs::read_to_string(dir.join("alpine.txt"))
+        .ok()
+        .and_then(|t| t.lines().next().map(|n| dir.join(n.trim()).is_file()))
+        .unwrap_or(false)
+        && has(&dir.join("apk"), &|n| n.ends_with(".apk"))
+}
+
+/// Alpine's virt ISO for the builder VM, from Alpine's own server, checked like a distro ISO
+/// and kept in `offline`. Offline, the one kept before (its name, URL and SHA-256 saved in
+/// `alpine.txt`) is checked again and used. One downloaded into `work` by an older version
+/// moves over.
+async fn alpine_iso(
+    offline: &Path,
+    work: &Path,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<PathBuf, String> {
     let http = client()?;
     let url = hitch_core::download::ALPINE_RELEASES;
-    let yaml = http
-        .get(url)
-        .send()
+    let saved = offline.join("alpine.txt");
+    std::fs::create_dir_all(offline).map_err(|e| format!("{}: {e}", offline.display()))?;
+    let listed = async {
+        let yaml = http
+            .get(url)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("could not reach {url}: {e}"))?
+            .text()
+            .await
+            .map_err(|e| e.to_string())?;
+        hitch_core::download::alpine_virt(&yaml)
+            .ok_or_else(|| "Alpine's release list names no virt ISO".to_string())
+    }
+    .await;
+    let iso = match listed {
+        Ok(iso) => {
+            let _ = std::fs::write(
+                &saved,
+                format!("{}\n{}\n{}\n", iso.name, iso.url, iso.sha256),
+            );
+            iso
+        }
+        Err(e) => {
+            let text = std::fs::read_to_string(&saved).unwrap_or_default();
+            let mut l = text.lines().map(str::trim);
+            match (l.next(), l.next(), l.next()) {
+                (Some(name), Some(u), Some(sha))
+                    if !name.is_empty()
+                        && !name.contains(['/', '\\'])
+                        && offline.join(name).is_file() =>
+                {
+                    let _ = tx
+                        .send(Event::Note(format!(
+                            "{e}; using the copy of Alpine kept for offline builds"
+                        )))
+                        .await;
+                    IsoFile {
+                        name: name.into(),
+                        url: u.into(),
+                        sha256: sha.into(),
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "{e}. Building on Windows needs Alpine Linux for the builder VM, and no copy is kept yet: connect once (or use \"Get ready for offline use\")."
+                    ));
+                }
+            }
+        }
+    };
+    let old = work.join(&iso.name);
+    let new = offline.join(&iso.name);
+    if !new.exists() && old.is_file() && std::fs::rename(&old, &new).is_err() {
+        let _ = std::fs::copy(&old, &new);
+    }
+    let path = fetch_checked(&http, &iso, offline, tx).await?;
+    // Older Alpine releases are no longer needed.
+    for e in std::fs::read_dir(offline).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with("alpine-virt-") && n != iso.name {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    Ok(path)
+}
+
+/// "Get ready for offline use": Alpine's ISO and the builder VM's tools, fetched now and kept
+/// in [`offline_dir`], so later Windows builds need no network (beyond the distro's ISO,
+/// which can be a file). Returns where they are.
+pub async fn prepare_offline(work: PathBuf) -> Result<PathBuf, String> {
+    let offline = offline_dir();
+    let (mut tx, mut rx) = mpsc::channel(64);
+    let drain = tokio::spawn(async move {
+        use iced::futures::StreamExt;
+        let mut last = None;
+        while let Some(ev) = rx.next().await {
+            if let Event::Build(BuildEvent::Error { message }) = ev {
+                last = Some(message);
+            }
+        }
+        last
+    });
+    let res = async {
+        let alpine = alpine_iso(&offline, &work, &mut tx).await?;
+        let args = vec![
+            "vm".to_string(),
+            "--builder".into(),
+            "prepare".into(),
+            "--alpine-iso".into(),
+            alpine.display().to_string(),
+            "--apk-cache".into(),
+            offline.join("apk").display().to_string(),
+            "--work".into(),
+            work.join("prepare").display().to_string(),
+        ];
+        run_tool(&tool("hitch-build"), &args, false, &mut tx, |line| {
+            BuildEvent::from_line(line).ok().map(Event::Build)
+        })
         .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not reach {url}: {e}"))?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
-    let iso = hitch_core::download::alpine_virt(&yaml)
-        .ok_or("Alpine's release list names no virt ISO")?;
-    fetch_checked(&http, &iso, work, tx).await
+    }
+    .await;
+    drop(tx);
+    let guest_error = drain.await.ok().flatten();
+    match res {
+        Ok(()) if offline_ready(&offline) => Ok(offline),
+        Ok(()) => Err("the builder VM kept no packages".into()),
+        Err(e) => Err(guest_error.unwrap_or(e)),
+    }
 }
 
 /// Download `iso` into `work` (or reuse a matching earlier download), checking its SHA-256.

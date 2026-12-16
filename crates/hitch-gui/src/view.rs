@@ -643,10 +643,15 @@ fn system(app: &App) -> E<'_> {
     column![
         main_area(column![top, scroll(grid).height(Length::Fill), source].spacing(18)),
         footer(
-            hint(
-                app,
-                "Packages come straight from each distro's official servers."
-            ),
+            column![
+                hint(
+                    app,
+                    "Packages come straight from each distro's official servers."
+                ),
+                offline_line(app)
+            ]
+            .spacing(4)
+            .into(),
             vec![
                 secondary("Copy a disk image…", Message::ChooseImage),
                 primary("Next: choose drives", next_msg(app))
@@ -654,6 +659,48 @@ fn system(app: &App) -> E<'_> {
         )
     ]
     .into()
+}
+
+/// Windows builds run in a small Linux VM: whether its parts are kept for building offline.
+fn offline_line(app: &App) -> E<'_> {
+    use crate::Offline;
+    if !cfg!(windows) && !app.demo {
+        return space().height(0).into();
+    }
+    let link = |label: &'static str| {
+        button(text(label).size(12).font(MEDIUM))
+            .padding([0, 0])
+            .style(style::link)
+            .on_press(Message::PrepareOffline)
+    };
+    match &app.offline {
+        Offline::Ready => text("Ready for offline builds: the builder VM's parts are kept.")
+            .size(12)
+            .color(MUTED)
+            .into(),
+        Offline::Preparing => {
+            text("Getting ready for offline builds… (about 100 MB, a few minutes)")
+                .size(12)
+                .color(MUTED)
+                .into()
+        }
+        Offline::NotReady => row![
+            text("Building with no internet?").size(12).color(MUTED),
+            link("Get ready for offline use")
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into(),
+        Offline::Failed(e) => row![
+            text(format!("Not ready for offline builds: {e}"))
+                .size(12)
+                .color(style::DANGER),
+            link("Try again")
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into(),
+    }
 }
 
 /// Arrange Linux distro cards into 4 balanced family columns for wide screens:
