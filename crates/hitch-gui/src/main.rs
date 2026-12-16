@@ -335,7 +335,7 @@ impl App {
             }
             Message::FileDropped(p) if w.screen == Screen::System => {
                 self.image_error = Some(format!(
-                    "{} is not an ISO or a disk image (.img, .raw, .vhdx, .vhd, .qcow2, .vmdk).",
+                    "{} is not an ISO or a disk image (.img, .raw, .vhdx, .vhd, .qcow2, .vmdk, .vdi).",
                     p.file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_default()
@@ -415,7 +415,7 @@ impl App {
                             .set_title("Copy a disk image to drives")
                             .add_filter(
                                 "Disk images",
-                                &["img", "raw", "vhdx", "vhd", "qcow2", "vmdk"],
+                                &["img", "raw", "vhdx", "vhd", "qcow2", "vmdk", "vdi"],
                             )
                             .pick_file()
                     },
@@ -442,10 +442,11 @@ impl App {
                     || {
                         rfd::FileDialog::new()
                             .set_title("Save the system as a virtual disk")
-                            .add_filter("VHDX (Hyper-V, Windows)", &["vhdx"])
-                            .add_filter("QCOW2 (QEMU, virt-manager, GNOME Boxes)", &["qcow2"])
+                            .add_filter("VHDX (Hyper-V, Windows; not VirtualBox)", &["vhdx"])
+                            .add_filter("VDI (VirtualBox)", &["vdi"])
                             .add_filter("VMDK (VMware, VirtualBox)", &["vmdk"])
-                            .add_filter("VHD (older Hyper-V, Azure)", &["vhd"])
+                            .add_filter("QCOW2 (QEMU, virt-manager, GNOME Boxes)", &["qcow2"])
+                            .add_filter("VHD (older Hyper-V, Azure, VirtualBox)", &["vhd"])
                             .add_filter("Raw disk image", &["img"])
                             .set_file_name("hitch.vhdx")
                             .save_file()

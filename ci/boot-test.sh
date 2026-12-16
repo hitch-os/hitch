@@ -412,7 +412,7 @@ fi
 # The drive is bigger than the image: the backup GPT is no longer at the end.
 truncate -s +2G os.img
 
-# HITCH_VDISK=qcow2|vhdx|vmdk: the app's "Save as a virtual disk" converts the personalised
+# HITCH_VDISK=qcow2|vhdx|vmdk|vdi: the app's "Save as a virtual disk" converts the personalised
 # image with qemu-img, as here; the test then boots that file instead.
 vdisk=${HITCH_VDISK:-no}
 stick_file=os.img

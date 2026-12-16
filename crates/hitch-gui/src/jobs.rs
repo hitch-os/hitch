@@ -661,7 +661,7 @@ async fn qemu_img_convert(
 /// from the file's extension. Raw files need no `qemu-img`.
 pub async fn inspect_image(path: PathBuf) -> Result<crate::model::DiskImage, String> {
     let format = hitch_core::drive::virtual_format(&path.display().to_string())
-        .ok_or("Hitch copies .img, .raw, .vhdx, .vhd, .qcow2 and .vmdk images.")?;
+        .ok_or("Hitch copies .img, .raw, .vhdx, .vhd, .qcow2, .vmdk and .vdi images.")?;
     let size_bytes = if format == "raw" {
         std::fs::metadata(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?

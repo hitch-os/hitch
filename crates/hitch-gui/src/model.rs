@@ -133,7 +133,7 @@ pub struct Wizard {
     pub image: Option<DiskImage>,
 }
 
-/// A disk image to copy (`.img`/`.raw`, `.vhdx`, `.vhd`, `.qcow2`, `.vmdk`).
+/// A disk image to copy (`.img`/`.raw`, `.vhdx`, `.vhd`, `.qcow2`, `.vmdk`, `.vdi`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiskImage {
     pub path: PathBuf,

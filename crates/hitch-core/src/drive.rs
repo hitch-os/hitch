@@ -80,6 +80,7 @@ pub fn virtual_format(path: &str) -> Option<&'static str> {
         "vhd" => "vpc",
         "qcow2" => "qcow2",
         "vmdk" => "vmdk",
+        "vdi" => "vdi",
         "img" | "raw" => "raw",
         _ => return None,
     })

@@ -39,9 +39,9 @@ on:
         type: boolean
         default: false
       vdisk:
-        description: "Save as a virtual disk and boot that file: no, qcow2, vhdx or vmdk"
+        description: "Save as a virtual disk and boot that file: no, qcow2, vhdx, vmdk or vdi"
         type: choice
-        options: ["no", qcow2, vhdx, vmdk]
+        options: ["no", qcow2, vhdx, vmdk, vdi]
         default: "no"
 
 permissions:
