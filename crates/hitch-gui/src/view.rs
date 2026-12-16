@@ -2024,6 +2024,25 @@ fn done(app: &App) -> E<'_> {
     ]
     .spacing(16)
     .width(Length::FillPortion(3));
+    // Windows finishes setting itself up on the first start (drivers, then setup), restarting
+    // between steps; people mistake that for a drive that doesn't boot.
+    if w.picked_entry()
+        .is_some_and(|e| e.family == hitch_core::catalog::Family::Windows)
+    {
+        left = left.push(
+            container(
+                text(
+                    "The first start takes a while: Windows sets itself up and restarts on its \
+                     own a few times. Leave the drive in until it reaches setup or the desktop.",
+                )
+                .size(13)
+                .color(INK),
+            )
+            .padding([10, 14])
+            .width(Length::Fill)
+            .style(style::panel),
+        );
+    }
     if !w.direct_to_drive() {
         left = left.push(keep);
     }
