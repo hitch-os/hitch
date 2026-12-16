@@ -433,7 +433,8 @@ jobs:
   publish-repos:
     name: Publish APT, DNF & Arch repositories + install.sh (GitHub Pages)
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux]
+    # After the GitHub Release exists: updates.json is made from the release list.
+    needs: [linux, publish]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -472,6 +473,9 @@ jobs:
           }
           cd "$repo_dir"
 
+          # Pre-releases (v0.2.0-rc.1) stay out of the package repositories, which everyone
+          # installs from; they are only listed in updates.json, for the app's Beta channel.
+          if [[ "${GITHUB_REF_NAME}" != *-* ]]; then
           # 1. APT repository (Debian / Ubuntu / Mint / Zorin / Pop!_OS / LMDE / Kali)
           mkdir -p apt/pool/main apt/dists/stable/main/binary-amd64
           cp "$GITHUB_WORKSPACE"/release-linux/hitch_*_amd64.deb apt/pool/main/
@@ -632,6 +636,8 @@ jobs:
           gpg --batch --yes --detach-sign --default-key "$KEY_ID" \
             -o "arch/x86_64/hitch.db.tar.gz.sig" "arch/x86_64/hitch.db.tar.gz"
           cp "arch/x86_64/hitch.db.tar.gz.sig" "arch/x86_64/hitch.db.sig"
+
+          fi
 
           # 4. Self-updating AppImage installer script & static release feed (avoids GitHub API IP rate limits)
           cp "$GITHUB_WORKSPACE/packaging/install.sh" install.sh
