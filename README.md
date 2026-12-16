@@ -226,6 +226,10 @@ package and smoke-test every Windows and Linux file and publish `SHA256SUMS`.
 **Brand.** The lowercase `hitch` wordmark, the icon and the colours are in
 [`assets/brand`](assets/brand/README.md), with the rules for using them.
 
+## Credits
+
+Hitch is led by [Rakin Talukder](https://rakin-talukder.com).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
