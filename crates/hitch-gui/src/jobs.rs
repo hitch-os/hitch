@@ -1169,7 +1169,7 @@ pub async fn discover_releases(
         }
     }
     let today = hitch_core::releases::today();
-    let mut checks = tokio::task::JoinSet::new();
+    let mut probes: Vec<(String, Release, Option<DownloadSpec>)> = Vec::new();
     for e in &base.entries {
         let Some(src) = &e.releases else { continue };
         let listed: Option<Vec<Release>> = src
@@ -1189,22 +1189,32 @@ pub async fn discover_releases(
                 d.pop_api = d.pop_api.as_deref().map(fill);
                 d
             });
-            let http = http.clone();
-            let id = e.id.clone();
-            checks.spawn(async move {
-                let there = match probe {
-                    None => true,
-                    Some(spec) => release_exists(&http, &spec).await,
-                };
-                (id, r, there)
+            probes.push((e.id.clone(), r, probe));
+        }
+    }
+    // Each checksum list or API once (Fedora's releases.json serves every Fedora entry).
+    let mut fetches = tokio::task::JoinSet::new();
+    let mut asked = std::collections::HashSet::new();
+    for (_, _, spec) in &probes {
+        if let Some(url) = spec.as_ref().and_then(|s| s.index_url().ok())
+            && asked.insert(url.to_string())
+        {
+            let (http, url) = (http.clone(), url.to_string());
+            fetches.spawn(async move {
+                let got = index_text(&http, &url).await;
+                (url, got)
             });
         }
     }
-    let mut found: Vec<(String, Release, bool)> = Vec::new();
-    while let Some(Ok(x)) = checks.join_next().await {
-        found.push(x);
+    let mut indexes: HashMap<String, Option<String>> = HashMap::new();
+    while let Some(Ok((url, got))) = fetches.join_next().await {
+        indexes.insert(url, got);
     }
-    for (id, r, there) in found {
+    for (id, r, spec) in probes {
+        let there = match spec {
+            None => true,
+            Some(spec) => release_exists(&spec, &indexes),
+        };
         let list: &mut Vec<Release> = out.entry(id).or_default();
         if there {
             list.push(r);
@@ -1213,25 +1223,38 @@ pub async fn discover_releases(
     out
 }
 
+/// A checksum list or API answer: `Some("")` when it is clearly not there (404), `None` on
+/// network trouble.
+async fn index_text(http: &reqwest::Client, url: &str) -> Option<String> {
+    let r = http
+        .get(url)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .ok()?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Some(String::new());
+    }
+    if !r.status().is_success() {
+        return None;
+    }
+    r.text().await.ok()
+}
+
 /// Whether a release's ISO is there: its checksum list (or Pop!_OS's build answer) names one.
 /// Only a clear "not there" counts: on network trouble the release stays offered. (The real
 /// download checks the list's signature; this only decides what to list.)
-async fn release_exists(http: &reqwest::Client, spec: &DownloadSpec) -> bool {
+fn release_exists(
+    spec: &DownloadSpec,
+    indexes: &std::collections::HashMap<String, Option<String>>,
+) -> bool {
     let Ok(url) = spec.index_url() else {
         return true;
     };
-    let Ok(r) = http.get(url).timeout(Duration::from_secs(20)).send().await else {
-        return true;
-    };
-    if r.status() == reqwest::StatusCode::NOT_FOUND {
-        return false;
-    }
-    if !r.status().is_success() {
-        return true;
-    }
-    match r.text().await {
-        Ok(t) => spec.resolve(&t).is_ok(),
-        Err(_) => true,
+    match indexes.get(url) {
+        Some(Some(t)) if t.is_empty() => false,
+        Some(Some(t)) => spec.resolve(t).is_ok(),
+        _ => true,
     }
 }
 
@@ -1658,7 +1681,10 @@ async fn fetch_checked(
     use tokio::io::AsyncWriteExt;
     let path = work.join(&iso.name);
     let _ = tx
-        .send(Event::Note(format!("ISO: {} from {}", iso.name, iso.url)))
+        .send(Event::Note(match &iso.torrent {
+            Some(t) => format!("ISO: {} over BitTorrent ({})", iso.name, t.url),
+            None => format!("ISO: {} from {}", iso.name, iso.url),
+        }))
         .await;
 
     if path.exists() {
@@ -2655,7 +2681,19 @@ mod tests {
                 .unwrap_or_else(|err| panic!("{}: {err}", e.id));
             // A torrent-only ISO: the .torrent must be there instead.
             let url = iso.torrent.as_ref().map_or(&iso.url, |t| &t.url);
-            let head = http.head(url).send().await.unwrap();
+            // Mirrors drop a connection now and then: three tries.
+            let mut tries = 0;
+            let head = loop {
+                tries += 1;
+                match http.head(url).send().await {
+                    Ok(r) => break r,
+                    Err(err) if tries < 3 => {
+                        println!("{}: {err}; trying again", e.id);
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                    Err(err) => panic!("{}: {url}: {err}", e.id),
+                }
+            };
             assert!(
                 head.status().is_success(),
                 "{}: {} {}",

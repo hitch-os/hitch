@@ -315,7 +315,10 @@ fn fedora_build(json: &str, prefix: &str, suffixes: &[&str]) -> Result<IsoFile, 
     }
     let entries: Vec<Entry> =
         serde_json::from_str(json).map_err(|e| DownloadError::BadApi(e.to_string()))?;
-    let mut best: Option<(Vec<u64>, IsoFile)> = None;
+    // Rank: version, then a final release's link over a test one. Fedora keeps listing the
+    // Beta entry after the release, with the same file name, under `releases/test/`, which is
+    // removed (404) once the final is out.
+    let mut best: Option<((Vec<u64>, bool), IsoFile)> = None;
     for e in entries {
         if e.arch != "x86_64" || !is_sha256(&e.sha256) {
             continue;
@@ -331,6 +334,7 @@ fn fedora_build(json: &str, prefix: &str, suffixes: &[&str]) -> Result<IsoFile, 
             .filter(|p| !p.is_empty())
             .filter_map(|p| p.parse().ok())
             .collect();
+        let key = (key, !e.link.contains("/releases/test/"));
         if best.as_ref().is_none_or(|(k, _)| key > *k) {
             best = Some((
                 key,
@@ -534,6 +538,26 @@ mod tests {
             }
         }
         assert!(cat.get("ubuntu-desktop@26.04").unwrap().download.is_some());
+    }
+
+    #[test]
+    fn fedora_final_link_wins_over_the_left_over_beta_one() {
+        let h = "a".repeat(64);
+        let json = format!(
+            r#"[
+            {{"version":"45 Beta","arch":"x86_64","sha256":"{h}",
+              "link":"https://download.fedoraproject.org/pub/fedora/linux/releases/test/45_Beta/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso"}},
+            {{"version":"45","arch":"x86_64","sha256":"{h}",
+              "link":"https://download.fedoraproject.org/pub/fedora/linux/releases/45/Workstation/x86_64/iso/Fedora-Workstation-Live-45-1.4.x86_64.iso"}}
+        ]"#
+        );
+        let iso = fedora_build(&json, "Fedora-Workstation-Live-45-", &[".x86_64.iso"]).unwrap();
+        assert!(iso.url.contains("/releases/45/"), "{}", iso.url);
+        // Before the release only the Beta is listed: it is used.
+        let beta_only = json.replace("releases/45/", "releases/test/45_Beta/");
+        let iso =
+            fedora_build(&beta_only, "Fedora-Workstation-Live-45-", &[".x86_64.iso"]).unwrap();
+        assert!(iso.url.contains("/test/45_Beta/"));
     }
 
     #[test]

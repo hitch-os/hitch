@@ -12,6 +12,14 @@ All notable changes to Hitch are documented in this file.
   is picked up again next time; if nobody shares the ISO for three minutes, Hitch says so and
   "Use my ISO" is there instead.
 
+### Fixed
+- "Download for me" on Fedora 45 fetched the left-over Beta address (`releases/test/45_Beta/`,
+  gone since the release) instead of the final one.
+- The release check asks each distro's list once instead of once per release. On a slow link
+  Fedora's list timed out and releases without an ISO (Fedora 45 Robotics) were offered anyway.
+- Debian/Ubuntu: installing `hitch-os` over a 0.2.0 release candidate (still called `hitch`)
+  stopped on `/usr/bin/hitch-build`; the package now replaces those too.
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed

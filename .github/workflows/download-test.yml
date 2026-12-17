@@ -31,6 +31,8 @@ jobs:
       - name: Catalog downloads resolve
         run: cargo test --release -p hitch-gui catalog_downloads_resolve_online -- --ignored --nocapture
       - name: Kali Live over BitTorrent
+        # Also when a catalog list failed: the two are independent.
+        if: success() || failure()
         shell: bash
         env:
           HITCH_TORRENT_WORK: ${{ runner.temp }}/torrent-test
