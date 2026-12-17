@@ -2,7 +2,7 @@
 
 All notable changes to Hitch are documented in this file.
 
-## [Unreleased]
+## [0.2.2] - 2026-12-18
 
 ### Added
 - "Download for me" on Kali Linux. Kali hands out its live ISO only over BitTorrent, so Hitch
