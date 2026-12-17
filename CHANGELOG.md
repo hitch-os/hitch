@@ -2,6 +2,13 @@
 
 All notable changes to Hitch are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Linux Mint and LMDE downloads come from Mint's own server (`pub.linuxmint.io`), with
+  kernel.org's mirror as a second address when it can't be reached. Either way the checksum list
+  must carry Mint's signature, and the ISO is fetched from the server that answered.
+
 ## [0.2.2] - 2026-12-18
 
 ### Added

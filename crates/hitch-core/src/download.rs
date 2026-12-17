@@ -23,6 +23,11 @@ pub struct DownloadSpec {
     /// Other endings the ISO had in some releases (Ubuntu Studio 24.04: `-dvd-amd64.iso`).
     #[serde(default)]
     pub other_suffixes: Vec<String>,
+    /// Other addresses of the same checksum list (other servers of the distro, same files at
+    /// the same paths), tried in order when `sums` can't be reached. The list from any of them
+    /// must carry the same signature, and the ISO is fetched from the one that answered.
+    #[serde(default)]
+    pub mirrors: Vec<String>,
     /// Pop!_OS publishes builds through an API that answers with the URL and checksum.
     #[serde(default)]
     pub pop_api: Option<String>,
@@ -130,6 +135,18 @@ impl DownloadSpec {
         self.signed_by.as_ref()?;
         let ext = self.sig_ext.as_deref().unwrap_or(".gpg");
         Some(format!("{}{ext}", self.sums.as_deref()?))
+    }
+
+    /// This spec with its checksum list at one of its other addresses ([`Self::mirrors`]).
+    pub fn at_mirrors(&self) -> Vec<DownloadSpec> {
+        self.mirrors
+            .iter()
+            .map(|m| DownloadSpec {
+                sums: Some(m.clone()),
+                mirrors: Vec::new(),
+                ..self.clone()
+            })
+            .collect()
     }
 
     /// The first URL to fetch: the checksum list, or the API.
@@ -551,6 +568,27 @@ mod tests {
             }
         }
         assert!(cat.get("ubuntu-desktop@26.04").unwrap().download.is_some());
+    }
+
+    #[test]
+    fn a_mirror_serves_the_same_list_and_the_iso_beside_it() {
+        let spec = DownloadSpec {
+            sums: Some("https://a.example/mint/22.3/sha256sum.txt".into()),
+            mirrors: vec!["https://b.example/stable/22.3/sha256sum.txt".into()],
+            prefix: "linuxmint-22.3-cinnamon-64bit.iso".into(),
+            signed_by: Some("linuxmint".into()),
+            ..Default::default()
+        };
+        let m = &spec.at_mirrors()[0];
+        assert_eq!(
+            m.signature_url().as_deref(),
+            Some("https://b.example/stable/22.3/sha256sum.txt.gpg")
+        );
+        let list = format!("{}  linuxmint-22.3-cinnamon-64bit.iso\n", "c".repeat(64));
+        assert_eq!(
+            m.resolve(&list).unwrap().url,
+            "https://b.example/stable/22.3/linuxmint-22.3-cinnamon-64bit.iso"
+        );
     }
 
     #[test]

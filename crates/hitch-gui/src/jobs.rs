@@ -1186,6 +1186,7 @@ pub async fn discover_releases(
                 d.prefix = fill(&d.prefix);
                 d.suffix = fill(&d.suffix);
                 d.other_suffixes = d.other_suffixes.iter().map(|x| fill(x)).collect();
+                d.mirrors = d.mirrors.iter().map(|x| fill(x)).collect();
                 d.pop_api = d.pop_api.as_deref().map(fill);
                 d
             });
@@ -1266,7 +1267,13 @@ async fn download(
     tx: &mut mpsc::Sender<Event>,
 ) -> Result<PathBuf, String> {
     let http = client()?;
-    let index = fetch_index(&http, spec).await?;
+    let (spec, index, missed) = fetch_index_any(&http, spec).await?;
+    for m in missed {
+        let _ = tx
+            .send(Event::Note(format!("{m}; trying another server")))
+            .await;
+    }
+    let spec = &spec;
     if let Some(k) = &spec.signed_by {
         let _ = tx
             .send(Event::Note(format!(
@@ -1276,6 +1283,22 @@ async fn download(
     }
     let iso: IsoFile = spec.resolve(&index).map_err(|e| e.to_string())?;
     fetch_checked(&http, &iso, work, tx).await
+}
+
+/// The checksum list from its first address that answers with a good signature ([`fetch_index`]
+/// on `spec`, then its mirrors): the spec of that address, the list, and why earlier ones failed.
+async fn fetch_index_any(
+    http: &reqwest::Client,
+    spec: &DownloadSpec,
+) -> Result<(DownloadSpec, String, Vec<String>), String> {
+    let mut missed = Vec::new();
+    for s in std::iter::once(spec.clone()).chain(spec.at_mirrors()) {
+        match fetch_index(http, &s).await {
+            Ok(text) => return Ok((s, text, missed)),
+            Err(e) => missed.push(e),
+        }
+    }
+    Err(missed.join("; "))
 }
 
 /// The checksum list (or API answer); a signed list only once its signature checks out.
@@ -2670,6 +2693,33 @@ mod tests {
         assert!(!work.join("torrent").exists());
     }
 
+    /// The first address of a list can't be reached: the mirror's copy is used, signature and all.
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn an_unreachable_list_falls_back_to_its_mirror() {
+        let cat = hitch_core::Catalog::from_toml(crate::CATALOG).unwrap();
+        let mut spec = cat
+            .get("linuxmint-cinnamon")
+            .unwrap()
+            .download
+            .clone()
+            .unwrap();
+        let fill = |t: &str| t.replace("{version}", "22.3");
+        spec.prefix = fill(&spec.prefix);
+        spec.mirrors = spec.mirrors.iter().map(|m| fill(m)).collect();
+        spec.sums = Some("https://unreachable.invalid/stable/22.3/sha256sum.txt".into());
+        let http = client().unwrap();
+        let (used, text, missed) = fetch_index_any(&http, &spec).await.unwrap();
+        assert_eq!(missed.len(), 1, "{missed:?}");
+        let iso = used.resolve(&text).unwrap();
+        assert!(
+            iso.url.starts_with("https://mirrors.edge.kernel.org/"),
+            "{}",
+            iso.url
+        );
+        println!("{} ({})", iso.url, missed[0]);
+    }
+
     /// `cargo test -p hitch-gui -- --ignored`: every catalog download resolves against the
     /// distros' real servers (fetches only the small checksum lists and APIs).
     #[tokio::test]
@@ -2688,10 +2738,15 @@ mod tests {
             let Some(spec) = &e.download else { continue };
             // Runners lose a connection now and then: three tries, as for the HEAD below.
             let mut tries = 0;
-            let text = loop {
+            let (used, text) = loop {
                 tries += 1;
-                match fetch_index(&http, spec).await {
-                    Ok(t) => break t,
+                match fetch_index_any(&http, spec).await {
+                    Ok((s, t, missed)) => {
+                        for m in missed {
+                            println!("{}: {m}; used {}", e.id, s.index_url().unwrap());
+                        }
+                        break (s, t);
+                    }
                     Err(err) if tries < 3 => {
                         println!("{}: {err}; trying again", e.id);
                         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -2699,9 +2754,22 @@ mod tests {
                     Err(err) => panic!("{}: {err}", e.id),
                 }
             };
-            let iso = spec
+            let iso = used
                 .resolve(&text)
                 .unwrap_or_else(|err| panic!("{}: {err}", e.id));
+            // Every other address serves the same signed list (only reported: a mirror may lag).
+            for m in spec.at_mirrors() {
+                match fetch_index(&http, &m)
+                    .await
+                    .and_then(|t| m.resolve(&t).map_err(|x| x.to_string()))
+                {
+                    Ok(other) if other.sha256 == iso.sha256 => {}
+                    Ok(other) => {
+                        println!("{}: mirror lists {} for {}", e.id, other.sha256, other.name)
+                    }
+                    Err(err) => println!("{}: mirror {}: {err}", e.id, m.index_url().unwrap()),
+                }
+            }
             // A torrent-only ISO: the .torrent must be there instead.
             let url = iso.torrent.as_ref().map_or(&iso.url, |t| &t.url);
             // Mirrors drop a connection now and then: three tries.
