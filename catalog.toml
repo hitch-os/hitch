@@ -4,7 +4,7 @@
 # Hitch never hosts distro images: `homepage` points to each project's own site.
 
 version = 1
-serial = 2026121701
+serial = 2026121801
 
 [[entry]]
 id = "ubuntu-desktop"
@@ -595,7 +595,9 @@ estimated_install_gb = 11
 homepage = "https://linuxmint.com/download.php"
 
 [entry.download]
-sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+sums = "https://pub.linuxmint.io/stable/{version}/sha256sum.txt"
+# Mint's own server first; kernel.org's mirror when it can't be reached.
+mirrors = ["https://mirrors.edge.kernel.org/linuxmint/stable/{version}/sha256sum.txt"]
 prefix = "linuxmint-{version}-cinnamon-64bit.iso"
 signed_by = "linuxmint"
 
@@ -620,7 +622,9 @@ estimated_install_gb = 11
 homepage = "https://linuxmint.com/download.php"
 
 [entry.download]
-sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+sums = "https://pub.linuxmint.io/stable/{version}/sha256sum.txt"
+# Mint's own server first; kernel.org's mirror when it can't be reached.
+mirrors = ["https://mirrors.edge.kernel.org/linuxmint/stable/{version}/sha256sum.txt"]
 prefix = "linuxmint-{version}-mate-64bit.iso"
 signed_by = "linuxmint"
 
@@ -645,7 +649,9 @@ estimated_install_gb = 11
 homepage = "https://linuxmint.com/download.php"
 
 [entry.download]
-sums = "https://mirrors.kernel.org/linuxmint/stable/{version}/sha256sum.txt"
+sums = "https://pub.linuxmint.io/stable/{version}/sha256sum.txt"
+# Mint's own server first; kernel.org's mirror when it can't be reached.
+mirrors = ["https://mirrors.edge.kernel.org/linuxmint/stable/{version}/sha256sum.txt"]
 prefix = "linuxmint-{version}-xfce-64bit.iso"
 signed_by = "linuxmint"
 
@@ -670,7 +676,9 @@ estimated_install_gb = 11
 homepage = "https://linuxmint.com/download_lmde.php"
 
 [entry.download]
-sums = "https://mirrors.kernel.org/linuxmint/debian/sha256sum.txt"
+sums = "https://pub.linuxmint.io/debian/sha256sum.txt"
+# Mint's own server first; kernel.org's mirror when it can't be reached.
+mirrors = ["https://mirrors.edge.kernel.org/linuxmint/debian/sha256sum.txt"]
 prefix = "lmde-"
 suffix = "-cinnamon-64bit.iso"
 signed_by = "linuxmint"
