@@ -237,4 +237,4 @@ Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 Distribution and product names are trademarks of their respective owners. Hitch is not
 affiliated with or endorsed by any of them.
 
-Hitch is developed with AI assistance (Claude). All code is reviewed by the maintainers.
+Hitch is developed with AI assistance (Claude). All code is reviewed by the maintainer(s).
