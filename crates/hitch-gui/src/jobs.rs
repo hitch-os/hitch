@@ -2673,9 +2673,19 @@ mod tests {
         let http = client().unwrap();
         for e in &cat.entries {
             let Some(spec) = &e.download else { continue };
-            let text = fetch_index(&http, spec)
-                .await
-                .unwrap_or_else(|err| panic!("{}: {err}", e.id));
+            // Runners lose a connection now and then: three tries, as for the HEAD below.
+            let mut tries = 0;
+            let text = loop {
+                tries += 1;
+                match fetch_index(&http, spec).await {
+                    Ok(t) => break t,
+                    Err(err) if tries < 3 => {
+                        println!("{}: {err}; trying again", e.id);
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                    Err(err) => panic!("{}: {err}", e.id),
+                }
+            };
             let iso = spec
                 .resolve(&text)
                 .unwrap_or_else(|err| panic!("{}: {err}", e.id));
