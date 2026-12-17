@@ -2,6 +2,18 @@
 
 All notable changes to Hitch are documented in this file.
 
+## [0.2.1] - 2026-12-17
+
+### Fixed
+- System screen: the SELECTED panel fits any window width. In a narrow window the edition and
+  release pickers sit above the source buttons instead of overlapping them, and the "drop an ISO"
+  box shows only where it fits on one line instead of wrapping word by word.
+
+### Changed
+- Choosing or dropping a Windows install ISO switches to the Windows To Go tab and lists the
+  ISO's editions (told by the disc's volume label, nothing is mounted for it). A Linux ISO
+  switches back to the Linux tab.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
