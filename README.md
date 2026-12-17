@@ -54,6 +54,9 @@ Plug it into any PC, pick it from the boot menu, and it's your computer.
 | **Any Linux** | `curl -fsSL https://hitch-os.github.io/hitch/install.sh \| sh` installs the AppImage for your user and keeps it up to date. |
 | **Ubuntu, Debian, Mint, Fedora, openSUSE, Arch** | Add Hitch's signed package repository (below), so it updates with the rest of your system. Or grab the [`.deb`, `.rpm`, AppImage or `.tar.gz`](https://github.com/hitch-os/hitch/releases/latest). |
 
+Hitch runs on 64-bit Intel and AMD PCs (`x86_64` / `amd64`) for now, and builds drives for them.
+ARM64 (Windows on ARM, ARM64 Linux) is on the way.
+
 Every release comes with `SHA256SUMS`. Windows installs and the AppImage update themselves
 (Stable or Beta channel, SHA-256 checked, can be turned off); `.deb` and `.rpm` installs update
 through your package manager.
@@ -167,6 +170,7 @@ tools).
 - **ARM64:** Hitch on Windows on ARM and ARM64 Linux, and ARM64 drives.
 - **Several systems on one drive**, with a shared boot menu.
 - **Hitch Live:** a bootable Hitch, for PCs with no working system.
+- **Hitch for Android:** write drives from a phone or tablet over USB-C (OTG), no root needed.
 
 ## For developers
 
