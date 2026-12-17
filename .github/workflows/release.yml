@@ -298,14 +298,17 @@ jobs:
           Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1
           Recommends: udisks2, polkitd | policykit-1, wimtools, ntfs-3g, libwin-hivex-perl, qemu-utils, erofs-utils
           Suggests: podman, efibootmgr
-          Breaks: hitch (<< 0.2.0~)
-          Replaces: hitch (<< 0.2.0~)
+          Breaks: hitch (<< 0.2.0)
+          Replaces: hitch (<< 0.2.0)
           Description: Install full, persistent Linux systems onto USB drives
            Hitch builds portable Linux installations from official distro ISOs on your
            own PC and writes them to one or more USB or secondary drives at once.
           EOF
           dpkg-deb --root-owner-group --build "$deb_root" "dist/hitch-os_${pkg_ver}_amd64.deb"
           dpkg-deb --info "dist/hitch-os_${pkg_ver}_amd64.deb"
+          # Breaks/Replaces above: plain 0.2.0, so our 0.2.0~rc.1 to rc.4 (still called hitch)
+          # are covered too; "<< 0.2.0~" missed them (0.2.0~ sorts before 0.2.0~rc.4) and apt
+          # stopped on /usr/bin/hitch-build. Neither the proxy (1.7.2) nor 1:x is matched.
           # Until 0.2.0 the package was called hitch, as is an unrelated TLS proxy in Debian,
           # Ubuntu and Fedora with a higher version (1.7.2): without this, `apt upgrade` on a PC
           # with our repository would swap Hitch for it. The epoch puts ours ahead.
