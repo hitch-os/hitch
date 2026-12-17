@@ -1707,12 +1707,25 @@ async fn fetch_checked(
     }
 
     let part = work.join(format!("{}.part", iso.name));
-    let mut resp = http
-        .get(&iso.url)
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("could not download {}: {e}", iso.url))?;
+    let get = async |url: &str| {
+        http.get(url)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| format!("could not download {url}: {e}"))
+    };
+    let mut resp = match get(&iso.url).await {
+        Ok(r) => r,
+        // The mirror the distro's redirector picked may not have the file yet: the distro's
+        // own server then.
+        Err(e) => match hitch_core::download::master_url(&iso.url) {
+            Some(master) => {
+                let _ = tx.send(Event::Note(format!("{e}; trying {master}"))).await;
+                get(&master).await?
+            }
+            None => return Err(e),
+        },
+    };
     let total = resp.content_length().unwrap_or(0);
     let mut file = tokio::fs::File::create(&part)
         .await
@@ -2696,6 +2709,14 @@ mod tests {
             let head = loop {
                 tries += 1;
                 match http.head(url).send().await {
+                    // As the download does: a mirror without the file -> the distro's server.
+                    Ok(r)
+                        if !r.status().is_success()
+                            && let Some(m) = hitch_core::download::master_url(url) =>
+                    {
+                        println!("{}: {url} {}; trying {m}", e.id, r.status());
+                        break http.head(&m).send().await.unwrap();
+                    }
                     Ok(r) => break r,
                     Err(err) if tries < 3 => {
                         println!("{}: {err}; trying again", e.id);

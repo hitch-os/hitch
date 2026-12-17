@@ -17,6 +17,8 @@ All notable changes to Hitch are documented in this file.
   gone since the release) instead of the final one.
 - The release check asks each distro's list once instead of once per release. On a slow link
   Fedora's list timed out and releases without an ISO (Fedora 45 Robotics) were offered anyway.
+- Fedora downloads: when the mirror Fedora's redirector picks doesn't have the ISO yet, Hitch
+  tries Fedora's own server (`dl.fedoraproject.org`) instead of failing.
 - Debian/Ubuntu: installing `hitch-os` over a 0.2.0 release candidate (still called `hitch`)
   stopped on `/usr/bin/hitch-build`; the package now replaces those too.
 

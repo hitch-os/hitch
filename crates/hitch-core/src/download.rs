@@ -185,6 +185,19 @@ impl DownloadSpec {
     }
 }
 
+/// Where to try again when the mirror a distro's redirector picked fails (it may not have
+/// synced a file yet): the distro's own master server, same path. Only for redirectors known
+/// to have one.
+pub fn master_url(url: &str) -> Option<String> {
+    const MASTERS: &[(&str, &str)] = &[(
+        "https://download.fedoraproject.org/",
+        "https://dl.fedoraproject.org/",
+    )];
+    MASTERS
+        .iter()
+        .find_map(|(r, m)| url.strip_prefix(r).map(|rest| format!("{m}{rest}")))
+}
+
 fn https(url: &str) -> Result<(), DownloadError> {
     if url.starts_with("https://") {
         Ok(())
@@ -538,6 +551,16 @@ mod tests {
             }
         }
         assert!(cat.get("ubuntu-desktop@26.04").unwrap().download.is_some());
+    }
+
+    #[test]
+    fn fedora_redirector_falls_back_to_the_master_server() {
+        assert_eq!(
+            master_url("https://download.fedoraproject.org/pub/alt/releases/44/Labs/x.iso")
+                .as_deref(),
+            Some("https://dl.fedoraproject.org/pub/alt/releases/44/Labs/x.iso")
+        );
+        assert_eq!(master_url("https://cdimage.ubuntu.com/x.iso"), None);
     }
 
     #[test]
