@@ -1587,6 +1587,7 @@ async fn alpine_iso(
                         name: name.into(),
                         url: u.into(),
                         sha256: sha.into(),
+                        torrent: None,
                     }
                 }
                 _ => {
@@ -1675,6 +1676,10 @@ async fn fetch_checked(
         let _ = std::fs::remove_file(&path);
     }
 
+    if let Some(t) = &iso.torrent {
+        return fetch_torrent(http, iso, t, work, tx).await;
+    }
+
     let part = work.join(format!("{}.part", iso.name));
     let mut resp = http
         .get(&iso.url)
@@ -1740,6 +1745,163 @@ async fn fetch_checked(
         ))
         .await;
     Ok(path)
+}
+
+/// No new piece for this long while connected: nobody is sharing the ISO right now.
+const TORRENT_STALL: Duration = Duration::from_secs(180);
+
+/// Fetch `iso` over BitTorrent (for ISOs the distro hands out no other way). The `.torrent`
+/// must match the SHA-256 in the distro's signed checksum list, and the finished ISO its own.
+/// Pieces go back to other downloaders while it runs (that is how BitTorrent works); nothing is
+/// shared once the ISO is complete. A half-done download in `work/torrent/` is picked up again.
+async fn fetch_torrent(
+    http: &reqwest::Client,
+    iso: &IsoFile,
+    t: &hitch_core::download::TorrentFile,
+    work: &Path,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<PathBuf, String> {
+    use librqbit::{DhtSessionConfig, Session, SessionOptions};
+    use sha2::{Digest, Sha256};
+    let bytes = http
+        .get(&t.url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("could not fetch {}: {e}", t.url))?
+        .bytes()
+        .await
+        .map_err(|e| format!("could not fetch {}: {e}", t.url))?;
+    let hash = format!("{:x}", Sha256::digest(&bytes));
+    if hash != t.sha256 {
+        return Err(format!(
+            "{} doesn't match the distro's signed checksum list, so Hitch will not use it",
+            t.url
+        ));
+    }
+    let _ = tx
+        .send(Event::Note(
+            "torrent file checked against the signed checksum list; looking for people sharing the ISO (BitTorrent)"
+                .into(),
+        ))
+        .await;
+    let dir = work.join("torrent");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let session = Session::new_with_opts(
+        dir.clone(),
+        SessionOptions {
+            // Nothing kept between runs outside the work folder.
+            dht: Some(DhtSessionConfig {
+                persistence: None,
+                ..Default::default()
+            }),
+            persistence: None,
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(|e| format!("could not start BitTorrent: {e:#}"))?;
+    let got = torrent_into(&session, bytes, &iso.name, &dir, tx).await;
+    session.stop().await;
+    let file = got?;
+
+    let p = file.clone();
+    let hash = tokio::task::spawn_blocking(move || sha256_file(&p))
+        .await
+        .map_err(|e| e.to_string())??;
+    if hash != iso.sha256 {
+        let _ = std::fs::remove_file(&file);
+        return Err(format!(
+            "the downloaded ISO doesn't match its published checksum, so it was thrown away \
+             (expected {}, got {hash})",
+            iso.sha256
+        ));
+    }
+    let path = work.join(&iso.name);
+    std::fs::rename(&file, &path).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = tx
+        .send(Event::Note(
+            "download checked against its published SHA-256".into(),
+        ))
+        .await;
+    Ok(path)
+}
+
+/// Run one torrent in `session` until its single file `name` is complete in `dir`.
+async fn torrent_into(
+    session: &std::sync::Arc<librqbit::Session>,
+    bytes: bytes::Bytes,
+    name: &str,
+    dir: &Path,
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<PathBuf, String> {
+    use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, TorrentStatsState};
+    let handle = match session
+        .add_torrent(
+            AddTorrent::TorrentFileBytes(bytes),
+            Some(AddTorrentOptions {
+                // A half-done file from last time is checked and continued.
+                overwrite: true,
+                ..Default::default()
+            }),
+        )
+        .await
+        .map_err(|e| format!("the torrent could not be started: {e:#}"))?
+    {
+        AddTorrentResponse::Added(_, h) | AddTorrentResponse::AlreadyManaged(_, h) => h,
+        AddTorrentResponse::ListOnly(_) => return Err("the torrent could not be started".into()),
+    };
+    let file = dir.join(name);
+    let single = handle
+        .with_metadata(|m| {
+            m.file_infos.len() == 1 && m.file_infos[0].relative_filename == Path::new(name)
+        })
+        .unwrap_or(false);
+    if !single {
+        let _ = session.delete(handle.id().into(), false).await;
+        return Err(format!("the torrent does not hold just {name}"));
+    }
+    let mut last_done = u64::MAX;
+    let mut moved = std::time::Instant::now();
+    loop {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let st = handle.stats();
+        if let Some(e) = &st.error {
+            let _ = session.delete(handle.id().into(), false).await;
+            return Err(format!("the torrent download stopped: {e}"));
+        }
+        let live = matches!(st.state, TorrentStatsState::Live);
+        let _ = tx
+            .send(Event::Download {
+                name: name.to_string(),
+                done_bytes: st.progress_bytes,
+                total_bytes: st.total_bytes,
+                bytes_per_sec: st.live.as_ref().map_or(0, |l| l.download_speed.as_bytes()),
+            })
+            .await;
+        if st.finished {
+            break;
+        }
+        if st.progress_bytes != last_done || !live {
+            last_done = st.progress_bytes;
+            moved = std::time::Instant::now();
+        } else if moved.elapsed() >= TORRENT_STALL {
+            let _ = session.delete(handle.id().into(), false).await;
+            return Err(format!(
+                "nobody is sharing {name} right now (no progress for {} minutes). What is \
+                 downloaded so far is kept: try again later, or get the ISO yourself and choose \
+                 \"Use my ISO\".",
+                TORRENT_STALL.as_secs() / 60
+            ));
+        }
+    }
+    // Stop sharing and let go of the file before it is checked and moved.
+    session
+        .delete(handle.id().into(), false)
+        .await
+        .map_err(|e| format!("the torrent could not be stopped: {e:#}"))?;
+    Ok(file)
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -2420,6 +2582,55 @@ mod tests {
         assert!(!cat.entries.is_empty());
     }
 
+    /// `cargo test -p hitch-gui kali_live_over_bittorrent -- --ignored --nocapture`: Kali's Live
+    /// ISO (about 4 GB) really downloads over BitTorrent and passes its checks. Work folder:
+    /// `HITCH_TORRENT_WORK` (default `target/torrent-test`); a finished ISO there is reused.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "downloads about 4 GB"]
+    async fn kali_live_over_bittorrent() {
+        use iced::futures::StreamExt;
+        let cat = hitch_core::Catalog::from_toml(crate::CATALOG).unwrap();
+        let spec = cat.get("kali-linux").unwrap().download.clone().unwrap();
+        assert!(spec.torrent);
+        let work = std::env::var_os("HITCH_TORRENT_WORK").map_or_else(
+            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/torrent-test"),
+            PathBuf::from,
+        );
+        std::fs::create_dir_all(&work).unwrap();
+        let (mut tx, mut rx) = mpsc::channel(64);
+        let printer = tokio::spawn(async move {
+            let mut last = std::time::Instant::now() - Duration::from_secs(60);
+            while let Some(ev) = rx.next().await {
+                match ev {
+                    Event::Download {
+                        done_bytes,
+                        total_bytes,
+                        bytes_per_sec,
+                        ..
+                    } => {
+                        if last.elapsed() >= Duration::from_secs(15) || done_bytes == total_bytes {
+                            last = std::time::Instant::now();
+                            println!(
+                                "{} / {} MiB, {} KiB/s",
+                                done_bytes >> 20,
+                                total_bytes >> 20,
+                                bytes_per_sec >> 10
+                            );
+                        }
+                    }
+                    Event::Note(n) => println!("note: {n}"),
+                    _ => {}
+                }
+            }
+        });
+        let iso = download(&spec, &work, &mut tx).await.unwrap();
+        drop(tx);
+        printer.await.unwrap();
+        println!("got {}", iso.display());
+        assert!(iso.exists());
+        assert!(!work.join("torrent").exists());
+    }
+
     /// `cargo test -p hitch-gui -- --ignored`: every catalog download resolves against the
     /// distros' real servers (fetches only the small checksum lists and APIs).
     #[tokio::test]
@@ -2442,20 +2653,17 @@ mod tests {
             let iso = spec
                 .resolve(&text)
                 .unwrap_or_else(|err| panic!("{}: {err}", e.id));
-            let head = http.head(&iso.url).send().await.unwrap();
+            // A torrent-only ISO: the .torrent must be there instead.
+            let url = iso.torrent.as_ref().map_or(&iso.url, |t| &t.url);
+            let head = http.head(url).send().await.unwrap();
             assert!(
                 head.status().is_success(),
                 "{}: {} {}",
                 e.id,
-                iso.url,
+                url,
                 head.status()
             );
-            println!(
-                "{}: {} ({})",
-                e.id,
-                iso.url,
-                head.content_length().unwrap_or(0)
-            );
+            println!("{}: {} ({})", e.id, url, head.content_length().unwrap_or(0));
         }
     }
 }

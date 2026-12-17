@@ -123,7 +123,7 @@ PC, in a language other than English, including creating an account on first sta
 | Zorin OS | Core | 18, 17 |
 | Pop!_OS | Intel/AMD, NVIDIA | 26.04, 24.04 |
 | Debian | GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt, LXDE | 13 (trixie) |
-| Kali Linux | Live desktop, from your own ISO | 2026.3 |
+| Kali Linux | Live desktop | 2026.3 |
 | Fedora | Workstation, KDE Plasma, 12 Spins, 8 Labs; Atomic: Silverblue, Kinoite, Sway, Budgie, COSMIC | 45, 44 |
 | Bazzite | KDE Plasma, GNOME, NVIDIA KDE, NVIDIA GNOME, Deck / handheld | Stable |
 | openSUSE | Tumbleweed (KDE Plasma, GNOME, Xfce), Leap 16.0 (KDE Plasma, GNOME) | Tumbleweed, Leap 16.0 |
@@ -159,13 +159,13 @@ USB 3 stick or a small external SSD feels like a normal PC. Hitch warns you abou
 No. There is no telemetry. The app talks only to each distribution's servers (to download and
 check systems), endoflife.date (to see which releases are supported), GitHub (for updates and
 the list of systems) and, on Windows, Alpine Linux's servers (for the small builder VM and its
-tools).
+tools). Kali hands out its live ISO only over BitTorrent, so "Download for me" on Kali joins
+the torrent: other people downloading it see your IP address, and pieces are shared with them
+until your copy is complete. "Use my ISO" avoids that.
 </details>
 
 ## Coming next
 
-- **Kali downloads:** Kali's live ISO is offered only as a torrent, so Hitch will download it
-  that way.
 - **Older PCs:** Legacy BIOS (MBR) boot alongside UEFI.
 - **ARM64:** Hitch on Windows on ARM and ARM64 Linux, and ARM64 drives.
 - **Several systems on one drive**, with a shared boot menu.

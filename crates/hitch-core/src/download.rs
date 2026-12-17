@@ -37,6 +37,11 @@ pub struct DownloadSpec {
     /// uses `.sign`).
     #[serde(default)]
     pub sig_ext: Option<String>,
+    /// The distro hands the ISO out only over BitTorrent (Kali's Live ISO): its `.torrent`
+    /// sits next to the ISO and is named, with its SHA-256, in the same checksum list. Hitch
+    /// checks the `.torrent` against the list before using it, and the ISO afterwards.
+    #[serde(default)]
+    pub torrent: bool,
 }
 
 /// The distros' signing keys, by the name catalog entries use.
@@ -55,6 +60,12 @@ pub const KEYS: &[(&str, &str)] = &[
     (
         "debian-cd",
         include_str!("../../../assets/keys/debian-cd.asc"),
+    ),
+    // Kali Linux Archive Automatic Signing Key (2025) <devel@kali.org>,
+    // 827C 8569 F251 8CC6 77FE CA1A ED65 462E C8D5 E4C5 (signs cdimage's SHA256SUMS too)
+    (
+        "kali",
+        include_str!("../../../assets/keys/kali-archive.asc"),
     ),
 ];
 
@@ -84,6 +95,16 @@ pub fn verify_signature(key: &str, data: &[u8], sig: &[u8]) -> Result<(), Downlo
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IsoFile {
     pub name: String,
+    pub url: String,
+    /// Lowercase hex.
+    pub sha256: String,
+    /// Fetch the ISO over BitTorrent with this `.torrent` instead of from `url`.
+    pub torrent: Option<TorrentFile>,
+}
+
+/// A `.torrent` file and the SHA-256 the distro's (signed) checksum list gives for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TorrentFile {
     pub url: String,
     /// Lowercase hex.
     pub sha256: String,
@@ -136,13 +157,30 @@ impl DownloadSpec {
                     DownloadError::NoMatch(format!("{}*{}", self.prefix, self.suffix))
                 })?;
             let dir = &sums[..sums.rfind('/').map_or(0, |i| i + 1)];
+            let torrent = if self.torrent {
+                let file = format!("{name}.torrent");
+                let (_, sha256) = parse_sums(index)
+                    .into_iter()
+                    .find(|(n, _)| *n == file)
+                    .ok_or_else(|| DownloadError::NoMatch(file.clone()))?;
+                Some(TorrentFile {
+                    url: format!("{dir}{file}"),
+                    sha256,
+                })
+            } else {
+                None
+            };
             IsoFile {
                 url: format!("{dir}{name}"),
                 name,
                 sha256,
+                torrent,
             }
         };
         https(&iso.url)?;
+        if let Some(t) = &iso.torrent {
+            https(&t.url)?;
+        }
         Ok(iso)
     }
 }
@@ -261,6 +299,7 @@ pub fn pop_build(json: &str) -> Result<IsoFile, DownloadError> {
         name,
         url: b.url,
         sha256: b.sha_sum.to_lowercase(),
+        torrent: None,
     })
 }
 
@@ -299,6 +338,7 @@ fn fedora_build(json: &str, prefix: &str, suffixes: &[&str]) -> Result<IsoFile, 
                     name: name.to_string(),
                     url: e.link,
                     sha256: e.sha256.to_lowercase(),
+                    torrent: None,
                 },
             ));
         }
@@ -339,6 +379,7 @@ pub fn alpine_virt(yaml: &str) -> Option<IsoFile> {
                 url: format!("{base}/{name}"),
                 name,
                 sha256: sha,
+                torrent: None,
             });
         }
     }
@@ -496,6 +537,45 @@ mod tests {
     }
 
     #[test]
+    fn kali_live_comes_by_torrent_named_in_the_signed_list() {
+        let spec = DownloadSpec {
+            sums: Some("https://cdimage.kali.org/current/SHA256SUMS".into()),
+            prefix: "kali-linux-".into(),
+            suffix: "-live-amd64.iso".into(),
+            signed_by: Some("kali".into()),
+            torrent: true,
+            ..Default::default()
+        };
+        let list = include_str!("../testdata/kali-2026.3-SHA256SUMS");
+        let iso = spec.resolve(list).unwrap();
+        // Not the "everything" ISO, not arm64, not the .torrent itself.
+        assert_eq!(iso.name, "kali-linux-2026.3-live-amd64.iso");
+        assert_eq!(
+            iso.sha256,
+            "93a40ef53936719119824c3f0f0742ab50a045e2e082b95e382cf9f2f1f8acbb"
+        );
+        let t = iso.torrent.unwrap();
+        assert_eq!(
+            t.url,
+            "https://cdimage.kali.org/current/kali-linux-2026.3-live-amd64.iso.torrent"
+        );
+        assert_eq!(
+            t.sha256,
+            "6afcd708b7f1c56fa1d2a751f2868295fc9bcc1b141efc8e5c97e5b76849be6d"
+        );
+        // A list without the .torrent line is refused rather than falling back to HTTP.
+        let without: String = list
+            .lines()
+            .filter(|l| !l.ends_with("live-amd64.iso.torrent"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert!(matches!(
+            spec.resolve(&without),
+            Err(DownloadError::NoMatch(_))
+        ));
+    }
+
+    #[test]
     fn real_signed_lists_verify_and_tampered_ones_do_not() {
         let ubuntu = include_bytes!("../testdata/ubuntu-26.04-SHA256SUMS");
         let ubuntu_sig = include_bytes!("../testdata/ubuntu-26.04-SHA256SUMS.gpg");
@@ -503,6 +583,10 @@ mod tests {
         let mint_sig = include_bytes!("../testdata/mint-22.3-sha256sum.txt.gpg");
         verify_signature("ubuntu-cdimage", ubuntu, ubuntu_sig).unwrap();
         verify_signature("linuxmint", mint, mint_sig).unwrap();
+        let kali = include_bytes!("../testdata/kali-2026.3-SHA256SUMS");
+        let kali_sig = include_bytes!("../testdata/kali-2026.3-SHA256SUMS.gpg");
+        verify_signature("kali", kali, kali_sig).unwrap();
+        assert!(verify_signature("kali", ubuntu, ubuntu_sig).is_err());
 
         // One changed byte, the wrong key, an unknown key: all refused.
         let mut tampered = ubuntu.to_vec();

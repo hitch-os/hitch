@@ -1,0 +1,37 @@
+name: Download test
+
+# Downloads that need the network and take long: every catalog entry's checksum list (and
+# signature) resolves on the distros' real servers, and Kali's Live ISO (about 6 GB, BitTorrent
+# only) really downloads and passes its checks. Manual, or when this file changes.
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/download-test.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: download-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  download:
+    name: Downloads (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Catalog downloads resolve
+        run: cargo test --release -p hitch-gui catalog_downloads_resolve_online -- --ignored --nocapture
+      - name: Kali Live over BitTorrent
+        shell: bash
+        env:
+          HITCH_TORRENT_WORK: ${{ runner.temp }}/torrent-test
+        run: cargo test --release -p hitch-gui kali_live_over_bittorrent -- --ignored --nocapture

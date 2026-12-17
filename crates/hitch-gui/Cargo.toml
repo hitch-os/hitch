@@ -25,6 +25,9 @@ fs4 = "0.13"
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = { version = "0.15", default-features = false, features = ["tokio", "xdg-portal"] }
 iana-time-zone = "0.1"
+# BitTorrent, for ISOs a distro hands out only that way (Kali Live). Apache-2.0.
+bytes = "1"
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry"] }

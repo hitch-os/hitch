@@ -2,6 +2,16 @@
 
 All notable changes to Hitch are documented in this file.
 
+## [Unreleased]
+
+### Added
+- "Download for me" on Kali Linux. Kali hands out its live ISO only over BitTorrent, so Hitch
+  downloads it that way (librqbit). The `.torrent` must match the SHA-256 in Kali's checksum
+  list, whose signature is checked against Kali's key, and the finished ISO must match its own.
+  Pieces are shared with other downloaders only until the ISO is complete. A half-done download
+  is picked up again next time; if nobody shares the ISO for three minutes, Hitch says so and
+  "Use my ISO" is there instead.
+
 ## [0.2.1] - 2026-12-17
 
 ### Fixed
