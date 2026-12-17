@@ -4,7 +4,7 @@
 # Hitch never hosts distro images: `homepage` points to each project's own site.
 
 version = 1
-serial = 2026121601
+serial = 2026121701
 
 [[entry]]
 id = "ubuntu-desktop"
@@ -1164,6 +1164,14 @@ secure_boot = "must-be-off"
 support = "supported"
 estimated_install_gb = 14
 homepage = "https://www.kali.org/get-kali/"
+
+# The Live ISO is handed out only over BitTorrent; its .torrent is in the signed list.
+[entry.download]
+sums = "https://cdimage.kali.org/current/SHA256SUMS"
+prefix = "kali-linux-"
+suffix = "-live-amd64.iso"
+signed_by = "kali"
+torrent = true
 
 [[entry]]
 id = "arch-linux"
