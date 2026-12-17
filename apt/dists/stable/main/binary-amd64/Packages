@@ -110,6 +110,23 @@ Description: transitional package for hitch-os
  Hitch's package is now called hitch-os. This package only brings it in and can
  be removed.
 
+Package: hitch
+Version: 1:0.2.1
+Architecture: all
+Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
+Depends: hitch-os (>= 0.2.1)
+Filename: pool/main/hitch_0.2.1_all.deb
+Size: 4114
+MD5sum: 506fc647c9c464de9556348275048982
+SHA1: f5517512244986d7f4d1697f0402a540e9c2d556
+SHA256: 8a48da4d84ef6d40d2e5cb911af241e8b23a26ef2097a74b0e5e1c852156512d
+Section: oldlibs
+Priority: optional
+Homepage: https://github.com/hitch-os/hitch
+Description: transitional package for hitch-os
+ Hitch's package is now called hitch-os. This package only brings it in and can
+ be removed.
+
 Package: hitch-os
 Version: 0.2.0
 Architecture: amd64
@@ -125,6 +142,28 @@ Size: 14045380
 MD5sum: b4a65d2705473c32fb7eed11e1bd5873
 SHA1: 180716dbcf68a2cc7dcd367b8597eab52f07ec70
 SHA256: 0f79d3551c0a5e46712ad8a5989a2cb6dd4fe7e7dfc833ec214279fe76bfea1e
+Section: utils
+Priority: optional
+Homepage: https://github.com/hitch-os/hitch
+Description: Install full, persistent Linux systems onto USB drives
+ Hitch builds portable Linux installations from official distro ISOs on your
+ own PC and writes them to one or more USB or secondary drives at once.
+
+Package: hitch-os
+Version: 0.2.1
+Architecture: amd64
+Maintainer: The Hitch Authors <https://github.com/hitch-os/hitch>
+Installed-Size: 57940
+Depends: gdisk, dosfstools, e2fsprogs, squashfs-tools, uidmap, util-linux, libxkbcommon0, libxkbcommon-x11-0, libfontconfig1
+Recommends: udisks2, polkitd | policykit-1, wimtools, ntfs-3g, libwin-hivex-perl, qemu-utils, erofs-utils
+Suggests: podman, efibootmgr
+Breaks: hitch (<< 0.2.0~)
+Replaces: hitch (<< 0.2.0~)
+Filename: pool/main/hitch-os_0.2.1_amd64.deb
+Size: 14060854
+MD5sum: 9bc9af45fb2d89be660b5ad9075aed8c
+SHA1: 59170173322a8a516eb264942eb549b5ee43ca19
+SHA256: 47d41d8f46ee59221651babb5dc436eed65204abe0c58dd1a0b6d9e08cc4493d
 Section: utils
 Priority: optional
 Homepage: https://github.com/hitch-os/hitch
