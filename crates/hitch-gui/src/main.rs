@@ -336,7 +336,8 @@ impl App {
                 // An ISO means installing a system, not copying an image.
                 w.image = None;
                 self.image_error = None;
-                w.use_iso(p);
+                let windows = hitch_core::wim::looks_like_windows_iso(&p);
+                w.take_iso(p, windows);
                 w.windows_editions.clear();
                 w.windows_edition = None;
                 if w.picked_entry()

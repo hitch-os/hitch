@@ -116,6 +116,43 @@ pub fn default_edition(editions: &[WimEdition]) -> Option<u32> {
         .map(|e| e.index)
 }
 
+/// Whether `iso` looks like a Windows install disc, from its ISO 9660 volume label (no
+/// mounting; reads a few KB). Microsoft's discs are labelled like `CCCOMA_X64FRE_EN-US_DV9`
+/// (media creation tool, retail) or `ESD-ISO` (built from ESD files).
+pub fn looks_like_windows_iso(iso: &Path) -> bool {
+    File::open(iso).is_ok_and(|mut f| volume_label(&mut f).is_some_and(|l| is_windows_label(&l)))
+}
+
+/// The primary volume descriptor's volume identifier (sector 16 onwards).
+fn volume_label(r: &mut (impl Read + Seek)) -> Option<String> {
+    let mut sector = [0u8; 2048];
+    for n in 16..32u64 {
+        r.seek(SeekFrom::Start(n * 2048)).ok()?;
+        r.read_exact(&mut sector).ok()?;
+        if &sector[1..6] != b"CD001" {
+            return None;
+        }
+        match sector[0] {
+            1 => {
+                let id = String::from_utf8_lossy(&sector[40..72]);
+                return Some(id.trim_end_matches([' ', '\0']).to_string());
+            }
+            255 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+fn is_windows_label(label: &str) -> bool {
+    let l = label.to_ascii_uppercase();
+    ["_X64FRE", "_X86FRE", "_A64FRE", "_ARM64FRE"]
+        .iter()
+        .any(|m| l.contains(m))
+        || l.starts_with("ESD-ISO")
+        || l.starts_with("CCCOMA_")
+}
+
 /// Mount a Windows ISO read-only (no admin needed on Windows) and read its WIM/ESD editions.
 /// Returns an empty list if the ISO isn't a Windows ISO or can't be mounted without elevation.
 pub fn list_iso_editions(iso: &Path) -> Vec<WimEdition> {
@@ -266,6 +303,38 @@ mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn iso_with_label(label: &str) -> std::io::Cursor<Vec<u8>> {
+        let mut img = vec![0u8; 18 * 2048];
+        let pvd = &mut img[16 * 2048..17 * 2048];
+        pvd[0] = 1;
+        pvd[1..6].copy_from_slice(b"CD001");
+        pvd[40..72].fill(b' ');
+        pvd[40..40 + label.len()].copy_from_slice(label.as_bytes());
+        let term = &mut img[17 * 2048..18 * 2048];
+        term[0] = 255;
+        term[1..6].copy_from_slice(b"CD001");
+        std::io::Cursor::new(img)
+    }
+
+    #[test]
+    fn tells_windows_discs_by_their_label() {
+        for (label, windows) in [
+            ("CCCOMA_X64FRE_EN-US_DV9", true),
+            ("CPBA_A64FRE_DE-DE_DV9", true),
+            ("ESD-ISO", true),
+            ("Ubuntu 24.04 LTS amd64", false),
+            ("Fedora-WS-Live-42", false),
+            ("WINDOWS_TOOLS", false),
+        ] {
+            let got = volume_label(&mut iso_with_label(label));
+            assert_eq!(got.as_deref(), Some(label));
+            assert_eq!(is_windows_label(label), windows, "{label}");
+        }
+        // Not an ISO 9660 image at all.
+        let mut junk = std::io::Cursor::new(vec![0u8; 40 * 2048]);
+        assert_eq!(volume_label(&mut junk), None);
+    }
 
     #[test]
     fn reads_editions_from_synthetic_wim_header() {

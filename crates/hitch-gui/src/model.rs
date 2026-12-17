@@ -233,6 +233,36 @@ impl Wizard {
         self.source = Source::Iso(Some(path));
     }
 
+    /// An ISO the user chose or dropped: a Windows install disc picks Windows To Go, others
+    /// the system their file name belongs to (`use_iso`). The tab follows the system.
+    pub fn take_iso(&mut self, path: std::path::PathBuf, windows: bool) {
+        if windows {
+            if let Some(id) = self
+                .catalog
+                .entries
+                .iter()
+                .find(|e| e.family == Family::Windows)
+                .map(|e| e.id.clone())
+            {
+                self.picked = Some(id);
+            }
+            self.source = Source::Iso(Some(path));
+        } else {
+            self.use_iso(path);
+        }
+        if let Some(e) = self.picked_entry() {
+            let tab = if e.family == Family::Windows {
+                Tab::Windows
+            } else {
+                Tab::Linux
+            };
+            if tab != self.tab {
+                self.tab = tab;
+                self.search.clear();
+            }
+        }
+    }
+
     pub fn new(catalog: Catalog) -> Self {
         // Templates offer their known releases until the online lists have been read.
         let catalog = if catalog.entries.iter().any(|e| e.releases.is_some()) {
@@ -1342,6 +1372,22 @@ pub(crate) mod tests {
             "the file's name wins"
         );
         assert!(w.accounts_csv().contains("rafi,two,lab-2\n"));
+    }
+
+    #[test]
+    fn a_windows_iso_switches_to_windows_to_go() {
+        let mut w = Wizard::new(catalog());
+        w.take_iso(
+            "C:/Users/me/Downloads/Win11_25H2_English_x64.iso".into(),
+            true,
+        );
+        assert_eq!(w.tab, Tab::Windows);
+        assert_eq!(w.picked_entry().map(|e| e.family), Some(Family::Windows));
+        assert!(matches!(w.source, Source::Iso(Some(_))));
+        // And a Linux ISO back to Linux.
+        w.take_iso("/home/me/ubuntu-24.04.3-desktop-amd64.iso".into(), false);
+        assert_eq!(w.tab, Tab::Linux);
+        assert_ne!(w.picked_entry().map(|e| e.family), Some(Family::Windows));
     }
 
     #[test]
