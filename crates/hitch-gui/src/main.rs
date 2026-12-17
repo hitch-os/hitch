@@ -53,6 +53,8 @@ pub struct App {
     pub maximized: bool,
     /// The window is narrower than the mockups (half a screen): screens stack their parts.
     pub narrow: bool,
+    /// The window's width, in logical pixels.
+    pub width: f32,
     pub update_kind: update::InstallKind,
     pub update_prefs: update::Prefs,
     pub update_state: update::State,
@@ -205,6 +207,7 @@ impl App {
             maximized: false,
             base_catalog,
             narrow: is_narrow(start_size()),
+            width: start_size().width,
             update_kind: update_kind.clone(),
             update_prefs: update_prefs.clone(),
             update_state: update::State::Idle,
@@ -617,6 +620,7 @@ impl App {
             }
             Message::Resized(size) => {
                 self.narrow = is_narrow(size);
+                self.width = size.width;
                 return chrome::act(chrome::Chrome::Resized);
             }
             Message::UpdateFound(found) => {

@@ -378,6 +378,11 @@ fn next_msg(app: &App) -> Option<Message> {
     app.wizard.blocker().is_none().then_some(Message::Next)
 }
 
+/// About how wide `s` is drawn, at `per_char` pixels a character.
+fn text_px(s: &str, per_char: f32) -> f32 {
+    s.chars().count() as f32 * per_char
+}
+
 fn main_area<'a>(content: impl Into<E<'a>>) -> E<'a> {
     container(content)
         .padding(Padding::from([24, 28]).bottom(0))
@@ -520,7 +525,7 @@ fn system(app: &App) -> E<'_> {
         .is_some_and(|e| e.family == hitch_core::catalog::Family::Windows)
         && w.windows_editions.len() > 1;
     let several = editions.len() > 1 || releases.len() > 1 || win_multi;
-    let (chosen, chosen_width): (E<'_>, Length) = if win_multi {
+    let (chosen, chosen_width, chosen_px): (E<'_>, Length, f32) = if win_multi {
         #[derive(Clone, PartialEq, Eq)]
         struct WinEd {
             index: u32,
@@ -557,9 +562,10 @@ fn system(app: &App) -> E<'_> {
                 .padding([7, 12])
                 .text_size(14.0)
                 .into();
-        (p, Length::Shrink)
+        (p, Length::Shrink, width)
     } else if several {
         let mut pickers = Row::new().spacing(8);
+        let mut px = 0.0;
         if editions.len() > 1 {
             let items = editions
                 .iter()
@@ -569,7 +575,9 @@ fn system(app: &App) -> E<'_> {
                 })
                 .collect();
             pickers = pickers.push(picker(items, 240.0));
+            px += 240.0;
         } else if let Some(e) = w.picked_entry() {
+            px += text_px(e.edition_name(), 8.5);
             pickers = pickers.push(
                 container(text(e.edition_name().to_string()).size(15).font(SEMIBOLD))
                     .padding([6, 0]),
@@ -584,29 +592,42 @@ fn system(app: &App) -> E<'_> {
                 })
                 .collect();
             pickers = pickers.push(picker(items, 130.0));
+            px += 138.0;
         }
-        (pickers.into(), Length::Shrink)
+        (pickers.into(), Length::Shrink, px)
     } else {
-        (text(selected).size(15).font(SEMIBOLD).into(), 190.into())
+        (
+            text(selected).size(15).font(SEMIBOLD).into(),
+            190.into(),
+            190.0,
+        )
     };
-    let mut source_row = row![
-        column![
-            text("SELECTED").size(12).font(SEMIBOLD).color(MUTED),
-            chosen
-        ]
-        .spacing(if several { 6 } else { 2 })
-        .width(if app.narrow {
-            Length::Fill
-        } else {
-            chosen_width
-        }),
-        container(space())
-            .width(1)
-            .height(40)
-            .style(|_| container::Style {
-                background: Some(BORDER.into()),
-                ..container::Style::default()
-            }),
+    let selected_col = column![
+        text("SELECTED").size(12).font(SEMIBOLD).color(MUTED),
+        chosen
+    ]
+    .spacing(if several { 6 } else { 2 })
+    .width(if app.narrow {
+        Length::Fill
+    } else {
+        chosen_width
+    });
+    let get_iso = if w.can_download() {
+        None
+    } else {
+        w.picked_entry()
+            .and_then(|e| e.homepage.as_deref())
+            .filter(|u| u.starts_with("https://"))
+    };
+    // What the row needs without the drop box, to show the box only where it fits on one line.
+    let used = chosen_px
+        + 41.0
+        + text_px("Download for me", 7.2)
+        + 48.0
+        + text_px(&iso_label, 7.2)
+        + 48.0
+        + if get_iso.is_some() { 100.0 } else { 0.0 };
+    let mut buttons = row![
         source_choice(
             "Download for me".into(),
             w.source == Source::Download,
@@ -620,28 +641,47 @@ fn system(app: &App) -> E<'_> {
     ]
     .spacing(if app.narrow { 14 } else { 20 })
     .align_y(Alignment::Center);
-    if !w.can_download()
-        && let Some(url) = w
-            .picked_entry()
-            .and_then(|e| e.homepage.as_deref())
-            .filter(|u| u.starts_with("https://"))
-    {
-        source_row = source_row.push(
+    if let Some(url) = get_iso {
+        buttons = buttons.push(
             button(text("Get ISO ↗").size(13).font(MEDIUM))
                 .padding([8, 4])
                 .style(style::link)
                 .on_press(Message::OpenUrl(url.to_string())),
         );
     }
-    // Narrow: no drop box (the heading says an ISO can be dropped anywhere).
-    if !app.narrow {
-        source_row = source_row.push(
-            container(text("Or drop an ISO or disk image here").size(13))
+    // Narrow: the pickers above the source buttons, no drop box (the heading says an ISO
+    // can be dropped anywhere).
+    let source_row: E<'_> = if app.narrow {
+        column![selected_col, buttons].spacing(12).into()
+    } else {
+        let mut r = row![
+            selected_col,
+            container(space())
+                .width(1)
+                .height(40)
+                .style(|_| container::Style {
+                    background: Some(BORDER.into()),
+                    ..container::Style::default()
+                }),
+            buttons,
+        ]
+        .spacing(20)
+        .align_y(Alignment::Center);
+        // The panel's inner width: window less the screen's and the panel's padding.
+        if app.width - 56.0 - 42.0 - used >= 270.0 {
+            r = r.push(
+                container(
+                    text("Or drop an ISO or disk image here")
+                        .size(13)
+                        .wrapping(text::Wrapping::None),
+                )
                 .padding([10, 14])
                 .width(Length::Fill)
                 .style(style::dashed),
-        );
-    }
+            );
+        }
+        r.into()
+    };
     let mut source_col = Column::new().spacing(10);
     if let Some(img) = &w.image {
         // A disk image replaces the system: it is copied as it is.
@@ -678,7 +718,10 @@ fn system(app: &App) -> E<'_> {
     if let Some(e) = &app.image_error {
         source_col = source_col.push(text(e).size(12).color(style::DANGER));
     }
-    let source = container(source_col).padding([16, 20]).style(style::panel);
+    let source = container(source_col)
+        .padding([16, 20])
+        .width(Length::Fill)
+        .style(style::panel);
 
     column![
         main_area(column![top, scroll(grid).height(Length::Fill), source].spacing(18)),
