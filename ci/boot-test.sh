@@ -45,6 +45,10 @@ if [[ $account == ask-screen ]]; then
     screen=yes
 fi
 twin=${HITCH_TWIN:-no}
+# HITCH_STAGE=image stops once os.img is ready (built, personalised, probe added);
+# HITCH_STAGE=boot skips fetching and building and boots HITCH_DISK, a drive made from such
+# images (ci/multiboot-test.sh: several systems on one drive).
+stage=${HITCH_STAGE:-all}
 host=${HITCH_HOSTNAME:-hitch-ci}
 guest_bin=
 # BUILDER=vm-offline: as vm, but the VM's tools come from a local repository fetched by the app's
@@ -187,7 +191,7 @@ case $distro in
         ;;
     *) echo "unknown distro $distro"; exit 2 ;;
 esac
-if [[ $distro != fedora-atomic && $distro != bazzite && $distro != nixos ]]; then
+if [[ $stage != boot && $distro != fedora-atomic && $distro != bazzite && $distro != nixos ]]; then
 say "Fetching $distro $release $flavour"
 [[ -n $iso ]] || { echo "no $flavour ISO listed for $distro $release"; exit 1; }
 if [[ ! -f $iso ]]; then
@@ -212,10 +216,6 @@ fi
 system_setup=no
 [[ $distro == ubuntu && $flavour == desktop ]] && system_setup=yes
 
-# HITCH_STAGE=image stops once os.img is ready (built, personalised, probe added);
-# HITCH_STAGE=boot skips building and boots HITCH_DISK, a drive made from such images
-# (ci/multiboot-test.sh: several systems on one drive).
-stage=${HITCH_STAGE:-all}
 if [[ $stage != boot ]]; then
 
 # --- 2. Build ----------------------------------------------------------------------------

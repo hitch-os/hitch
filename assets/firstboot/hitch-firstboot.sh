@@ -425,6 +425,10 @@ main() {
     register_boot_entry
     grow_root
     create_user
+    # Growing the root partition re-reads the partition table; on a drive with several systems
+    # (each with a hitch-esp), the by-label link can move and systemd then unmounts /boot/efi.
+    # Mount this drive's own again, so its firstboot.conf (with the hash) is really removed.
+    [[ -n $conf ]] && mount_own_esp
     cleanup "$conf"
     log "done"
 }

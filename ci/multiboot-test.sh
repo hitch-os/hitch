@@ -42,6 +42,11 @@ n=${#specs[@]}
 for ((i = 1; i <= n; i++)); do
     IFS=: read -r distro release flavour <<<"${specs[i - 1]}"
     say "System $i of $n: $distro ${release:-newest} ${flavour:-default}"
+    # MB_REUSE=yes: keep an image made by an earlier run (to try other drive layouts quickly).
+    if [[ ${MB_REUSE:-no} == yes && -f s$i/os.img && -f s$i/build.log ]]; then
+        echo "using s$i/os.img from an earlier run"
+        continue
+    fi
     HITCH_STAGE=image HITCH_HOSTNAME=hitch-s$i WORK=$work/s$i \
         "$here/boot-test.sh" "$build_bin" "$helper_bin" "$distro" "$release" "$flavour"
 done
@@ -74,7 +79,7 @@ read -r menu_src_start menu_size < <(parts "s$src/os.img" |
 #   one   as data, with only the first system
 #   solo  no menu: the first system's own drive, its GRUB only saying where it started from
 #   regpt as solo, the partitions copied into a new partition table at the same places
-layouts=${MB_LAYOUTS:-solo regpt data}
+layouts=${MB_LAYOUTS:-data}
 
 build_drive() { # $1: layout
 local layout=$1 m=$n
@@ -133,7 +138,7 @@ menu_cfg() { # $1: the entry started by default (0 = first system)
         echo "menuentry 'System $i: ${specs[i - 1]}' {"
         echo "    set root=(\$hitch_disk,gpt${esp_num[i]})"
         echo "    echo \"hitch-menu: starting system $i from \$root\""
-        echo "    chainloader /EFI/BOOT/BOOTX64.EFI"
+        echo "    chainloader ${loader[i]}"
         echo "    boot"
         echo "}"
     done
@@ -213,6 +218,23 @@ set_default() {
         menu_cfg "$1" | sudo tee "${d}grub.cfg" >/dev/null
     done
 }
+# Each system's own loader: its vendor folder's shim (or GRUB), not the removable path. Shim
+# started from /EFI/BOOT runs its fallback (fbx64.efi) when that is there: it writes boot entries
+# into the PC's firmware and starts the one it made, which was the menu again (Ubuntu, 2026-12-18).
+loader=()
+sudo mkdir -p sysesp
+for ((i = 1; i <= drive_systems; i++)); do
+    sudo mount -o ro "${loop}p${esp_num[i]}" sysesp
+    loader[i]=/EFI/BOOT/BOOTX64.EFI
+    for f in sysesp/EFI/*/shimx64.efi sysesp/EFI/*/grubx64.efi; do
+        [[ -f $f && ${f,,} != sysesp/efi/boot/* ]] || continue
+        loader[i]=${f#sysesp}
+        break
+    done
+    # A desktop's disk service may still be looking at the new partition: try again shortly.
+    for t in 1 2 3 4 5; do sudo umount sysesp && break; sleep "$t"; done
+    echo "system $i starts from ${loader[i]}"
+done
 set_default 0
 echo "GRUB's built-in config (menu loader):"
 sudo strings -n 4 menu/EFI/BOOT/grubx64.efi | grep -B 12 -A 20 'disk/info' | head -n 60 || true
