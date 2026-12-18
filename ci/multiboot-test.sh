@@ -149,9 +149,14 @@ fi
 sudo find menu/EFI -iname 'fb*.efi' -delete
 sudo find menu/EFI -iname '*.csv' -delete
 sudo find menu/EFI -name grub.cfg -delete
+# GRUB reads the menu from its own folder; when it can't tell which that is (seen in QEMU:
+# empty $cmdpath on a multi-system drive), Ubuntu's signed GRUB looks for the partition with
+# /.disk/info and reads its /boot/grub/grub.cfg: the menu is there too.
 set_default() {
     local d
-    for d in menu/EFI/*/; do
+    sudo mkdir -p menu/.disk menu/boot/grub
+    echo "hitch boot menu" | sudo tee menu/.disk/info >/dev/null
+    for d in menu/EFI/*/ menu/boot/grub/; do
         menu_cfg "$1" | sudo tee "${d}grub.cfg" >/dev/null
     done
 }
