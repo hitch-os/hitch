@@ -337,6 +337,7 @@ impl Progress {
                     d.state = DriveState::Done;
                 }
             }
+            HelperEvent::Log { line } => self.log("write", line),
             HelperEvent::Added { target, menu } => {
                 self.log(
                     "write",

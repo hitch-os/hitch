@@ -245,7 +245,8 @@ pub const BASIC_DATA_TYPE: Guid = [
 ];
 
 /// A partition table being added to: the primary header and the entry array. Existing entries
-/// are never changed; [`Table::add`] only fills empty slots in free space.
+/// keep their place and contents; [`Table::add`] only fills empty slots in free space, and
+/// [`Table::shrink`] only moves one partition's end earlier (after its file system was shrunk).
 #[derive(Debug, Clone)]
 pub struct Table {
     header: Vec<u8>,
@@ -434,6 +435,26 @@ impl Table {
             e[56 + 2 * j..58 + 2 * j].copy_from_slice(&c.to_le_bytes());
         }
         Ok(slot as u32 + 1)
+    }
+
+    /// Move partition `number`'s last sector to `new_last` (earlier, never later): the file
+    /// system in it must already end before `new_last + 1`.
+    pub fn shrink(&mut self, number: u32, new_last: u64) -> Result<(), GptError> {
+        let p = self
+            .partitions()
+            .into_iter()
+            .find(|p| p.number == number)
+            .ok_or_else(|| GptError::Unsupported(format!("no partition {number}")))?;
+        if new_last < p.first_lba || new_last >= p.last_lba {
+            return Err(GptError::Unsupported(format!(
+                "partition {number} ({}..={}) can't end at {new_last}",
+                p.first_lba, p.last_lba
+            )));
+        }
+        let size = self.entry_size;
+        let e = &mut self.entries[(number as usize - 1) * size..number as usize * size];
+        e[40..48].copy_from_slice(&new_last.to_le_bytes());
+        Ok(())
     }
 
     /// Write both copies (backup first, so an interrupted write leaves the old primary
@@ -736,6 +757,29 @@ mod tests {
         assert!(read_header(&mut d, 65535).is_err());
         let t = Table::read(&mut d).unwrap();
         assert_eq!(t.free(2048), vec![(100352, 131071 - 33)]);
+    }
+
+    #[test]
+    fn a_partition_shrinks_and_frees_the_space_after_it() {
+        let sectors = 1 << 16;
+        let mut d = disk(sectors);
+        let mut t = Table::new_empty(sectors, [7; 16]).unwrap();
+        let n = t
+            .add(BASIC_DATA_TYPE, [1; 16], 2048, 40_000, "Win")
+            .unwrap();
+        t.shrink(n, 20_479).unwrap();
+        assert!(t.shrink(n, 30_000).is_err(), "never later");
+        assert!(t.shrink(n, 100).is_err(), "never before its start");
+        assert!(t.shrink(9, 100).is_err(), "no such partition");
+        t.write(&mut d).unwrap();
+        let back = Table::read(&mut d).unwrap();
+        let p = &back.partitions()[0];
+        assert_eq!(
+            (p.first_lba, p.last_lba, p.name.as_str()),
+            (2048, 20_479, "Win")
+        );
+        assert_eq!(p.unique_guid, [1; 16]);
+        assert_eq!(back.free(2048).first(), Some(&(20_480, back.last_usable())));
     }
 
     #[test]

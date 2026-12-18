@@ -19,6 +19,10 @@
 #             the menu goes into Windows' EFI partition. The Windows partition must stay
 #             byte-for-byte unchanged while the Linux systems start, then Windows is started
 #             from the menu and must change it (it ran); a screenshot is kept (windows.ppm).
+#   windows-full  the same Windows To Go drive with no free space (as the app writes it): the
+#             first system is added with `--make-room`, which shrinks Windows' NTFS; every
+#             Windows file must read the same afterwards (ntfs-3g), then system 1 and Windows
+#             must start from the menu.
 #   solo      no menu: the first system's own drive (for comparison)
 # The drive is then booted once per system, picking it in the menu, and each must run its own
 # first start (ci/boot-test.sh with HITCH_STAGE=boot): hostname, fstab pinned to its own
@@ -88,12 +92,13 @@ trap detach EXIT
 mkdir -p menu data
 
 # hitch-helper add, as the app runs it. Its last event names the menu's entries.
-helper_add() { # system numbers to add
+helper_add() { # system numbers to add (ADD_ARGS: more helper options, ADD_SUDO=sudo)
     local args=() i
     for i in "$@"; do
         args+=(--system "s$i/os.img" --name "$i=${specs[i - 1]}")
     done
-    "$helper_bin" add --drive-file drive.img "${args[@]}" --verify | tee add.log |
+    # shellcheck disable=SC2086 # ADD_ARGS: words
+    ${ADD_SUDO:-} "$helper_bin" add --drive-file drive.img "${args[@]}" ${ADD_ARGS:-} --verify | tee add.log |
         grep -v '"event":"progress"'
     grep '"event":"added"' add.log | tail -n 1 | jq -r '.menu[]' >menu.txt
     echo "start menu:"
@@ -115,6 +120,64 @@ entry_of() {
     done <menu.txt
     echo "no menu entry for system $i" >&2
     return 1
+}
+
+# Start Windows from the menu (the entry that is no system's name) and check it ran: it writes
+# to its own partition. A screenshot is kept.
+start_windows() { # layout
+    local layout=$1 k=0 win_entry="" name qemu
+    while IFS= read -r name; do
+        printf '%s\n' "${specs[@]}" | grep -qxF -- "$name" || win_entry=$k
+        k=$((k + 1))
+    done <menu.txt
+    set_default "$win_entry"
+    say "Layout $layout: starting Windows (entry $win_entry) for ${MB_WINDOWS_SECS:-240} s"
+    ovmf=${OVMF_DIR:-/usr/share/OVMF}
+    cp "$ovmf/OVMF_VARS_4M.ms.fd" win-vars.fd
+    rm -f win-serial.log win-monitor.sock windows.ppm
+    qemu-system-x86_64 \
+        -machine q35,smm=on -accel kvm -cpu host -m "${BOOT_MEM:-3072}" -smp 2 \
+        -global driver=cfi.pflash01,property=secure,value=on \
+        -drive if=pflash,format=raw,unit=0,readonly=on,file="$ovmf/OVMF_CODE_4M.secboot.fd" \
+        -drive if=pflash,format=raw,unit=1,file=win-vars.fd \
+        -device qemu-xhci \
+        -drive if=none,id=stick,format=raw,file=drive.img \
+        -device usb-storage,drive=stick,removable=on,bootindex=0 \
+        -vga std -display none -monitor unix:win-monitor.sock,server,nowait \
+        -serial file:win-serial.log &
+    qemu=$!
+    sleep "${MB_WINDOWS_SECS:-240}"
+    python3 - <<'PY' || true
+import socket, time
+s = socket.socket(socket.AF_UNIX)
+s.connect("win-monitor.sock")
+s.sendall(b"screendump windows.ppm\n")
+time.sleep(2)
+s.close()
+PY
+    sleep 2
+    kill "$qemu" 2>/dev/null || true
+    wait "$qemu" 2>/dev/null || true
+    cp windows.ppm "$layout-windows.ppm" 2>/dev/null || true
+    grep -a 'hitch-menu: starting' win-serial.log || true
+    attach
+    if grep -aq 'hitch-menu: starting' win-serial.log &&
+        [[ $(sudo sha256sum "${loop}p$win_num" | cut -d' ' -f1) != "$(cat win-raw.sha256)" ]]; then
+        echo "ok:   layout $layout: Windows started from the menu (it wrote to its partition)" | tee -a results.txt
+    else
+        echo "FAIL: layout $layout: Windows did not start from the menu" | tee -a results.txt
+        fail=1
+    fi
+    detach
+}
+
+# Every file in the Windows partition, hashed through ntfs-3g.
+win_files() { # output file
+    attach
+    sudo ntfs-3g -o ro "${loop}p$win_num" data
+    (cd data && sudo find . -type f -print0 | sort -z | sudo xargs -0 sha256sum) >"$1"
+    sudo umount data
+    detach
 }
 
 # The menu starts entry $1 by default (the test cannot press keys in time).
@@ -243,50 +306,38 @@ windows)
         fail=1
     fi
     detach
-    # Windows: the entry that is no system's name.
-    k=0 win_entry=""
-    while IFS= read -r name; do
-        printf '%s\n' "${specs[@]}" | grep -qxF -- "$name" || win_entry=$k
-        k=$((k + 1))
-    done <menu.txt
-    set_default "$win_entry"
-    say "Layout windows: starting Windows (entry $win_entry) for ${MB_WINDOWS_SECS:-240} s"
-    ovmf=${OVMF_DIR:-/usr/share/OVMF}
-    cp "$ovmf/OVMF_VARS_4M.ms.fd" win-vars.fd
-    rm -f win-serial.log win-monitor.sock windows.ppm
-    qemu-system-x86_64 \
-        -machine q35,smm=on -accel kvm -cpu host -m "${BOOT_MEM:-3072}" -smp 2 \
-        -global driver=cfi.pflash01,property=secure,value=on \
-        -drive if=pflash,format=raw,unit=0,readonly=on,file="$ovmf/OVMF_CODE_4M.secboot.fd" \
-        -drive if=pflash,format=raw,unit=1,file=win-vars.fd \
-        -device qemu-xhci \
-        -drive if=none,id=stick,format=raw,file=drive.img \
-        -device usb-storage,drive=stick,removable=on,bootindex=0 \
-        -vga std -display none -monitor unix:win-monitor.sock,server,nowait \
-        -serial file:win-serial.log &
-    qemu=$!
-    sleep "${MB_WINDOWS_SECS:-240}"
-    python3 - <<'PY' || true
-import socket, time
-s = socket.socket(socket.AF_UNIX)
-s.connect("win-monitor.sock")
-s.sendall(b"screendump windows.ppm\n")
-time.sleep(2)
-s.close()
-PY
-    sleep 2
-    kill "$qemu" 2>/dev/null || true
-    wait "$qemu" 2>/dev/null || true
-    grep -a 'hitch-menu: starting' win-serial.log || true
+    start_windows windows
+    detach
+    ;;
+windows-full)
+    say "Layout windows-full: a system added next to Windows To Go that fills its drive"
+    [[ -f ${MB_WINDOWS_IMG:-} ]] || { echo "MB_WINDOWS_IMG: a Windows To Go os.img" >&2; exit 2; }
+    rm -f drive.img
+    cp --sparse=always "$MB_WINDOWS_IMG" drive.img
+    win_num=$(parts drive.img | awk -F'\t' '$5 == "hitch-win" {print NR}')
+    sgdisk -p drive.img
+    win_files win-files-before.sha256
+    echo "Windows partition: $(wc -l <win-files-before.sha256) files"
     attach
-    if grep -aq 'hitch-menu: starting' win-serial.log &&
-        [[ $(sudo sha256sum "${loop}p$win_num" | cut -d' ' -f1) != "$(cat win-raw.sha256)" ]]; then
-        echo "ok:   layout windows: Windows started from the menu (it wrote to its partition)" | tee -a results.txt
+    sudo sha256sum "${loop}p$win_num" | cut -d' ' -f1 >win-raw.sha256
+    detach
+    ADD_SUDO=sudo ADD_ARGS=--make-room helper_add 1
+    sudo chown "$(id -u):$(id -g)" drive.img
+    sgdisk -p drive.img
+    win_files win-files-shrunk.sha256
+    if cmp -s win-files-before.sha256 win-files-shrunk.sha256; then
+        echo "ok:   layout windows-full: every Windows file reads the same after the shrink" | tee -a results.txt
     else
-        echo "FAIL: layout windows: Windows did not start from the menu" | tee -a results.txt
+        echo "FAIL: layout windows-full: Windows files changed in the shrink" | tee -a results.txt
+        diff win-files-before.sha256 win-files-shrunk.sha256 | head -n 20
         fail=1
     fi
+    attach
+    sudo sha256sum "${loop}p$win_num" | cut -d' ' -f1 >win-raw.sha256 # as shrunk
     detach
+    set_default "$(entry_of 1)"
+    boot_system windows-full 1
+    start_windows windows-full
     ;;
 *)
     echo "unknown layout $layout" >&2

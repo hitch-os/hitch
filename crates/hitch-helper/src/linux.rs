@@ -159,9 +159,17 @@ fn layout_of(d: &Dev) -> Option<Layout> {
     for c in &d.children {
         parts.push((c.start? * 512, c.size?));
     }
+    let largest_ntfs_bytes = d
+        .children
+        .iter()
+        .filter(|c| c.fstype.as_deref() == Some("ntfs"))
+        .filter_map(|c| c.size)
+        .max()
+        .unwrap_or(0);
     Some(Layout {
         table,
         largest_free_bytes: hitch_core::drive::largest_free(size, &parts),
+        largest_ntfs_bytes,
     })
 }
 
@@ -259,7 +267,8 @@ mod tests {
           {"path":"/dev/sdc","type":"disk","size":32212254720,"model":"Stick","tran":"usb","rm":true,"mountpoints":[null],"pttype":"gpt",
            "children":[
              {"path":"/dev/sdc1","type":"part","size":536870912,"start":2048,"mountpoints":[null],"fstype":"vfat"},
-             {"path":"/dev/sdc2","type":"part","size":10737418240,"start":1050624,"mountpoints":[null],"fstype":"ext4"}
+             {"path":"/dev/sdc2","type":"part","size":10737418240,"start":1050624,"mountpoints":[null],"fstype":"ext4"},
+             {"path":"/dev/sdc3","type":"part","size":4294967296,"start":22022144,"mountpoints":[null],"fstype":"ntfs"}
            ]},
           {"path":"/dev/sdd","type":"disk","size":16106127360,"model":"Blank","tran":"usb","rm":true,"mountpoints":[null]},
           {"path":"/dev/sde","type":"disk","size":16106127360,"model":"Old","tran":"usb","rm":true,"mountpoints":[null],"pttype":"dos",
@@ -271,8 +280,9 @@ mod tests {
         // 30 GiB disk; 0.5 + 10 GiB used from 1 MiB on; the last MiB kept.
         assert_eq!(
             l.largest_free_bytes,
-            32212254720 - (1 << 20) - 536870912 - 10737418240 - (1 << 20)
+            32212254720 - (1 << 20) - 536870912 - 10737418240 - 4294967296 - (1 << 20)
         );
+        assert_eq!(l.largest_ntfs_bytes, 4294967296);
         assert_eq!(d[1].layout.as_ref().unwrap().table, PartitionTable::None);
         assert_eq!(d[2].layout.as_ref().unwrap().table, PartitionTable::Mbr);
         assert_eq!(d[2].layout.as_ref().unwrap().largest_free_bytes, 0);

@@ -797,6 +797,7 @@ impl App {
             windows_account,
             copy_image: None,
             add_name: self.wizard.keeps_existing().then(|| entry.name.clone()),
+            make_room: self.wizard.keep_shrinks(),
         };
         let hostnames = (1..=plan.targets.len())
             .map(|n| self.wizard.hostname_for(n))
@@ -833,6 +834,7 @@ impl App {
             windows_account: None,
             copy_image: Some((img.path.clone(), img.format)),
             add_name: None,
+            make_room: false,
         };
         let mut progress = Progress::new(&drives, vec![None; drives.len()]);
         progress.exact = true;

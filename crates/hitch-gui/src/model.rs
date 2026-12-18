@@ -8,6 +8,10 @@ use hitch_core::plan::{AccountRow, AccountsMode, InstallMode, InstallPlan};
 use hitch_core::{Catalog, CatalogEntry, Drive, DriveId, MIN_TARGET_BYTES};
 use std::path::PathBuf;
 
+/// The least an NTFS partition must hold beyond the new system for "Keep it" to offer shrinking
+/// it (Windows' own use is found out by the helper, which refuses in words if it is more).
+const SHRINK_KEEP: u64 = 8_000_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     System,
@@ -673,11 +677,10 @@ impl Wizard {
                 d.model.trim()
             ));
         }
-        const GB: u64 = 1_000_000_000;
-        let need = (u64::from(e.estimated_install_gb.unwrap_or(10)) + 2) * GB;
-        if layout.largest_free_bytes < need {
+        let need = Self::keep_need(e);
+        if layout.largest_free_bytes < need && layout.largest_ntfs_bytes < need + SHRINK_KEEP {
             return Some(format!(
-                "{} has {} of unallocated space; {} needs about {}. Shrink a partition on it first, or erase it.",
+                "{} has {} of unallocated space; {} needs about {}. Free some space on it first, or erase it.",
                 d.model.trim(),
                 human_bytes(layout.largest_free_bytes),
                 e.name,
@@ -685,6 +688,26 @@ impl Wizard {
             ));
         }
         None
+    }
+
+    /// Space a system needs next to what is on a drive: its size plus 2 GB.
+    fn keep_need(e: &CatalogEntry) -> u64 {
+        (u64::from(e.estimated_install_gb.unwrap_or(10)) + 2) * 1_000_000_000
+    }
+
+    /// True when keeping what is on the drive means making Windows' (NTFS) partition smaller:
+    /// its free space alone is too small. Said on Review; the helper gets `--make-room`.
+    pub fn keep_shrinks(&self) -> bool {
+        if !self.keeps_existing() {
+            return false;
+        }
+        let drives = self.selected_drives();
+        let (Some(e), [d]) = (self.picked_entry(), drives.as_slice()) else {
+            return false;
+        };
+        d.layout
+            .as_ref()
+            .is_some_and(|l| l.largest_free_bytes < Self::keep_need(e))
     }
 
     /// True when the system is added next to what is on the drive.
@@ -1046,6 +1069,7 @@ pub(crate) mod tests {
         d.layout = Some(hitch_core::Layout {
             table,
             largest_free_bytes: free_gb * 1_000_000_000,
+            largest_ntfs_bytes: 0,
         });
         d
     }
@@ -1074,6 +1098,8 @@ pub(crate) mod tests {
             "the system is built first, then added"
         );
 
+        assert!(!w.keep_shrinks(), "100 GB free: nothing to shrink");
+
         // Too little free space, an MBR drive: said in words.
         w.toggle(&DriveId("/dev/sdb".into()));
         w.toggle(&DriveId("/dev/sdc".into()));
@@ -1089,6 +1115,24 @@ pub(crate) mod tests {
         // Two drives: one at a time.
         w.toggle(&DriveId("/dev/sdb".into()));
         assert!(!w.offer_keep_existing());
+
+        // Little free space but a large NTFS partition: offered, and said to shrink it.
+        let mut w3 = Wizard::new(catalog());
+        let mut d = with_layout(drive("/dev/sdb", 256, Bus::Usb, false), Gpt, 0);
+        d.layout.as_mut().unwrap().largest_ntfs_bytes = 200_000_000_000;
+        let mut small = with_layout(drive("/dev/sdc", 64, Bus::Usb, false), Gpt, 0);
+        small.layout.as_mut().unwrap().largest_ntfs_bytes = 20_000_000_000;
+        w3.set_drives(vec![d, small]);
+        w3.pick("ubuntu-desktop@24.04");
+        w3.screen = Screen::Drives;
+        w3.toggle(&DriveId("/dev/sdb".into()));
+        w3.keep_existing = true;
+        assert_eq!(w3.blocker(), None);
+        assert!(w3.keep_shrinks());
+        // An NTFS partition too small to give the room: refused in words.
+        w3.toggle(&DriveId("/dev/sdb".into()));
+        w3.toggle(&DriveId("/dev/sdc".into()));
+        assert!(w3.blocker().unwrap().contains("Free some space"));
 
         // A system not boot-tested next to others yet.
         let mut w2 = Wizard::new(catalog());

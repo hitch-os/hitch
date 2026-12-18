@@ -56,6 +56,8 @@ pub struct Job {
     /// Keep what is on the (single) drive: the system is added in its free space under this
     /// name in the drive's start menu (`hitch-helper add`), instead of erasing it.
     pub add_name: Option<String>,
+    /// With `add_name`: shrink the drive's NTFS partition to make room (`--make-room`).
+    pub make_room: bool,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -1025,6 +1027,9 @@ async fn write_drives(
         ];
         if let Some(dir) = fallback {
             write.extend(["--fallback-loader".into(), dir.display().to_string()]);
+        }
+        if job.make_room {
+            write.push("--make-room".into());
         }
     } else if exact {
         write.push("--exact".into());
@@ -2347,6 +2352,7 @@ pub fn demo_drives() -> Vec<Drive> {
     t7.layout = Some(hitch_core::Layout {
         table: hitch_core::PartitionTable::Gpt,
         largest_free_bytes: 300_000_000_000,
+        largest_ntfs_bytes: 0,
     });
     vec![
         d("/dev/sdb", "SanDisk Extreme", 128, Bus::Usb, false, &[]),
@@ -2626,6 +2632,7 @@ mod tests {
             windows_account: None,
             copy_image: Some((src.clone(), img.format)),
             add_name: None,
+            make_room: false,
         };
         let mut events = std::pin::pin!(run(job));
         let mut finished = 0;

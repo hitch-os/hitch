@@ -1784,7 +1784,14 @@ fn review(app: &App) -> E<'_> {
         notes,
     ]
     .spacing(18);
-    let warning = if keep {
+    let warning = if keep && w.keep_shrinks() {
+        text(format!(
+            "What's on the drive stays. Its Windows partition is made smaller for {name} (Windows keeps what it uses plus at least 4 GB); shut that Windows down fully first."
+        ))
+        .size(13)
+        .font(MEDIUM)
+        .color(style::DANGER)
+    } else if keep {
         text(format!(
             "What's on the drive stays; {name} goes into its free space."
         ))

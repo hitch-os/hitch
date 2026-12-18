@@ -43,6 +43,10 @@ pub struct Layout {
     pub table: PartitionTable,
     /// The largest unallocated stretch, in whole MiB (as bytes).
     pub largest_free_bytes: u64,
+    /// The largest NTFS partition's size (0: none): what `hitch-helper add --make-room` may
+    /// shrink. How much it can give depends on what Windows uses; the helper finds out.
+    #[serde(default)]
+    pub largest_ntfs_bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

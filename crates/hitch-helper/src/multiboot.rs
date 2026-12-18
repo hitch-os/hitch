@@ -190,6 +190,30 @@ pub fn open_table<D: Read + Write + Seek>(disk: &mut D, sectors: u64) -> Result<
     }
 }
 
+/// When the systems don't fit in the drive's free space: the sectors they need in one free
+/// stretch (with the start menu's partition when the drive has no EFI partition).
+pub fn room_needed<D: Read + Write + Seek, R>(
+    disk: &mut D,
+    sectors: u64,
+    systems: &[NewSystem<R>],
+) -> Result<Option<u64>> {
+    let mut table = open_table(disk, sectors)?;
+    table.reach_end(sectors)?;
+    let need_menu = !table.partitions().iter().any(|p| p.is_esp());
+    let tables: Vec<&Gpt> = systems.iter().map(|s| &s.table).collect();
+    if plan(&table, &tables, need_menu).is_ok() {
+        return Ok(None);
+    }
+    let need: u64 = tables
+        .iter()
+        .flat_map(|g| g.partitions.iter())
+        .map(|p| align_up(p.last_lba + 1 - p.first_lba))
+        .sum();
+    Ok(Some(
+        need + if need_menu { MENU_SECTORS } else { 0 } + ALIGN,
+    ))
+}
+
 /// What [`add`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Added {

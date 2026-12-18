@@ -21,6 +21,7 @@ mod ext4;
 mod linux;
 mod multiboot;
 mod personalize;
+mod room;
 mod sectors;
 #[cfg(target_os = "linux")]
 mod udisks2;
@@ -107,6 +108,10 @@ enum Cmd {
         /// Read the copied partitions back and compare them.
         #[arg(long)]
         verify: bool,
+        /// When the systems don't fit in the free space, shrink the NTFS partition before it
+        /// (Windows keeps what it uses plus a margin; a hibernated Windows is refused).
+        #[arg(long)]
+        make_room: bool,
     },
     /// Do the after-write steps (new GUIDs, firstboot.conf) on an image file or a directly-written
     /// drive target.
@@ -248,6 +253,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             menu_loader,
             fallback_loader,
             verify,
+            make_room,
         } => {
             let confs = indexed_args(&firstboot, systems.len(), "--firstboot")?;
             let names = indexed_args(&names, systems.len(), "--name")?;
@@ -280,6 +286,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
                 let mut f = OpenOptions::new().read(true).write(true).open(&file)?;
                 let name = file.display().to_string();
+                if make_room {
+                    make_room_on(&mut f, meta.len(), &opened, &RoomAt::File(&file))?;
+                }
                 let a = add_systems(
                     &mut f,
                     meta.len(),
@@ -301,8 +310,24 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 for path in &systems {
                     check_not_holding(d, &std::fs::canonicalize(path)?)?;
                 }
+                // Windows' own shrink needs the volumes online: before they are locked.
+                #[cfg(windows)]
+                if make_room {
+                    let f = OpenOptions::new().read(true).open(&d.id.0)?;
+                    let len = disk_len(&f)?;
+                    let mut io = sectors::SectorIo::new(f, len);
+                    make_room_on(&mut io, len, &opened, &RoomAt::Disk(d))?;
+                }
                 let a = {
                     let _prepared = prepare(d)?;
+                    #[cfg(not(windows))]
+                    if make_room {
+                        let mut f = OpenOptions::new().read(true).write(true).open(&d.id.0)?;
+                        let len = disk_len(&f)?;
+                        make_room_on(&mut f, len, &opened, &RoomAt::Disk(d))?;
+                        f.sync_all()?;
+                        reread_partitions(d);
+                    }
                     let f = OpenOptions::new().read(true).write(true).open(&d.id.0)?;
                     let len = disk_len(&f)?;
                     let mut io = sectors::SectorIo::new(f, len);
@@ -366,6 +391,109 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
     }
+}
+
+/// Where the NTFS to shrink is: a drive file (tests) or a drive.
+enum RoomAt<'a> {
+    // Windows makes room on drives only (its own Resize-Partition).
+    #[cfg_attr(windows, allow(dead_code))]
+    File(&'a Path),
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    Disk(&'a Drive),
+}
+
+/// When the systems don't fit in the free space, shrink the NTFS partition before it.
+fn make_room_on<D: std::io::Read + std::io::Write + std::io::Seek>(
+    disk: &mut D,
+    len: u64,
+    systems: &[multiboot::NewSystem<std::fs::File>],
+    at: &RoomAt,
+) -> Result<()> {
+    let sectors = len / 512;
+    let Some(need) = multiboot::room_needed(disk, sectors, systems)? else {
+        return Ok(());
+    };
+    let mut table = multiboot::open_table(disk, sectors)?;
+    table.reach_end(sectors)?;
+    let (need, want) = room::amounts(need, systems.len());
+    let mut ntfs = std::collections::HashMap::new();
+    for p in table.partitions() {
+        ntfs.insert(p.number, room::is_ntfs(disk, &p)?);
+    }
+    let parts = table.partitions();
+    let s = room::choose(&table, need, want, |p| min_ntfs(at, p, ntfs[&p.number]))?;
+    let p = parts
+        .iter()
+        .find(|p| p.number == s.number)
+        .expect("chosen from the table");
+    emit(HelperEvent::Log {
+        line: format!(
+            "making room: shrinking partition {} (NTFS) from {:.1} GiB to {:.1} GiB",
+            s.number,
+            p.len_bytes() as f64 / (1u64 << 30) as f64,
+            s.new_bytes as f64 / (1u64 << 30) as f64
+        ),
+    });
+    shrink_ntfs(at, p, &s)?;
+    // Windows' Resize-Partition changes the table itself.
+    if !cfg!(windows) || matches!(at, RoomAt::File(_)) {
+        table.shrink(s.number, s.new_last)?;
+        table.write(disk)?;
+        disk.flush()?;
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn min_ntfs(at: &RoomAt, p: &hitch_core::gpt::Partition, ntfs: bool) -> Result<Option<u64>> {
+    let path = match at {
+        RoomAt::File(f) => f.to_path_buf(),
+        RoomAt::Disk(d) => PathBuf::from(&d.id.0),
+    };
+    room::linux::min_bytes(&path, p, ntfs)
+}
+
+#[cfg(target_os = "linux")]
+fn shrink_ntfs(at: &RoomAt, p: &hitch_core::gpt::Partition, s: &room::Shrink) -> Result<()> {
+    let path = match at {
+        RoomAt::File(f) => f.to_path_buf(),
+        RoomAt::Disk(d) => PathBuf::from(&d.id.0),
+    };
+    room::linux::shrink_fs(&path, p, s)
+}
+
+#[cfg(windows)]
+fn min_ntfs(at: &RoomAt, p: &hitch_core::gpt::Partition, ntfs: bool) -> Result<Option<u64>> {
+    match at {
+        RoomAt::Disk(d) => room::windows::min_bytes(disk_number(d)?, p, ntfs),
+        RoomAt::File(_) => bail!("making room in a drive file needs Linux (ntfsresize)"),
+    }
+}
+
+#[cfg(windows)]
+fn shrink_ntfs(at: &RoomAt, _p: &hitch_core::gpt::Partition, s: &room::Shrink) -> Result<()> {
+    match at {
+        RoomAt::Disk(d) => room::windows::shrink(disk_number(d)?, s),
+        RoomAt::File(_) => bail!("making room in a drive file needs Linux (ntfsresize)"),
+    }
+}
+
+#[cfg(windows)]
+fn disk_number(d: &Drive) -> Result<u32> {
+    d.id.0
+        .strip_prefix(r"\\.\PhysicalDrive")
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| anyhow::anyhow!("{} is not a physical drive", d.id.0))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn min_ntfs(_: &RoomAt, _: &hitch_core::gpt::Partition, _: bool) -> Result<Option<u64>> {
+    bail!("making room is not implemented on this platform")
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn shrink_ntfs(_: &RoomAt, _: &hitch_core::gpt::Partition, _: &room::Shrink) -> Result<()> {
+    bail!("making room is not implemented on this platform")
 }
 
 /// Add the systems to an opened drive, reporting progress as a write.

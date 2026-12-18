@@ -34,6 +34,9 @@ pub struct Disk {
     /// `MSFT_Disk.LargestFreeExtent`, in bytes.
     #[serde(default)]
     pub free: u64,
+    /// The largest NTFS partition's size, in bytes (0: none).
+    #[serde(default)]
+    pub ntfs: u64,
     #[serde(default)]
     pub letters: Vec<String>,
     #[serde(default)]
@@ -59,6 +62,7 @@ $out = foreach ($d in Get-Disk) {
         Partitions  = $parts.Count
         Style       = "$($d.PartitionStyle)"
         Free        = [uint64]$d.LargestFreeExtent
+        Ntfs        = [uint64](@($parts | Where-Object { ($_ | Get-Volume -ErrorAction SilentlyContinue).FileSystem -eq 'NTFS' } | ForEach-Object { [uint64]$_.Size }) + @([uint64]0) | Measure-Object -Maximum).Maximum
         Letters     = @($parts | Where-Object { $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter })
         Volumes     = @($parts | ForEach-Object { $_.AccessPaths } | Where-Object { $_ -like '\\?\Volume*' })
         FileSystems = @($vols | ForEach-Object { [string]$_.FileSystem } | Where-Object { $_ })
@@ -185,6 +189,7 @@ fn layout_of(d: &Disk) -> Option<Layout> {
     Some(Layout {
         table,
         largest_free_bytes: free / (1 << 20) * (1 << 20),
+        largest_ntfs_bytes: d.ntfs,
     })
 }
 
