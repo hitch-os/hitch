@@ -72,7 +72,8 @@ read -r menu_src_start menu_size < <(parts "s$src/os.img" |
 #   data  each system's EFI partition gets the basic data type (the firmware starts only the menu)
 #   esp   each system's EFI partition keeps the EFI type
 #   one   as data, with only the first system
-layouts=${MB_LAYOUTS:-data esp one}
+#   solo  no menu: the first system's own drive, its GRUB only saying where it started from
+layouts=${MB_LAYOUTS:-solo data}
 
 build_drive() { # $1: layout
 local layout=$1 m=$n
@@ -151,6 +152,28 @@ mkdir -p menu src
 
 fail=0
 for layout in $layouts; do
+if [[ $layout == solo ]]; then
+    say "Layout solo: the first system's own drive"
+    cp --sparse=always s1/os.img drive.img
+    truncate -s +2G drive.img
+    attach
+    sudo mount "${loop}p1" menu
+    while IFS= read -r cfg; do
+        # shellcheck disable=SC2016  # GRUB's variables
+        { echo 'echo "hitch-solo: cmdpath=$cmdpath prefix=$prefix root=$root"'; sudo cat "$cfg"; } >solo.cfg
+        sudo cp solo.cfg "$cfg"
+    done < <(sudo find menu/EFI -name grub.cfg)
+    detach
+    IFS=: read -r distro release flavour <<<"${specs[0]}"
+    if HITCH_STAGE=boot HITCH_DISK=$work/drive.img HITCH_HOSTNAME=hitch-s1 WORK=$work/s1 \
+        "$here/boot-test.sh" "$build_bin" "$helper_bin" "$distro" "$release" "$flavour"; then
+        echo "ok:   layout solo: system 1" >>results.txt
+    else
+        echo "FAIL: layout solo: system 1" >>results.txt
+        fail=1
+    fi
+    continue
+fi
 say "Layout $layout: putting the drive together"
 build_drive "$layout"
 attach
