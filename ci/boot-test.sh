@@ -637,6 +637,7 @@ fi
 [[ $result == failed ]] && sleep 5
 # Stopped at GRUB's prompt: ask it what it sees, for the log.
 if [[ $result != finished ]] && kill -0 "$qemu" 2>/dev/null && grep -q 'grub>' serial.log; then
+    # shellcheck disable=SC2016  # GRUB's variables, typed into GRUB
     for cmd in 'set pager=0' 'echo cmdpath=$cmdpath prefix=$prefix root=$root' 'ls' \
         'ls ($root)/' 'ls ($root)/EFI/' 'ls ($root)/EFI/BOOT/' 'ls ($root)/EFI/ubuntu/'; do
         type_keys "$cmd"
