@@ -152,4 +152,5 @@ jobs:
             ${{ runner.temp }}/boot-test/s*/first-start.png
             ${{ runner.temp }}/boot-test/s*/fail.png
             ${{ runner.temp }}/boot-test/fail.png
+            ${{ runner.temp }}/boot-test/*-serial.log
           if-no-files-found: ignore
