@@ -18,5 +18,5 @@ pub mod tz;
 pub mod wim;
 
 pub use catalog::{Catalog, CatalogEntry, SecureBoot, SourceKind, Support};
-pub use drive::{Bus, Drive, DriveId};
+pub use drive::{Bus, Drive, DriveId, Layout, PartitionTable};
 pub use plan::{AccountsMode, InstallMode, InstallPlan, MIN_TARGET_BYTES, PlanError};

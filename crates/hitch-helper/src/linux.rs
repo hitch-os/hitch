@@ -4,7 +4,7 @@
 //! helper no longer needs to run as root; polkit then asks the user per write.
 
 use anyhow::{Context, Result, bail};
-use hitch_core::{Bus, Drive, DriveId};
+use hitch_core::{Bus, Drive, DriveId, Layout, PartitionTable};
 use serde::Deserialize;
 use std::process::Command;
 
@@ -30,6 +30,12 @@ struct Dev {
     mountpoints: Vec<Option<String>>,
     #[serde(default)]
     fstype: Option<String>,
+    /// The partition table type ("gpt", "dos"), on disks.
+    #[serde(default)]
+    pttype: Option<String>,
+    /// A partition's first sector (512-byte units).
+    #[serde(default)]
+    start: Option<u64>,
     #[serde(default)]
     children: Vec<Dev>,
 }
@@ -57,7 +63,7 @@ pub fn list_drives() -> Result<Vec<Drive>> {
             "--bytes",
             "--tree",
             "--output",
-            "PATH,TYPE,SIZE,MODEL,TRAN,RM,MOUNTPOINTS,FSTYPE",
+            "PATH,TYPE,SIZE,MODEL,TRAN,RM,MOUNTPOINTS,FSTYPE,PTTYPE,START",
         ])
         .output()
         .context("running lsblk")?;
@@ -89,6 +95,7 @@ fn mounts_of(d: &Dev, out: &mut Vec<String>) {
 }
 
 fn to_drive(d: Dev) -> Drive {
+    let layout = layout_of(&d);
     let mut mountpoints = Vec::new();
     mounts_of(&d, &mut mountpoints);
     let is_system_disk = mountpoints
@@ -134,7 +141,28 @@ fn to_drive(d: Dev) -> Drive {
         is_system_disk,
         mountpoints,
         warnings,
+        layout,
     }
+}
+
+/// The partition table and the largest free stretch, from what lsblk says.
+fn layout_of(d: &Dev) -> Option<Layout> {
+    let size = d.size?;
+    let table = match d.pttype.as_deref() {
+        Some("gpt") => PartitionTable::Gpt,
+        Some("dos") => PartitionTable::Mbr,
+        Some(_) => return None,
+        None if d.children.is_empty() => PartitionTable::None,
+        None => return None,
+    };
+    let mut parts = Vec::new();
+    for c in &d.children {
+        parts.push((c.start? * 512, c.size?));
+    }
+    Some(Layout {
+        table,
+        largest_free_bytes: hitch_core::drive::largest_free(size, &parts),
+    })
 }
 
 /// Hitch's images use 512-byte sectors; a drive that reports another logical sector size
@@ -221,5 +249,32 @@ mod tests {
         assert_eq!(usb.bus, Bus::Usb);
         assert_eq!(usb.model, "SanDisk Extreme");
         assert!(usb.warnings.iter().any(|w| w == "Mounted"));
+        // No PTTYPE/START in this (older lsblk) sample: the layout is unknown.
+        assert!(usb.layout.is_none());
+    }
+
+    #[test]
+    fn layout_from_partition_starts() {
+        let json = r#"{"blockdevices":[
+          {"path":"/dev/sdc","type":"disk","size":32212254720,"model":"Stick","tran":"usb","rm":true,"mountpoints":[null],"pttype":"gpt",
+           "children":[
+             {"path":"/dev/sdc1","type":"part","size":536870912,"start":2048,"mountpoints":[null],"fstype":"vfat"},
+             {"path":"/dev/sdc2","type":"part","size":10737418240,"start":1050624,"mountpoints":[null],"fstype":"ext4"}
+           ]},
+          {"path":"/dev/sdd","type":"disk","size":16106127360,"model":"Blank","tran":"usb","rm":true,"mountpoints":[null]},
+          {"path":"/dev/sde","type":"disk","size":16106127360,"model":"Old","tran":"usb","rm":true,"mountpoints":[null],"pttype":"dos",
+           "children":[{"path":"/dev/sde1","type":"part","size":16105078784,"start":2048,"mountpoints":[null],"fstype":"vfat"}]}
+        ]}"#;
+        let d = parse_lsblk(json).unwrap();
+        let l = d[0].layout.as_ref().unwrap();
+        assert_eq!(l.table, PartitionTable::Gpt);
+        // 30 GiB disk; 0.5 + 10 GiB used from 1 MiB on; the last MiB kept.
+        assert_eq!(
+            l.largest_free_bytes,
+            32212254720 - (1 << 20) - 536870912 - 10737418240 - (1 << 20)
+        );
+        assert_eq!(d[1].layout.as_ref().unwrap().table, PartitionTable::None);
+        assert_eq!(d[2].layout.as_ref().unwrap().table, PartitionTable::Mbr);
+        assert_eq!(d[2].layout.as_ref().unwrap().largest_free_bytes, 0);
     }
 }

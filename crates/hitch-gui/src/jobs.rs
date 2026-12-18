@@ -2220,6 +2220,7 @@ pub fn demo_drives() -> Vec<Drive> {
         is_system_disk: system,
         mountpoints: vec![],
         warnings: warnings.iter().map(|w| w.to_string()).collect(),
+        layout: None,
     };
     vec![
         d("/dev/sdb", "SanDisk Extreme", 128, Bus::Usb, false, &[]),

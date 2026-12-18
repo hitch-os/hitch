@@ -132,6 +132,7 @@ mod tests {
             is_system_disk: system,
             mountpoints: vec![],
             warnings: vec![],
+            layout: None,
         }
     }
 
