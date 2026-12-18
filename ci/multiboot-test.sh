@@ -1,0 +1,165 @@
+#!/bin/bash
+# Several systems on one drive, with a shared boot menu (roadmap: multi-boot).
+#
+#   ci/multiboot-test.sh <hitch-build> <hitch-helper> <system> <system>...
+#   system: distro[:release[:flavour]], as for ci/boot-test.sh, e.g. ubuntu:24.04:live-server
+#
+# Each system is built and personalised as for a drive of its own (ci/boot-test.sh with
+# HITCH_STAGE=image, hostname hitch-sN). Then one drive is put together:
+#   1      hitch-menu: a small EFI partition with the boot menu. Its shim and GRUB are the
+#          signed ones of the first system that boots with Secure Boot; its grub.cfg starts
+#          each system's own loader (chainloader, so each system's signature is checked).
+#   2...   each system's partitions as in its image (same GUIDs, labels and contents). Their
+#          EFI partitions become basic data partitions, so the firmware starts only the menu.
+#   then 2 GiB free, for the last system's root to grow into.
+# The drive is then booted once per system, picking it in the menu, and each must run its own
+# first start (ci/boot-test.sh with HITCH_STAGE=boot): hostname, fstab pinned to its own
+# partitions, account.
+#
+# Needs what ci/boot-test.sh needs, plus sfdisk (util-linux) and mkfs.vfat.
+
+set -euo pipefail
+
+build_bin=$(realpath "$1")
+helper_bin=$(realpath "$2")
+shift 2
+here=$(realpath "$(dirname "$0")")
+specs=("$@")
+work=${WORK:-$PWD/multiboot-test}
+((${#specs[@]} >= 2)) || { echo "name at least two systems" >&2; exit 2; }
+
+mkdir -p "$work"
+cd "$work"
+say() { printf '\n== %s\n' "$*"; }
+
+ESP_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+DATA_TYPE=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
+MENU_MIB=64
+SLACK_MIB=2048
+
+# --- 1. Each system, as for its own drive --------------------------------------------------
+n=${#specs[@]}
+for ((i = 1; i <= n; i++)); do
+    IFS=: read -r distro release flavour <<<"${specs[i - 1]}"
+    say "System $i of $n: $distro ${release:-newest} ${flavour:-default}"
+    HITCH_STAGE=image HITCH_HOSTNAME=hitch-s$i WORK=$work/s$i \
+        "$here/boot-test.sh" "$build_bin" "$helper_bin" "$distro" "$release" "$flavour"
+done
+
+# --- 2. One drive ----------------------------------------------------------------------------
+say "Putting the drive together"
+parts() { # start size type uuid name, one partition per line (sectors of 512 bytes)
+    sfdisk --json "$1" | jq -r '.partitiontable.partitions[] |
+        [.start, .size, .type, .uuid, (.name // "-")] | @tsv'
+}
+align() { echo $((($1 + 2047) / 2048 * 2048)); }
+
+total=$((2048 + MENU_MIB * 2048))
+for ((i = 1; i <= n; i++)); do
+    while IFS=$'\t' read -r _ size _ _ _; do
+        total=$(align $((total + size)))
+    done < <(parts "s$i/os.img")
+done
+total=$((total + SLACK_MIB * 2048 + 2048))
+rm -f drive.img
+truncate -s $((total * 512)) drive.img
+sgdisk --clear drive.img >/dev/null
+sgdisk -n "1:2048:+${MENU_MIB}M" -t 1:ef00 -c 1:hitch-menu drive.img >/dev/null
+
+next=$((2048 + MENU_MIB * 2048))
+num=2
+esp_num=()
+for ((i = 1; i <= n; i++)); do
+    while IFS=$'\t' read -r start size type uuid name; do
+        if [[ ${type^^} == "$ESP_TYPE" ]]; then
+            [[ -z ${esp_num[i]:-} ]] && esp_num[i]=$num
+            type=$DATA_TYPE
+        fi
+        args=(-n "$num:$next:$((next + size - 1))" -t "$num:$type" -u "$num:$uuid")
+        [[ $name != - ]] && args+=(-c "$num:$name")
+        sgdisk "${args[@]}" drive.img >/dev/null
+        dd if="s$i/os.img" of=drive.img bs=4M status=none conv=notrunc,sparse \
+            iflag=skip_bytes,count_bytes oflag=seek_bytes \
+            skip=$((start * 512)) seek=$((next * 512)) count=$((size * 512))
+        echo "system $i: partition $num ${name} ($((size / 2048)) MiB)"
+        next=$(align $((next + size)))
+        num=$((num + 1))
+    done < <(parts "s$i/os.img")
+    [[ -n ${esp_num[i]:-} ]] || { echo "system $i has no EFI partition" >&2; exit 1; }
+done
+sgdisk -p drive.img
+
+# The menu's loader: the signed shim + GRUB of the first system that boots with Secure Boot.
+src=""
+for ((i = 1; i <= n; i++)); do
+    if ! grep -qE 'no signed bootloader|Secure Boot off' "s$i/build.log"; then
+        src=$i
+        break
+    fi
+done
+[[ -n $src ]] || src=1
+
+menu_cfg() { # $1: the entry started by default (0 = first system)
+    echo "# Written by Hitch: this drive's boot menu. Each entry starts that system's own loader."
+    echo "set timeout=5"
+    echo "set default=$1"
+    echo "regexp --set=1:hitch_disk '^\\(([^,)]+)' \"\$cmdpath\""
+    for ((i = 1; i <= n; i++)); do
+        echo "menuentry 'System $i: ${specs[i - 1]}' {"
+        echo "    chainloader (\$hitch_disk,gpt${esp_num[i]})/EFI/BOOT/BOOTX64.EFI"
+        echo "}"
+    done
+}
+
+# The drive's partitions through a loop device, attached only while needed (the systems
+# change the partition table when they boot).
+loop=""
+attach() { loop=$(sudo losetup --find --show --partscan drive.img); }
+detach() {
+    sudo umount -q "$work/menu" "$work/src" 2>/dev/null || true
+    [[ -n $loop ]] && sudo losetup -d "$loop"
+    loop=""
+}
+trap detach EXIT
+mkdir -p menu src
+attach
+sudo mkfs.vfat -n HITCH-MENU "${loop}p1" >/dev/null
+sudo mount "${loop}p1" menu
+sudo mount -o ro "${loop}p${esp_num[src]}" src
+# Only the loader files: never the system's hitch/firstboot.conf (it holds a password hash).
+sudo cp -r src/EFI menu/
+sudo umount src
+# Shim's fallback would add boot entries to the PC's firmware: not on a menu.
+sudo find menu/EFI -iname 'fb*.efi' -delete
+sudo find menu/EFI -iname '*.csv' -delete
+sudo find menu/EFI -name grub.cfg -delete
+set_default() {
+    local d
+    for d in menu/EFI/*/; do
+        menu_cfg "$1" | sudo tee "${d}grub.cfg" >/dev/null
+    done
+}
+set_default 0
+echo "menu (loader from system $src):"
+sudo find menu -type f | sort
+cat menu/EFI/BOOT/grub.cfg
+detach
+
+# --- 3. Boot each system from the menu --------------------------------------------------------
+fail=0
+for ((i = 1; i <= n; i++)); do
+    attach
+    sudo mount "${loop}p1" menu
+    set_default $((i - 1))
+    detach
+    IFS=: read -r distro release flavour <<<"${specs[i - 1]}"
+    say "Booting system $i of $n from the menu: $distro ${release:-newest} ${flavour:-default}"
+    if HITCH_STAGE=boot HITCH_DISK=$work/drive.img HITCH_HOSTNAME=hitch-s$i WORK=$work/s$i \
+        "$here/boot-test.sh" "$build_bin" "$helper_bin" "$distro" "$release" "$flavour"; then
+        echo "ok:   system $i started from the menu and ran its first start"
+    else
+        echo "FAIL: system $i"
+        fail=1
+    fi
+done
+exit $fail

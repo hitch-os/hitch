@@ -63,6 +63,21 @@ check grep -q "^PARTUUID=$root_uuid	/	ext4" "$fstab"
 check grep -q "^PARTUUID=$esp_uuid	/boot/efi	vfat" "$fstab"
 check grep -q '^PARTLABEL=hitch-rootfs	/srv' "$fstab"
 
+# Several systems on one drive: each takes the hitch-esp nearest before its own root.
+SYS_BLOCK=$(mktemp -d)
+for n in 1 2 3 4 5; do mkdir -p "$SYS_BLOCK/sdx$n" && echo "$n" >"$SYS_BLOCK/sdx$n/partition"; done
+lsblk() {
+    printf '%s\n' "/dev/sdx1 hitch-menu" "/dev/sdx2 hitch-esp" "/dev/sdx3 hitch-root" \
+        "/dev/sdx4 hitch-esp" "/dev/sdx5 hitch-root"
+}
+check [ "$(own_part hitch-esp /dev/sdx /dev/sdx3)" = /dev/sdx2 ]
+check [ "$(own_part hitch-esp /dev/sdx /dev/sdx5)" = /dev/sdx4 ]
+check [ "$(own_part hitch-esp /dev/sdx /dev/sdx1)" = /dev/sdx2 ]
+check [ -z "$(own_part hitch-recovery /dev/sdx /dev/sdx5)" ]
+unset -f lsblk
+rm -rf "$SYS_BLOCK"
+unset SYS_BLOCK
+
 # Time zones: a known name is linked, anything else is left alone.
 tzroot=$(mktemp -d)
 mkdir -p "$tzroot/zi/Asia" "$tzroot/etc"

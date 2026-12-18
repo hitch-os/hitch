@@ -147,6 +147,25 @@ rewrite_fstab() {
     fi
 }
 
+# This system's partition labelled $1 on its drive $2, whose root is $3. Several systems can
+# share a drive, each with its own hitch-esp before its root: take the nearest one before the
+# root, else the first on the drive.
+own_part() {
+    local label=$1 disk=$2 root=$3 rootnum="" name partlabel n best="" first=""
+    local sys=${SYS_BLOCK:-/sys/class/block}
+    rootnum=$(cat "$sys/$(basename "$root")/partition" 2>/dev/null) || rootnum=""
+    while read -r name partlabel; do
+        [[ $partlabel == "$label" ]] || continue
+        [[ -z $first ]] && first=$name
+        n=$(cat "$sys/$(basename "$name")/partition" 2>/dev/null) || continue
+        if [[ $rootnum =~ ^[0-9]+$ && $n =~ ^[0-9]+$ ]] && ((n < rootnum)); then
+            best=$name
+        fi
+    done < <(lsblk -lnpo NAME,PARTLABEL "$disk")
+    [[ -n ${best:-$first} ]] && printf '%s\n' "${best:-$first}"
+    return 0
+}
+
 # On OSTree / bootc systems, `/` is a composefs/overlay mount while `/sysroot`
 # holds the real block device. Return the underlying block device path.
 root_source() {
@@ -169,7 +188,7 @@ pin_fstab() {
         dev=$(readlink -f "$src")
         disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
         root_uuid=$(lsblk -no PARTUUID "$dev")
-        esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
+        esp=$(own_part hitch-esp "$disk" "$dev")
         [[ -n $esp ]] && esp_uuid=$(lsblk -no PARTUUID "$esp")
         if valid_partuuid "$root_uuid" && valid_partuuid "$esp_uuid"; then
             mkdir -p /etc/nixos
@@ -195,9 +214,9 @@ pin_fstab() {
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
     root_uuid=$(lsblk -no PARTUUID "$dev")
-    esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
+    esp=$(own_part hitch-esp "$disk" "$dev")
     [[ -n $esp ]] && esp_uuid=$(lsblk -no PARTUUID "$esp")
-    rec=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-recovery" { print $1; exit }')
+    rec=$(own_part hitch-recovery "$disk" "$dev")
     [[ -n $rec ]] && rec_uuid=$(lsblk -no PARTUUID "$rec")
     if rewrite_fstab "$fstab" "$root_uuid" "$esp_uuid" "$rec_uuid"; then
         log "fstab now uses this drive's PARTUUIDs"
@@ -335,7 +354,7 @@ mount_own_esp() {
     src=$(root_source) || return 0
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
-    esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
+    esp=$(own_part hitch-esp "$disk" "$dev")
     [[ -n $esp ]] || return 0
     if cur=$(findmnt -no SOURCE /boot/efi 2>/dev/null); then
         [[ $(readlink -f "$cur") == "$(readlink -f "$esp")" ]] && return 0
@@ -368,7 +387,7 @@ register_boot_entry() {
     src=$(root_source) || return 0
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
-    esp=$(lsblk -lnpo NAME,PARTLABEL "$disk" | awk '$2 == "hitch-esp" { print $1; exit }')
+    esp=$(own_part hitch-esp "$disk" "$dev")
     [[ -n $esp ]] || return 0
     part=$(lsblk -no PARTN "$esp" 2>/dev/null | head -n1)
     [[ $part =~ ^[0-9]+$ ]] || part=1

@@ -45,6 +45,7 @@ if [[ $account == ask-screen ]]; then
     screen=yes
 fi
 twin=${HITCH_TWIN:-no}
+host=${HITCH_HOSTNAME:-hitch-ci}
 guest_bin=
 # BUILDER=vm-offline: as vm, but the VM's tools come from a local repository fetched by the app's
 # own code (its live test, `cargo test -p hitch-gui alpine_tools`), and the VM has no network.
@@ -205,6 +206,16 @@ fi
 grep -E " \*?$iso\$" SUMS | sha256sum -c -
 fi
 
+# Whose first start can make the first account itself (catalog: setup_creates_account).
+system_setup=no
+[[ $distro == ubuntu && $flavour == desktop ]] && system_setup=yes
+
+# HITCH_STAGE=image stops once os.img is ready (built, personalised, probe added);
+# HITCH_STAGE=boot skips building and boots HITCH_DISK, a drive made from such images
+# (ci/multiboot-test.sh: several systems on one drive).
+stage=${HITCH_STAGE:-all}
+if [[ $stage != boot ]]; then
+
 # --- 2. Build ----------------------------------------------------------------------------
 direct=${HITCH_DIRECT:-no}
 build_out="os.img"
@@ -331,15 +342,12 @@ if [[ $twin == yes ]]; then
     "$helper_bin" personalize --image-file twin.img --firstboot twin.conf > twin-personalize.log
 fi
 hash=$(openssl passwd -6 'hitch-ci-password')
-# Whose first start can make the first account itself (catalog: setup_creates_account).
-system_setup=no
-[[ $distro == ubuntu && $flavour == desktop ]] && system_setup=yes
 if [[ $account == ask && $system_setup == yes ]]; then
-    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" > firstboot.conf
+    printf '%s\n' "hostname=$host" "timezone=Asia/Dhaka" > firstboot.conf
 elif [[ $account == ask ]]; then
-    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" "account=ask" > firstboot.conf
+    printf '%s\n' "hostname=$host" "timezone=Asia/Dhaka" "account=ask" > firstboot.conf
 else
-    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" "username=ci" "password_hash=$hash" "admin=yes" \
+    printf '%s\n' "hostname=$host" "timezone=Asia/Dhaka" "username=ci" "password_hash=$hash" "admin=yes" \
         "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
 fi
 if [[ ${HITCH_THIS_PC:-no} == yes ]]; then
@@ -446,6 +454,11 @@ if [[ $twin == yes ]]; then
     done
 fi
 
+if [[ $stage == image ]]; then
+    say "os.img is ready"
+    exit 0
+fi
+
 # The drive is bigger than the image: the backup GPT is no longer at the end.
 truncate -s +2G os.img
 
@@ -462,6 +475,11 @@ if [[ $vdisk != no ]]; then
     qemu-img info "os.$vdisk"
     stick_file=os.$vdisk
     stick_format=$vdisk
+fi
+
+else
+    stick_file=$(realpath "${HITCH_DISK:?HITCH_STAGE=boot needs HITCH_DISK}")
+    stick_format=raw
 fi
 
 # --- 4. Boot from the removable path, as a USB stick, Secure Boot on --------------------
@@ -618,7 +636,7 @@ expect() {
     if grep -qE "$1" serial.log; then echo "ok:   $2"; else echo "FAIL: $2"; fail=1; fi
 }
 expect "hitch-firstboot: Secure Boot is $secure_boot" "Secure Boot was $secure_boot"
-expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
+expect "hitch-firstboot: setting hostname to $host" "hostname from firstboot.conf"
 if [[ $twin == yes ]]; then
     if grep -q 'setting hostname to hitch-twin' serial.log; then
         echo "FAIL: the stick started the other drive's system"; fail=1
