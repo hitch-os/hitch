@@ -575,6 +575,14 @@ type_keys() {
         case $c in
             -) keys+=("sendkey minus") ;;
             ' ') keys+=("sendkey spc") ;;
+            '(') keys+=("sendkey shift-9") ;;
+            ')') keys+=("sendkey shift-0") ;;
+            '$') keys+=("sendkey shift-4") ;;
+            /) keys+=("sendkey slash") ;;
+            ,) keys+=("sendkey comma") ;;
+            .) keys+=("sendkey dot") ;;
+            =) keys+=("sendkey equal") ;;
+            [A-Z]) keys+=("sendkey shift-${c,,}") ;;
             *) keys+=("sendkey $c") ;;
         esac
     done
@@ -625,6 +633,16 @@ elif [[ $result == finished && $account == ask ]]; then
         kill -0 "$qemu" 2>/dev/null || break
         sleep 3
     done
+fi
+[[ $result == failed ]] && sleep 5
+# Stopped at GRUB's prompt: ask it what it sees, for the log.
+if [[ $result != finished ]] && kill -0 "$qemu" 2>/dev/null && grep -q 'grub>' serial.log; then
+    for cmd in 'set pager=0' 'echo cmdpath=$cmdpath prefix=$prefix root=$root' 'ls' \
+        'ls ($root)/' 'ls ($root)/EFI/' 'ls ($root)/EFI/BOOT/' 'ls ($root)/EFI/ubuntu/'; do
+        type_keys "$cmd"
+        monitor "sendkey ret"
+    done
+    sleep 3
 fi
 if [[ $result != finished ]] && kill -0 "$qemu" 2>/dev/null; then
     monitor "screendump fail.png -f png"

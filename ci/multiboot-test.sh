@@ -6,7 +6,7 @@
 #
 # Each system is built and personalised as for a drive of its own (ci/boot-test.sh with
 # HITCH_STAGE=image, hostname hitch-sN). Then one drive is put together:
-#   1      hitch-menu: a small EFI partition with the boot menu. Its shim and GRUB are the
+#   1      hitch-menu: a small EFI partition (FAT32, as the systems' own) with the boot menu. Its shim and GRUB are the
 #          signed ones of the first system that boots with Secure Boot; its grub.cfg starts
 #          each system's own loader (chainloader, so each system's signature is checked).
 #   2...   each system's partitions as in its image (same GUIDs, labels and contents). Their
@@ -34,7 +34,7 @@ say() { printf '\n== %s\n' "$*"; }
 
 ESP_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 DATA_TYPE=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
-MENU_MIB=64
+MENU_MIB=128
 SLACK_MIB=2048
 
 # --- 1. Each system, as for its own drive --------------------------------------------------
@@ -130,7 +130,7 @@ detach() {
 trap detach EXIT
 mkdir -p menu src
 attach
-sudo mkfs.vfat -n HITCH-MENU "${loop}p1" >/dev/null
+sudo mkfs.vfat -F 32 -n HITCH-MENU "${loop}p1" >/dev/null
 sudo mount "${loop}p1" menu
 sudo mount -o ro "${loop}p${esp_num[src]}" src
 # Only the loader files: never the system's hitch/firstboot.conf (it holds a password hash).
