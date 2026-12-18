@@ -6,9 +6,10 @@
 #
 # Each system is built and personalised as for a drive of its own (ci/boot-test.sh with
 # HITCH_STAGE=image, hostname hitch-sN). Then one drive is put together:
-#   1      hitch-menu: a small EFI partition (FAT32, as the systems' own) with the boot menu. Its shim and GRUB are the
-#          signed ones of the first system that boots with Secure Boot; its grub.cfg starts
-#          each system's own loader (chainloader, so each system's signature is checked).
+#   1      hitch-menu: the boot menu, an EFI partition copied from the first system that
+#          boots with Secure Boot (its signed shim + GRUB, the filesystem as Hitch's builder
+#          makes it), without that system's hitch/ folder; its grub.cfg starts each system's
+#          own loader (chainloader, so each system's signature is checked).
 #   2...   each system's partitions as in its image (same GUIDs, labels and contents). Their
 #          EFI partitions become basic data partitions, so the firmware starts only the menu.
 #   then 2 GiB free, for the last system's root to grow into.
@@ -16,7 +17,7 @@
 # first start (ci/boot-test.sh with HITCH_STAGE=boot): hostname, fstab pinned to its own
 # partitions, account.
 #
-# Needs what ci/boot-test.sh needs, plus sfdisk (util-linux) and mkfs.vfat.
+# Needs what ci/boot-test.sh needs, plus sfdisk (util-linux).
 
 set -euo pipefail
 
@@ -34,7 +35,6 @@ say() { printf '\n== %s\n' "$*"; }
 
 ESP_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 DATA_TYPE=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7
-MENU_MIB=128
 SLACK_MIB=2048
 
 # --- 1. Each system, as for its own drive --------------------------------------------------
@@ -54,7 +54,21 @@ parts() { # start size type uuid name, one partition per line (sectors of 512 by
 }
 align() { echo $((($1 + 2047) / 2048 * 2048)); }
 
-total=$((2048 + MENU_MIB * 2048))
+# The menu's loader: the signed shim + GRUB of the first system that boots with Secure Boot.
+src=""
+for ((i = 1; i <= n; i++)); do
+    if ! grep -qE 'no signed bootloader|Secure Boot off' "s$i/build.log"; then
+        src=$i
+        break
+    fi
+done
+[[ -n $src ]] || src=1
+
+# Its EFI partition (the first with the ESP type), as start and size in its image.
+read -r menu_src_start menu_size < <(parts "s$src/os.img" |
+    awk -F'\t' -v t="$ESP_TYPE" 'toupper($3) == t { print $1, $2; exit }')
+
+total=$(align $((2048 + menu_size)))
 for ((i = 1; i <= n; i++)); do
     while IFS=$'\t' read -r _ size _ _ _; do
         total=$(align $((total + size)))
@@ -64,9 +78,12 @@ total=$((total + SLACK_MIB * 2048 + 2048))
 rm -f drive.img
 truncate -s $((total * 512)) drive.img
 sgdisk --clear drive.img >/dev/null
-sgdisk -n "1:2048:+${MENU_MIB}M" -t 1:ef00 -c 1:hitch-menu drive.img >/dev/null
+sgdisk -n "1:2048:$((2048 + menu_size - 1))" -t 1:ef00 -c 1:hitch-menu drive.img >/dev/null
+dd if="s$src/os.img" of=drive.img bs=4M status=none conv=notrunc,sparse \
+    iflag=skip_bytes,count_bytes oflag=seek_bytes \
+    skip=$((menu_src_start * 512)) seek=$((2048 * 512)) count=$((menu_size * 512))
 
-next=$((2048 + MENU_MIB * 2048))
+next=$(align $((2048 + menu_size)))
 num=2
 esp_num=()
 for ((i = 1; i <= n; i++)); do
@@ -89,16 +106,6 @@ for ((i = 1; i <= n; i++)); do
 done
 sgdisk -p drive.img
 
-# The menu's loader: the signed shim + GRUB of the first system that boots with Secure Boot.
-src=""
-for ((i = 1; i <= n; i++)); do
-    if ! grep -qE 'no signed bootloader|Secure Boot off' "s$i/build.log"; then
-        src=$i
-        break
-    fi
-done
-[[ -n $src ]] || src=1
-
 menu_cfg() { # $1: the entry started by default (0 = first system)
     echo "# Written by Hitch: this drive's boot menu. Each entry starts that system's own loader."
     echo "serial --unit=0 --speed=115200"
@@ -107,6 +114,7 @@ menu_cfg() { # $1: the entry started by default (0 = first system)
     echo "set timeout=5"
     echo "set default=$1"
     echo "regexp --set=1:hitch_disk '^\\(([^,)]+)' \"\$cmdpath\""
+    echo "if [ -z \"\$hitch_disk\" ]; then regexp --set=1:hitch_disk '^\\(?([^,)]+)' \"\$root\"; fi"
     echo "echo \"hitch-menu: started from \$cmdpath, disk \$hitch_disk\""
     for ((i = 1; i <= n; i++)); do
         echo "menuentry 'System $i: ${specs[i - 1]}' {"
@@ -130,12 +138,13 @@ detach() {
 trap detach EXIT
 mkdir -p menu src
 attach
-sudo mkfs.vfat -F 32 -n HITCH-MENU "${loop}p1" >/dev/null
 sudo mount "${loop}p1" menu
-sudo mount -o ro "${loop}p${esp_num[src]}" src
-# Only the loader files: never the system's hitch/firstboot.conf (it holds a password hash).
-sudo cp -r src/EFI menu/
-sudo umount src
+# Not the system's own hitch/ folder: its firstboot.conf holds a password hash (zeroed first,
+# so the bytes don't stay behind in the menu partition).
+if [[ -d menu/hitch ]]; then
+    sudo find menu/hitch -type f -exec shred -n 0 -z {} +
+    sudo rm -rf menu/hitch
+fi
 # Shim's fallback would add boot entries to the PC's firmware: not on a menu.
 sudo find menu/EFI -iname 'fb*.efi' -delete
 sudo find menu/EFI -iname '*.csv' -delete
