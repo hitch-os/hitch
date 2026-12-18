@@ -80,117 +80,127 @@ newest_dir() {
 }
 
 # --- 1. The official ISO, checked against the distro's published checksums --------------
-case $distro in
-    ubuntu)
-        release=${release:-24.04} flavour=${flavour:-live-server}
-        base="https://releases.ubuntu.com/$release"
-        curl -fsSL "$base/SHA256SUMS" -o SUMS
-        iso=$(grep -oE "ubuntu-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
-        ;;
-    kubuntu | xubuntu | lubuntu | ubuntu-mate | ubuntu-budgie | ubuntustudio | ubuntu-unity | \
-        ubuntucinnamon | edubuntu | ubuntukylin)
-        # Ubuntu's official flavours: same ISO layout, on cdimage.ubuntu.com.
-        default=26.04
-        [[ $distro == ubuntu-mate ]] && default=24.04 # MATE has no 26.04
-        release=${release:-$default} flavour=${flavour:-desktop}
-        base="https://cdimage.ubuntu.com/$distro/releases/$release/release"
-        curl -fsSL "$base/SHA256SUMS" -o SUMS
-        # (|| true: no match must reach the "no ISO listed" message, not stop set -e here.)
-        iso=$(grep -oE "$distro-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1 || true)
-        # Ubuntu Studio 24.04 named its desktop ISO "dvd".
-        [[ -z $iso && $flavour == desktop ]] &&
-            iso=$(grep -oE "$distro-$release(\.[0-9]+)?-dvd-amd64\.iso" SUMS | sort -V | tail -n1 || true)
-        ;;
-    mint)
-        root=https://mirrors.kernel.org/linuxmint/stable
-        release=${release:-$(newest_dir "$root/")} flavour=${flavour:-cinnamon}
-        base="$root/$release"
-        curl -fsSL "$base/sha256sum.txt" -o SUMS
-        iso=$(grep -oE "linuxmint-$release-$flavour-64bit\.iso" SUMS | head -n1)
-        ;;
-    zorin)
-        root=https://mirrors.edge.kernel.org/zorinos-isos
-        release=${release:-$(newest_dir "$root/")} flavour=${flavour:-Core}
-        base="$root/$release"
-        curl -fsSL "$base/SHA256SUMS.txt" -o SUMS
-        iso=$(grep -oE "Zorin-OS-$release(\.[0-9]+)*-$flavour-64-bit(-r[0-9]+)?\.iso" SUMS |
-            sort -V | tail -n1)
-        ;;
-    pop)
-        release=${release:-24.04} flavour=${flavour:-generic}
-        curl -fsSL "https://api.pop-os.org/builds/$release/$flavour" -o build.json
-        url=$(jq -r .url build.json)
-        iso=${url##*/} base=${url%/*}
-        printf '%s  %s\n' "$(jq -r .sha_sum build.json)" "$iso" > SUMS
-        ;;
-    debian)
-        release=${release:-current} flavour=${flavour:-gnome}
-        base="https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid"
-        curl -fsSL "$base/SHA256SUMS" -o SUMS
-        iso=$(grep -oE "debian-live-[0-9.]+-amd64-$flavour\.iso" SUMS | sort -V | tail -n1)
-        ;;
-    lmde)
-        release=${release:-7} flavour=${flavour:-cinnamon}
-        base="https://mirrors.kernel.org/linuxmint/debian"
-        curl -fsSL "$base/sha256sum.txt" -o SUMS
-        iso=$(grep -oE "lmde-$release-$flavour-64bit\.iso" SUMS | sort -V | tail -n1)
-        ;;
-    kali)
-        release=${release:-current} flavour=${flavour:-live}
-        base="https://cdimage.kali.org/current"
-        curl -fsSL "$base/SHA256SUMS" -o SUMS
-        iso=$(grep -oE "kali-linux-[0-9.a-z]+-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
-        torrent="$base/$iso.torrent"
-        ;;
-    fedora)
-        release=${release:-45} flavour=${flavour:-Workstation}
-        # Support Workstation, KDE, Spins (Xfce, Cinnamon, COSMIC, ...), and all Labs.
-        case $flavour in
-            Workstation) dir="fedora/linux/releases/$release/Workstation/x86_64/iso"; prefix="Fedora-Workstation-Live-$release-" ;;
-            KDE)         dir="fedora/linux/releases/$release/KDE/x86_64/iso"; prefix="Fedora-KDE-Desktop-Live-$release-" ;;
-            Security | Design_suite | Games | Jam_KDE | Scientific_KDE | Astronomy_KDE | Python-Classroom | Robotics)
-                         dir="alt/releases/$release/Labs/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
-            *)           dir="fedora/linux/releases/$release/Spins/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
-        esac
-        # Fedora's AWS CloudFront mirror is fast and reliable on GitHub Actions runners.
-        base="https://d2lzkl7pfhq30w.cloudfront.net/pub/$dir"
-        sums_file=$(curl -fsSL "$base/" | grep -oE 'Fedora-[A-Za-z0-9._-]+-CHECKSUM' | head -n1)
-        curl -fsSL "$base/$sums_file" -o SUMS
-        iso=$(grep -oE "${prefix}[0-9.]+\.x86_64\.iso" SUMS | sort -V | tail -n1)
-        # Convert BSD-style `SHA256 (file) = hash` to GNU `hash  file` for sha256sum -c.
-        awk -F'[()= ]+' '/^SHA256 \(/ { print $3 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
-        ;;
-    opensuse)
-        flavour=${flavour:-KDE}
-        case "$flavour" in
-            leap-kde|Leap-KDE)
-                base="https://download.opensuse.org/distribution/leap/16.0/appliances"
-                curl -fsSL "$base/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256" -o SUMS
-                iso=$(awk '{ print $2; exit }' SUMS)
-                ;;
-            leap-gnome|Leap-GNOME)
-                base="https://download.opensuse.org/distribution/leap/16.0/appliances"
-                curl -fsSL "$base/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256" -o SUMS
-                iso=$(awk '{ print $2; exit }' SUMS)
-                ;;
-            *)
-                base="https://download.opensuse.org/tumbleweed/iso"
-                curl -fsSL "$base/openSUSE-Tumbleweed-${flavour}-Live-x86_64-Current.iso.sha256" -o SUMS
-                iso=$(awk '{ print $2; exit }' SUMS)
-                ;;
-        esac
-        ;;
-    arch|cachyos)
-        flavour=${flavour:-kde}
-        base="https://geo.mirror.pkgbuild.com/iso/latest"
-        curl -fsSL "$base/sha256sums.txt" -o SUMS
-        iso="archlinux-bootstrap-x86_64.tar.zst"
-        ;;
-    fedora-atomic|bazzite|nixos)
-        iso=""
-        ;;
-    *) echo "unknown distro $distro"; exit 2 ;;
-esac
+# Sets release/flavour defaults, then finds the ISO and its checksum list (network).
+pick_iso() {
+    case $distro in
+        ubuntu)
+            release=${release:-24.04} flavour=${flavour:-live-server}
+            base="https://releases.ubuntu.com/$release"
+            curl -fsSL "$base/SHA256SUMS" -o SUMS
+            iso=$(grep -oE "ubuntu-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+            ;;
+        kubuntu | xubuntu | lubuntu | ubuntu-mate | ubuntu-budgie | ubuntustudio | ubuntu-unity | \
+            ubuntucinnamon | edubuntu | ubuntukylin)
+            # Ubuntu's official flavours: same ISO layout, on cdimage.ubuntu.com.
+            default=26.04
+            [[ $distro == ubuntu-mate ]] && default=24.04 # MATE has no 26.04
+            release=${release:-$default} flavour=${flavour:-desktop}
+            base="https://cdimage.ubuntu.com/$distro/releases/$release/release"
+            curl -fsSL "$base/SHA256SUMS" -o SUMS
+            # (|| true: no match must reach the "no ISO listed" message, not stop set -e here.)
+            iso=$(grep -oE "$distro-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1 || true)
+            # Ubuntu Studio 24.04 named its desktop ISO "dvd".
+            [[ -z $iso && $flavour == desktop ]] &&
+                iso=$(grep -oE "$distro-$release(\.[0-9]+)?-dvd-amd64\.iso" SUMS | sort -V | tail -n1 || true)
+            ;;
+        mint)
+            root=https://mirrors.kernel.org/linuxmint/stable
+            release=${release:-$(newest_dir "$root/")} flavour=${flavour:-cinnamon}
+            base="$root/$release"
+            curl -fsSL "$base/sha256sum.txt" -o SUMS
+            iso=$(grep -oE "linuxmint-$release-$flavour-64bit\.iso" SUMS | head -n1)
+            ;;
+        zorin)
+            root=https://mirrors.edge.kernel.org/zorinos-isos
+            release=${release:-$(newest_dir "$root/")} flavour=${flavour:-Core}
+            base="$root/$release"
+            curl -fsSL "$base/SHA256SUMS.txt" -o SUMS
+            iso=$(grep -oE "Zorin-OS-$release(\.[0-9]+)*-$flavour-64-bit(-r[0-9]+)?\.iso" SUMS |
+                sort -V | tail -n1)
+            ;;
+        pop)
+            release=${release:-24.04} flavour=${flavour:-generic}
+            curl -fsSL "https://api.pop-os.org/builds/$release/$flavour" -o build.json
+            url=$(jq -r .url build.json)
+            iso=${url##*/} base=${url%/*}
+            printf '%s  %s\n' "$(jq -r .sha_sum build.json)" "$iso" > SUMS
+            ;;
+        debian)
+            release=${release:-current} flavour=${flavour:-gnome}
+            base="https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid"
+            curl -fsSL "$base/SHA256SUMS" -o SUMS
+            iso=$(grep -oE "debian-live-[0-9.]+-amd64-$flavour\.iso" SUMS | sort -V | tail -n1)
+            ;;
+        lmde)
+            release=${release:-7} flavour=${flavour:-cinnamon}
+            base="https://mirrors.kernel.org/linuxmint/debian"
+            curl -fsSL "$base/sha256sum.txt" -o SUMS
+            iso=$(grep -oE "lmde-$release-$flavour-64bit\.iso" SUMS | sort -V | tail -n1)
+            ;;
+        kali)
+            release=${release:-current} flavour=${flavour:-live}
+            base="https://cdimage.kali.org/current"
+            curl -fsSL "$base/SHA256SUMS" -o SUMS
+            iso=$(grep -oE "kali-linux-[0-9.a-z]+-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+            torrent="$base/$iso.torrent"
+            ;;
+        fedora)
+            release=${release:-45} flavour=${flavour:-Workstation}
+            # Support Workstation, KDE, Spins (Xfce, Cinnamon, COSMIC, ...), and all Labs.
+            case $flavour in
+                Workstation) dir="fedora/linux/releases/$release/Workstation/x86_64/iso"; prefix="Fedora-Workstation-Live-$release-" ;;
+                KDE)         dir="fedora/linux/releases/$release/KDE/x86_64/iso"; prefix="Fedora-KDE-Desktop-Live-$release-" ;;
+                Security | Design_suite | Games | Jam_KDE | Scientific_KDE | Astronomy_KDE | Python-Classroom | Robotics)
+                             dir="alt/releases/$release/Labs/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
+                *)           dir="fedora/linux/releases/$release/Spins/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
+            esac
+            # Fedora's AWS CloudFront mirror is fast and reliable on GitHub Actions runners.
+            base="https://d2lzkl7pfhq30w.cloudfront.net/pub/$dir"
+            sums_file=$(curl -fsSL "$base/" | grep -oE 'Fedora-[A-Za-z0-9._-]+-CHECKSUM' | head -n1)
+            curl -fsSL "$base/$sums_file" -o SUMS
+            iso=$(grep -oE "${prefix}[0-9.]+\.x86_64\.iso" SUMS | sort -V | tail -n1)
+            # Convert BSD-style `SHA256 (file) = hash` to GNU `hash  file` for sha256sum -c.
+            awk -F'[()= ]+' '/^SHA256 \(/ { print $3 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
+            ;;
+        opensuse)
+            flavour=${flavour:-KDE}
+            case "$flavour" in
+                leap-kde|Leap-KDE)
+                    base="https://download.opensuse.org/distribution/leap/16.0/appliances"
+                    curl -fsSL "$base/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256" -o SUMS
+                    iso=$(awk '{ print $2; exit }' SUMS)
+                    ;;
+                leap-gnome|Leap-GNOME)
+                    base="https://download.opensuse.org/distribution/leap/16.0/appliances"
+                    curl -fsSL "$base/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256" -o SUMS
+                    iso=$(awk '{ print $2; exit }' SUMS)
+                    ;;
+                *)
+                    base="https://download.opensuse.org/tumbleweed/iso"
+                    curl -fsSL "$base/openSUSE-Tumbleweed-${flavour}-Live-x86_64-Current.iso.sha256" -o SUMS
+                    iso=$(awk '{ print $2; exit }' SUMS)
+                    ;;
+            esac
+            ;;
+        arch|cachyos)
+            flavour=${flavour:-kde}
+            base="https://geo.mirror.pkgbuild.com/iso/latest"
+            curl -fsSL "$base/sha256sums.txt" -o SUMS
+            iso="archlinux-bootstrap-x86_64.tar.zst"
+            ;;
+        fedora-atomic|bazzite|nixos)
+            iso=""
+            ;;
+        *) echo "unknown distro $distro"; exit 2 ;;
+    esac
+}
+# The boot stage boots a drive built earlier: only the defaults matter, so a flaky network
+# (the lab's) must not stop it. (|| disables set -e inside the function.)
+if [[ $stage == boot ]]; then
+    pick_iso >/dev/null 2>&1 || true
+else
+    pick_iso
+fi
 if [[ $stage != boot && $distro != fedora-atomic && $distro != bazzite && $distro != nixos ]]; then
 say "Fetching $distro $release $flavour"
 [[ -n $iso ]] || { echo "no $flavour ISO listed for $distro $release"; exit 1; }

@@ -14,6 +14,11 @@
 #             space, the menu goes into the existing EFI partition. Afterwards the Data
 #             partition must be byte-for-byte unchanged. The menu needs Fedora's signed loader
 #             (it reads its menu from its own folder): name a Fedora system.
+#   windows   a Windows To Go drive made by Hitch (MB_WINDOWS_IMG: its os.img from
+#             `hitch-build windows`) on a larger drive; every system is added in the free space,
+#             the menu goes into Windows' EFI partition. The Windows partition must stay
+#             byte-for-byte unchanged while the Linux systems start, then Windows is started
+#             from the menu and must change it (it ran); a screenshot is kept (windows.ppm).
 #   solo      no menu: the first system's own drive (for comparison)
 # The drive is then booted once per system, picking it in the menu, and each must run its own
 # first start (ci/boot-test.sh with HITCH_STAGE=boot): hostname, fstab pinned to its own
@@ -207,6 +212,78 @@ existing)
         echo "ok:   layout existing: the files already on the drive are unchanged" | tee -a results.txt
     else
         echo "FAIL: layout existing: the files already on the drive changed" | tee -a results.txt
+        fail=1
+    fi
+    detach
+    ;;
+windows)
+    say "Layout windows: systems added next to Windows To Go"
+    [[ -f ${MB_WINDOWS_IMG:-} ]] || { echo "MB_WINDOWS_IMG: a Windows To Go os.img" >&2; exit 2; }
+    rm -f drive.img
+    cp --sparse=always "$MB_WINDOWS_IMG" drive.img
+    truncate -s +$((($(image_sectors s*/os.img) + SLACK_MIB * 2048 + 4096) * 512)) drive.img
+    sgdisk -e drive.img >/dev/null # the backup table to the drive's new end
+    win_num=$(parts drive.img | awk -F'\t' '$5 == "hitch-win" {print NR}')
+    [[ -n $win_num ]] || { echo "no hitch-win partition in $MB_WINDOWS_IMG" >&2; exit 2; }
+    attach
+    sudo sha256sum "${loop}p$win_num" | cut -d' ' -f1 >win-raw.sha256
+    detach
+    sgdisk -p drive.img
+    helper_add $(seq 1 "$n")
+    sgdisk -p drive.img
+    for ((i = 1; i <= n; i++)); do
+        set_default "$(entry_of "$i")"
+        boot_system windows "$i"
+    done
+    attach
+    if [[ $(sudo sha256sum "${loop}p$win_num" | cut -d' ' -f1) == "$(cat win-raw.sha256)" ]]; then
+        echo "ok:   layout windows: the Windows partition is unchanged" | tee -a results.txt
+    else
+        echo "FAIL: layout windows: the Windows partition changed" | tee -a results.txt
+        fail=1
+    fi
+    detach
+    # Windows: the entry that is no system's name.
+    k=0 win_entry=""
+    while IFS= read -r name; do
+        printf '%s\n' "${specs[@]}" | grep -qxF -- "$name" || win_entry=$k
+        k=$((k + 1))
+    done <menu.txt
+    set_default "$win_entry"
+    say "Layout windows: starting Windows (entry $win_entry) for ${MB_WINDOWS_SECS:-240} s"
+    ovmf=${OVMF_DIR:-/usr/share/OVMF}
+    cp "$ovmf/OVMF_VARS_4M.ms.fd" win-vars.fd
+    rm -f win-serial.log win-monitor.sock windows.ppm
+    qemu-system-x86_64 \
+        -machine q35,smm=on -accel kvm -cpu host -m "${BOOT_MEM:-3072}" -smp 2 \
+        -global driver=cfi.pflash01,property=secure,value=on \
+        -drive if=pflash,format=raw,unit=0,readonly=on,file="$ovmf/OVMF_CODE_4M.secboot.fd" \
+        -drive if=pflash,format=raw,unit=1,file=win-vars.fd \
+        -device qemu-xhci \
+        -drive if=none,id=stick,format=raw,file=drive.img \
+        -device usb-storage,drive=stick,removable=on,bootindex=0 \
+        -vga std -display none -monitor unix:win-monitor.sock,server,nowait \
+        -serial file:win-serial.log &
+    qemu=$!
+    sleep "${MB_WINDOWS_SECS:-240}"
+    python3 - <<'PY' || true
+import socket, time
+s = socket.socket(socket.AF_UNIX)
+s.connect("win-monitor.sock")
+s.sendall(b"screendump windows.ppm\n")
+time.sleep(2)
+s.close()
+PY
+    sleep 2
+    kill "$qemu" 2>/dev/null || true
+    wait "$qemu" 2>/dev/null || true
+    grep -a 'hitch-menu: starting' win-serial.log || true
+    attach
+    if grep -aq 'hitch-menu: starting' win-serial.log &&
+        [[ $(sudo sha256sum "${loop}p$win_num" | cut -d' ' -f1) != "$(cat win-raw.sha256)" ]]; then
+        echo "ok:   layout windows: Windows started from the menu (it wrote to its partition)" | tee -a results.txt
+    else
+        echo "FAIL: layout windows: Windows did not start from the menu" | tee -a results.txt
         fail=1
     fi
     detach
