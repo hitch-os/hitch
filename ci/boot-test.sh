@@ -57,6 +57,8 @@ release=${4:-}
 flavour=${5:-}
 work=${WORK:-$PWD/boot-test}
 timeout_s=${BOOT_TIMEOUT:-900}
+# OVMF_DIR: where the UEFI firmware files are (default: Ubuntu's ovmf package); BOOT_MEM: MiB.
+ovmf=${OVMF_DIR:-/usr/share/OVMF}
 
 mkdir -p "$work"
 cd "$work"
@@ -486,12 +488,12 @@ fi
 # (Systems without a signed bootloader, like Pop!_OS, boot with Secure Boot off.)
 if grep -qE 'no signed bootloader|Secure Boot off' build.log; then
     secure_boot=off
-    code=/usr/share/OVMF/OVMF_CODE_4M.fd
-    cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+    code=$ovmf/OVMF_CODE_4M.fd
+    cp "$ovmf/OVMF_VARS_4M.fd" vars.fd
 else
     secure_boot=on
-    code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
-    cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
+    code=$ovmf/OVMF_CODE_4M.secboot.fd
+    cp "$ovmf/OVMF_VARS_4M.ms.fd" vars.fd
 fi
 say "Booting"
 : > serial.log
@@ -502,7 +504,7 @@ if [[ $twin == yes ]]; then
     twin_args=(-drive 'if=none,id=twin,format=raw,file=twin.img' -device 'virtio-blk-pci,drive=twin')
 fi
 qemu-system-x86_64 \
-    -machine q35,smm=on -accel kvm -cpu host -m 3072 -smp 2 \
+    -machine q35,smm=on -accel kvm -cpu host -m "${BOOT_MEM:-3072}" -smp 2 \
     -global driver=cfi.pflash01,property=secure,value=on \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$code" \
     -drive if=pflash,format=raw,unit=1,file=vars.fd \
