@@ -47,7 +47,7 @@ for ((i = 1; i <= n; i++)); do
 done
 
 # --- 2. One drive ----------------------------------------------------------------------------
-say "Putting the drive together"
+rm -f results.txt
 parts() { # start size type uuid name, one partition per line (sectors of 512 bytes)
     sfdisk --json "$1" | jq -r '.partitiontable.partitions[] |
         [.start, .size, .type, .uuid, (.name // "-")] | @tsv'
@@ -68,8 +68,17 @@ done
 read -r menu_src_start menu_size < <(parts "s$src/os.img" |
     awk -F'\t' -v t="$ESP_TYPE" 'toupper($3) == t { print $1, $2; exit }')
 
+# MB_LAYOUTS: the drive layouts to try, each built afresh from the system images and booted:
+#   data  each system's EFI partition gets the basic data type (the firmware starts only the menu)
+#   esp   each system's EFI partition keeps the EFI type
+#   one   as data, with only the first system
+layouts=${MB_LAYOUTS:-data esp one}
+
+build_drive() { # $1: layout
+local layout=$1 m=$n
+[[ $layout == one ]] && m=1
 total=$(align $((2048 + menu_size)))
-for ((i = 1; i <= n; i++)); do
+for ((i = 1; i <= m; i++)); do
     while IFS=$'\t' read -r _ size _ _ _; do
         total=$(align $((total + size)))
     done < <(parts "s$i/os.img")
@@ -86,11 +95,11 @@ dd if="s$src/os.img" of=drive.img bs=4M status=none conv=notrunc,sparse \
 next=$(align $((2048 + menu_size)))
 num=2
 esp_num=()
-for ((i = 1; i <= n; i++)); do
+for ((i = 1; i <= m; i++)); do
     while IFS=$'\t' read -r start size type uuid name; do
         if [[ ${type^^} == "$ESP_TYPE" ]]; then
             [[ -z ${esp_num[i]:-} ]] && esp_num[i]=$num
-            type=$DATA_TYPE
+            [[ $layout != esp ]] && type=$DATA_TYPE
         fi
         args=(-n "$num:$next:$((next + size - 1))" -t "$num:$type" -u "$num:$uuid")
         [[ $name != - ]] && args+=(-c "$num:$name")
@@ -105,6 +114,8 @@ for ((i = 1; i <= n; i++)); do
     [[ -n ${esp_num[i]:-} ]] || { echo "system $i has no EFI partition" >&2; exit 1; }
 done
 sgdisk -p drive.img
+drive_systems=$m
+}
 
 menu_cfg() { # $1: the entry started by default (0 = first system)
     echo "# Written by Hitch: this drive's boot menu. Each entry starts that system's own loader."
@@ -116,7 +127,7 @@ menu_cfg() { # $1: the entry started by default (0 = first system)
     echo "regexp --set=1:hitch_disk '^\\(([^,)]+)' \"\$cmdpath\""
     echo "if [ -z \"\$hitch_disk\" ]; then regexp --set=1:hitch_disk '^\\(?([^,)]+)' \"\$root\"; fi"
     echo "echo \"hitch-menu: started from \$cmdpath, disk \$hitch_disk\""
-    for ((i = 1; i <= n; i++)); do
+    for ((i = 1; i <= drive_systems; i++)); do
         echo "menuentry 'System $i: ${specs[i - 1]}' {"
         echo "    set root=(\$hitch_disk,gpt${esp_num[i]})"
         echo "    echo \"hitch-menu: starting system $i from \$root\""
@@ -137,6 +148,11 @@ detach() {
 }
 trap detach EXIT
 mkdir -p menu src
+
+fail=0
+for layout in $layouts; do
+say "Layout $layout: putting the drive together"
+build_drive "$layout"
 attach
 sudo mount "${loop}p1" menu
 # Not the system's own hitch/ folder: its firstboot.conf holds a password hash (zeroed first,
@@ -169,20 +185,24 @@ cat menu/EFI/BOOT/grub.cfg
 detach
 
 # --- 3. Boot each system from the menu --------------------------------------------------------
-fail=0
-for ((i = 1; i <= n; i++)); do
+for ((i = 1; i <= drive_systems; i++)); do
     attach
     sudo mount "${loop}p1" menu
     set_default $((i - 1))
     detach
     IFS=: read -r distro release flavour <<<"${specs[i - 1]}"
-    say "Booting system $i of $n from the menu: $distro ${release:-newest} ${flavour:-default}"
+    say "Layout $layout: booting system $i of $drive_systems from the menu: $distro ${release:-newest} ${flavour:-default}"
     if HITCH_STAGE=boot HITCH_DISK=$work/drive.img HITCH_HOSTNAME=hitch-s$i WORK=$work/s$i \
         "$here/boot-test.sh" "$build_bin" "$helper_bin" "$distro" "$release" "$flavour"; then
-        echo "ok:   system $i started from the menu and ran its first start"
+        echo "ok:   layout $layout: system $i started from the menu and ran its first start"
+        echo "ok:   layout $layout: system $i" >>results.txt
     else
-        echo "FAIL: system $i"
+        echo "FAIL: layout $layout: system $i"
+        echo "FAIL: layout $layout: system $i" >>results.txt
         fail=1
     fi
 done
+done
+say "Results"
+cat results.txt
 exit $fail
