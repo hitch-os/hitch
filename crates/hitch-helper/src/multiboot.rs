@@ -34,6 +34,8 @@ pub const MENU_NAME_PATH: &str = "hitch/menu-name";
 /// In `\EFI\BOOT\` while it holds Hitch's menu.
 const MENU_MARK: &str = "hitch-menu.txt";
 const PREVIOUS: &str = "previous-boot";
+/// In every grub.cfg Hitch writes for a menu.
+const MENU_HEADER: &str = "Written by hitch: this drive's start menu";
 
 /// The menu's signed loader.
 #[derive(Debug, Clone)]
@@ -224,14 +226,26 @@ pub fn add<D: Read + Write + Seek, R: Read + Seek>(
                 Some(esp) => installed_loader(disk, esp).or_else(|| fedora_on(disk, esp)),
                 None => None,
             };
+            // A loader that always reads one vendor folder's grub.cfg (Ubuntu's, Debian's)
+            // can be the menu where that folder is free: not another OS's.
+            let taken = match (&existing_esp, own) {
+                (Some(esp), false) => taken_folders(disk, esp)?,
+                _ => Vec::new(),
+            };
             match installed {
                 Some(l) => l,
-                None => loader_from_systems(systems, own)?,
+                None => {
+                    loader_from_systems(systems, &|v| !taken.contains(&v.to_ascii_lowercase()))?
+                }
             }
         }
     };
-    if !own && loader.fixed_folder.is_some() {
-        bail!("the menu's loader must read its menu from its own folder (Fedora's does)");
+    if let (Some(esp), false, Some(v)) = (&existing_esp, own, &loader.fixed_folder)
+        && taken_folders(disk, esp)?.contains(&v.to_ascii_lowercase())
+    {
+        bail!(
+            "the start menu's loader reads \\EFI\\{v}\\, which another system on the drive uses; Fedora's loader is needed"
+        );
     }
     if let Some(esp) = &existing_esp {
         check_room(disk, esp, 2 * loader.bytes() + (1 << 20))?;
@@ -356,7 +370,14 @@ pub fn add<D: Read + Write + Seek, R: Read + Seek>(
     if entries.is_empty() {
         bail!("no system to start was found on the drive");
     }
-    write_menu(disk, &menu_part, &render_menu(&entries, 0), &loader)?;
+    let own_menu = plan.menu.is_some() || menu_part.name == MENU_PARTITION;
+    write_menu(
+        disk,
+        &menu_part,
+        &render_menu(&entries, 0),
+        &loader,
+        own_menu,
+    )?;
     disk.flush()?;
     Ok(Added {
         menu: entries.into_iter().map(|e| e.name).collect(),
@@ -461,12 +482,7 @@ fn installed_loader<D: Read + Write + Seek>(disk: &mut D, esp: &gpt::Partition) 
     fs.root_dir()
         .open_file(&format!("EFI/BOOT/{MENU_MARK}"))
         .ok()?;
-    let fixed_folder =
-        if esp.name == MENU_PARTITION && fs.root_dir().open_file(".disk/info").is_ok() {
-            vendor_dirs(&fs).into_iter().next()
-        } else {
-            None
-        };
+    let fixed_folder = vendor_dirs(&fs).into_iter().find(|v| ours_only(&fs, v));
     Some(Loader {
         shim: read_fat_file(&fs, "EFI/hitch/shimx64.efi")?,
         grub: read_fat_file(&fs, "EFI/hitch/grubx64.efi")?,
@@ -486,11 +502,41 @@ fn fedora_on<D: Read + Write + Seek>(disk: &mut D, esp: &gpt::Partition) -> Opti
     })
 }
 
-/// Fedora's signed loader from a system that has it; else, if the menu gets a partition of
-/// its own, the first system's signed loader.
+/// True if `EFI/<v>/` holds nothing but a menu Hitch wrote (for a fixed-folder loader).
+fn ours_only<T: fatfs::ReadWriteSeek>(fs: &fatfs::FileSystem<T>, v: &str) -> bool {
+    let Ok(dir) = fs.root_dir().open_dir(&format!("EFI/{v}")) else {
+        return false;
+    };
+    let names: Vec<String> = dir
+        .iter()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name())
+        .filter(|n| n != "." && n != "..")
+        .collect();
+    names.len() == 1
+        && names[0].eq_ignore_ascii_case("grub.cfg")
+        && read_fat_file(fs, &format!("EFI/{v}/grub.cfg"))
+            .is_some_and(|b| String::from_utf8_lossy(&b).contains(MENU_HEADER))
+}
+
+/// The vendor folders on the drive's EFI partition that belong to systems (lowercase).
+fn taken_folders<D: Read + Write + Seek>(
+    disk: &mut D,
+    esp: &gpt::Partition,
+) -> Result<Vec<String>> {
+    let fs = open_fat(disk, esp)?;
+    Ok(vendor_dirs(&fs)
+        .into_iter()
+        .filter(|v| !ours_only(&fs, v))
+        .map(|v| v.to_ascii_lowercase())
+        .collect())
+}
+
+/// Fedora's signed loader from a system that has it; else the first system's signed loader
+/// whose fixed folder `folder_ok` allows.
 fn loader_from_systems<R: Read + Seek>(
     systems: &mut [NewSystem<R>],
-    own_partition: bool,
+    folder_ok: &dyn Fn(&str) -> bool,
 ) -> Result<Loader> {
     let mut fallback = None;
     for sys in systems.iter_mut() {
@@ -515,8 +561,11 @@ fn loader_from_systems<R: Read + Seek>(
                 fixed_folder: None,
             });
         }
-        if fallback.is_none() && own_partition {
+        if fallback.is_none() {
             for v in vendor_dirs(&fs) {
+                if !folder_ok(&v) {
+                    continue;
+                }
                 if let Some((shim, grub, mm)) = get(&v) {
                     fallback = Some(Loader {
                         shim,
@@ -530,7 +579,9 @@ fn loader_from_systems<R: Read + Seek>(
         }
     }
     fallback.ok_or_else(|| {
-        anyhow!("no signed loader for the start menu (Fedora's is needed on a drive that has an EFI partition)")
+        anyhow!(
+            "no signed loader for the start menu: each system's loader reads a folder another system on the drive uses (Fedora's loader is needed)"
+        )
     })
 }
 
@@ -787,7 +838,9 @@ pub fn scan_entries<D: Read + Write + Seek>(
 /// started from some drives leave it empty, then `$root` does.
 pub fn render_menu(entries: &[Entry], default: usize) -> String {
     let mut s = String::new();
-    s.push_str("# Written by hitch: this drive's start menu. Each entry starts that system's own loader.\n");
+    s.push_str(&format!(
+        "# {MENU_HEADER}. Each entry starts that system's own loader.\n"
+    ));
     s.push_str("if serial --unit=0 --speed=115200; then\n");
     s.push_str("    terminal_input console serial\n    terminal_output console serial\nfi\n");
     s.push_str("set timeout=5\n");
@@ -818,6 +871,7 @@ fn write_menu<D: Read + Write + Seek>(
     p: &gpt::Partition,
     cfg: &str,
     loader: &Loader,
+    own: bool,
 ) -> Result<()> {
     let fs = open_fat(disk, p)?;
     {
@@ -827,6 +881,8 @@ fn write_menu<D: Read + Write + Seek>(
         put(&efi.create_dir("hitch")?, "grub.cfg", cfg.as_bytes())?;
         if let Some(v) = &loader.fixed_folder {
             put(&efi.create_dir(v)?, "grub.cfg", cfg.as_bytes())?;
+        }
+        if let (Some(_), true) = (&loader.fixed_folder, own) {
             put(&root.create_dir(".disk")?, "info", b"hitch start menu\n")?;
             put(
                 &root.create_dir("boot")?.create_dir("grub")?,
@@ -1101,22 +1157,64 @@ mod tests {
         assert!(e.to_string().contains("MBR"), "{e}");
     }
 
-    #[test]
-    fn an_existing_efi_partition_needs_a_loader_that_reads_its_own_folder() {
-        let sectors = 1024 * MIB;
+    /// A drive holding `existing` (an OS), with room after it.
+    fn drive_with(existing: &str, sectors: u64) -> Cursor<Vec<u8>> {
         let mut d = Cursor::new(vec![0u8; (sectors * 512) as usize]);
-        let src = image("debian").into_inner();
+        let src = image(existing).into_inner();
         d.get_mut()[..src.len()].copy_from_slice(&src);
-        let e = add(
-            &mut d,
+        d
+    }
+
+    fn add_one(d: &mut Cursor<Vec<u8>>, sectors: u64, vendor: &str, name: &str) -> Result<Added> {
+        add(
+            d,
             sectors,
-            &mut [system("ubuntu", "U")],
+            &mut [system(vendor, name)],
             None,
             false,
             &mut |_, _| {},
         )
-        .unwrap_err();
+    }
+
+    #[test]
+    fn a_fixed_folder_loader_is_the_menu_where_its_folder_is_free() {
+        // Debian on the drive, Ubuntu added: Ubuntu's GRUB reads \EFI\ubuntu\, which is free.
+        let sectors = 1024 * MIB;
+        let mut d = drive_with("debian", sectors);
+        let a = add_one(&mut d, sectors, "ubuntu", "Ubuntu").unwrap();
+        assert_eq!(a.menu, vec!["Debian", "Ubuntu"]);
+        assert_eq!(
+            fat_file(&mut d, 1, "EFI/BOOT/BOOTX64.EFI").unwrap(),
+            "shim-ubuntu"
+        );
+        assert!(
+            fat_file(&mut d, 1, "EFI/ubuntu/grub.cfg")
+                .unwrap()
+                .contains(MENU_HEADER)
+        );
+        assert!(
+            fat_file(&mut d, 1, ".disk/info").is_none(),
+            "not on another OS's partition"
+        );
+        // Added to again: the installed loader and its folder are reused.
+        let a = add_one(&mut d, sectors, "ubuntu", "Ubuntu 2").unwrap();
+        assert_eq!(a.menu, vec!["Debian", "Ubuntu", "Ubuntu 2"]);
+        assert!(
+            fat_file(&mut d, 1, "EFI/ubuntu/grub.cfg")
+                .unwrap()
+                .contains("Ubuntu 2")
+        );
+    }
+
+    #[test]
+    fn a_fixed_folder_another_system_uses_is_refused() {
+        // Ubuntu on the drive, Ubuntu added: \EFI\ubuntu\ is the existing OS's.
+        let sectors = 1024 * MIB;
+        let mut d = drive_with("ubuntu", sectors);
+        let before = d.get_ref().clone();
+        let e = add_one(&mut d, sectors, "ubuntu", "U").unwrap_err();
         assert!(e.to_string().contains("Fedora"), "{e}");
+        assert!(*d.get_ref() == before, "nothing written");
     }
 
     #[test]
