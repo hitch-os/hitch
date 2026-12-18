@@ -4,7 +4,7 @@
 # Hitch never hosts distro images: `homepage` points to each project's own site.
 
 version = 1
-serial = 2026121801
+serial = 2026121802
 
 [[entry]]
 id = "ubuntu-desktop"
@@ -19,6 +19,7 @@ homepage = "https://ubuntu.com/download/desktop"
 
 [entry.download]
 sums = "https://releases.ubuntu.com/{version}/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/ubuntu-releases/{version}/SHA256SUMS"]
 prefix = "ubuntu-{version}"
 suffix = "-desktop-amd64.iso"
 signed_by = "ubuntu-cdimage"
@@ -43,6 +44,7 @@ homepage = "https://ubuntu.com/download/server"
 
 [entry.download]
 sums = "https://releases.ubuntu.com/{version}/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/ubuntu-releases/{version}/SHA256SUMS"]
 prefix = "ubuntu-{version}"
 suffix = "-live-server-amd64.iso"
 signed_by = "ubuntu-cdimage"
@@ -1036,6 +1038,7 @@ homepage = "https://www.debian.org/CD/live/"
 
 [entry.download]
 sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"]
 prefix = "debian-live-"
 suffix = "-amd64-gnome.iso"
 signed_by = "debian-cd"
@@ -1056,6 +1059,7 @@ homepage = "https://www.debian.org/CD/live/"
 
 [entry.download]
 sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"]
 prefix = "debian-live-"
 suffix = "-amd64-kde.iso"
 signed_by = "debian-cd"
@@ -1076,6 +1080,7 @@ homepage = "https://www.debian.org/CD/live/"
 
 [entry.download]
 sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"]
 prefix = "debian-live-"
 suffix = "-amd64-xfce.iso"
 signed_by = "debian-cd"
@@ -1096,6 +1101,7 @@ homepage = "https://www.debian.org/CD/live/"
 
 [entry.download]
 sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"]
 prefix = "debian-live-"
 suffix = "-amd64-cinnamon.iso"
 signed_by = "debian-cd"
@@ -1116,6 +1122,7 @@ homepage = "https://www.debian.org/CD/live/"
 
 [entry.download]
 sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"]
 prefix = "debian-live-"
 suffix = "-amd64-mate.iso"
 signed_by = "debian-cd"
@@ -1136,6 +1143,7 @@ homepage = "https://www.debian.org/CD/live/"
 
 [entry.download]
 sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"]
 prefix = "debian-live-"
 suffix = "-amd64-lxqt.iso"
 signed_by = "debian-cd"
@@ -1156,6 +1164,7 @@ homepage = "https://www.debian.org/CD/live/"
 
 [entry.download]
 sums = "https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"
+mirrors = ["https://mirrors.edge.kernel.org/debian-cd/current-live/amd64/iso-hybrid/SHA256SUMS"]
 prefix = "debian-live-"
 suffix = "-amd64-lxde.iso"
 signed_by = "debian-cd"
@@ -1176,6 +1185,7 @@ homepage = "https://www.kali.org/get-kali/"
 # The Live ISO is handed out only over BitTorrent; its .torrent is in the signed list.
 [entry.download]
 sums = "https://cdimage.kali.org/current/SHA256SUMS"
+mirrors = ["https://mirrors.ocf.berkeley.edu/kali-images/current/SHA256SUMS"]
 prefix = "kali-linux-"
 suffix = "-live-amd64.iso"
 signed_by = "kali"
@@ -1196,6 +1206,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1214,6 +1225,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1232,6 +1244,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1249,6 +1262,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1266,6 +1280,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1283,6 +1298,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1300,6 +1316,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1317,6 +1334,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1334,6 +1352,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1351,6 +1370,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1368,6 +1388,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1386,6 +1407,7 @@ homepage = "https://archlinux.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1404,6 +1426,7 @@ homepage = "https://get.opensuse.org/tumbleweed/"
 
 [entry.download]
 sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-KDE-Live-x86_64-Current.iso.sha256"
+mirrors = ["https://downloadcontent.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-KDE-Live-x86_64-Current.iso.sha256"]
 prefix = "openSUSE-Tumbleweed-KDE-Live-x86_64-Snapshot"
 suffix = "-Media.iso"
 
@@ -1422,6 +1445,7 @@ homepage = "https://get.opensuse.org/tumbleweed/"
 
 [entry.download]
 sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-GNOME-Live-x86_64-Current.iso.sha256"
+mirrors = ["https://downloadcontent.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-GNOME-Live-x86_64-Current.iso.sha256"]
 prefix = "openSUSE-Tumbleweed-GNOME-Live-x86_64-Snapshot"
 suffix = "-Media.iso"
 
@@ -1440,6 +1464,7 @@ homepage = "https://get.opensuse.org/tumbleweed/"
 
 [entry.download]
 sums = "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-XFCE-Live-x86_64-Current.iso.sha256"
+mirrors = ["https://downloadcontent.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-XFCE-Live-x86_64-Current.iso.sha256"]
 prefix = "openSUSE-Tumbleweed-XFCE-Live-x86_64-Snapshot"
 suffix = "-Media.iso"
 
@@ -1458,6 +1483,7 @@ homepage = "https://get.opensuse.org/leap/16.0/"
 
 [entry.download]
 sums = "https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256"
+mirrors = ["https://downloadcontent.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256"]
 prefix = "Leap-16.0-OEM.x86_64-KDE"
 suffix = ".raw.xz"
 
@@ -1476,6 +1502,7 @@ homepage = "https://get.opensuse.org/leap/16.0/"
 
 [entry.download]
 sums = "https://download.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256"
+mirrors = ["https://downloadcontent.opensuse.org/distribution/leap/16.0/appliances/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256"]
 prefix = "Leap-16.0-OEM.x86_64-GNOME"
 suffix = ".raw.xz"
 
@@ -1494,6 +1521,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1512,6 +1540,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1530,6 +1559,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1547,6 +1577,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1564,6 +1595,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1581,6 +1613,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1598,6 +1631,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1615,6 +1649,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1632,6 +1667,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1649,6 +1685,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 
@@ -1666,6 +1703,7 @@ homepage = "https://cachyos.org/download/"
 
 [entry.download]
 sums = "https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt"
+mirrors = ["https://mirrors.edge.kernel.org/archlinux/iso/latest/sha256sums.txt"]
 prefix = "archlinux-bootstrap-x86_64"
 suffix = ".tar.zst"
 

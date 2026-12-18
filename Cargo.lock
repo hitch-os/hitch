@@ -2746,7 +2746,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "hitch-builder"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -2758,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "hitch-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "getrandom 0.4.4",
  "minisign-verify",
@@ -2772,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "hitch-gui"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "bytes",
  "flate2",
@@ -2795,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "hitch-helper"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "hitch-setup"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "ab_glyph",
  "anyhow",
