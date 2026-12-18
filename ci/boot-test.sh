@@ -626,6 +626,10 @@ elif [[ $result == finished && $account == ask ]]; then
         sleep 3
     done
 fi
+if [[ $result != finished ]] && kill -0 "$qemu" 2>/dev/null; then
+    monitor "screendump fail.png -f png"
+    [[ -f fail.png ]] && echo "screenshot: fail.png"
+fi
 sleep 5
 kill "$qemu" 2>/dev/null || true
 

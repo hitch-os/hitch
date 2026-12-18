@@ -150,4 +150,6 @@ jobs:
             ${{ runner.temp }}/boot-test/s*/build.log
             ${{ runner.temp }}/boot-test/s*/serial.log
             ${{ runner.temp }}/boot-test/s*/first-start.png
+            ${{ runner.temp }}/boot-test/s*/fail.png
+            ${{ runner.temp }}/boot-test/fail.png
           if-no-files-found: ignore

@@ -101,12 +101,19 @@ done
 
 menu_cfg() { # $1: the entry started by default (0 = first system)
     echo "# Written by Hitch: this drive's boot menu. Each entry starts that system's own loader."
+    echo "serial --unit=0 --speed=115200"
+    echo "terminal_input console serial"
+    echo "terminal_output console serial"
     echo "set timeout=5"
     echo "set default=$1"
     echo "regexp --set=1:hitch_disk '^\\(([^,)]+)' \"\$cmdpath\""
+    echo "echo \"hitch-menu: started from \$cmdpath, disk \$hitch_disk\""
     for ((i = 1; i <= n; i++)); do
         echo "menuentry 'System $i: ${specs[i - 1]}' {"
-        echo "    chainloader (\$hitch_disk,gpt${esp_num[i]})/EFI/BOOT/BOOTX64.EFI"
+        echo "    set root=(\$hitch_disk,gpt${esp_num[i]})"
+        echo "    echo \"hitch-menu: starting system $i from \$root\""
+        echo "    chainloader /EFI/BOOT/BOOTX64.EFI"
+        echo "    boot"
         echo "}"
     done
 }
