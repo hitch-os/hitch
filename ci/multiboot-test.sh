@@ -161,6 +161,8 @@ set_default() {
     done
 }
 set_default 0
+echo "GRUB's built-in config (menu loader):"
+sudo strings -n 4 menu/EFI/BOOT/grubx64.efi | grep -B 12 -A 20 'disk/info' | head -n 60 || true
 echo "menu (loader from system $src):"
 sudo find menu -type f | sort
 cat menu/EFI/BOOT/grub.cfg
