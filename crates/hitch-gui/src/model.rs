@@ -116,6 +116,9 @@ pub struct Wizard {
     pub work_free: Option<u64>,
     /// Write straight to the target drive without a temporary image (when supported).
     pub direct_to_drive: bool,
+    /// Keep what is on the drive: add the system in its free space, with a start menu
+    /// (`hitch-helper add`), instead of erasing it.
+    pub keep_existing: bool,
     /// Editions read from the selected Windows ISO's `install.wim` / `install.esd`.
     pub windows_editions: Vec<hitch_core::wim::WimEdition>,
     /// Selected 1-based Windows WIM/ESD edition index.
@@ -293,6 +296,7 @@ impl Wizard {
             package_manager: None,
             work_free: None,
             direct_to_drive: true,
+            keep_existing: false,
             windows_editions: Vec::new(),
             windows_edition: None,
             show_passwords: false,
@@ -620,6 +624,74 @@ impl Wizard {
         }
     }
 
+    /// Whether "Keep what's on the drive" makes sense to offer: one real drive that already
+    /// holds partitions, and a system that is built (not an image copy, not Windows To Go).
+    pub fn offer_keep_existing(&self) -> bool {
+        let drives = self.selected_drives();
+        let [d] = drives.as_slice() else {
+            return false;
+        };
+        !d.is_virtual()
+            && self.image.is_none()
+            && self
+                .picked_entry()
+                .is_some_and(|e| e.family != Family::Windows)
+            && d.layout
+                .as_ref()
+                .is_some_and(|l| l.table != hitch_core::PartitionTable::None)
+    }
+
+    /// Why the system can't be added next to what is on the drive, if it can't.
+    pub fn keep_existing_blocker(&self) -> Option<String> {
+        use hitch_core::drive::human_bytes;
+        let e = self.picked_entry()?;
+        // Boot-tested on one drive with others (2026-12-18): Ubuntu and its family, Fedora,
+        // Debian. Their signed loaders are what the start menu starts.
+        if !matches!(
+            e.family,
+            Family::Casper | Family::FedoraLive | Family::DebianLive
+        ) || e.secure_boot != hitch_core::SecureBoot::Works
+        {
+            return Some(format!(
+                "{} can't share a drive yet: so far Ubuntu (and its family), Fedora and Debian can.",
+                e.name
+            ));
+        }
+        let drives = self.selected_drives();
+        let [d] = drives.as_slice() else {
+            return Some("Keeping what's on a drive works with one drive at a time.".into());
+        };
+        let Some(layout) = &d.layout else {
+            return Some(format!(
+                "Hitch can't tell what's on {}; it can only be erased.",
+                d.model.trim()
+            ));
+        };
+        if layout.table == hitch_core::PartitionTable::Mbr {
+            return Some(format!(
+                "{} has an MBR partition table: Hitch adds systems only to GPT drives.",
+                d.model.trim()
+            ));
+        }
+        const GB: u64 = 1_000_000_000;
+        let need = (u64::from(e.estimated_install_gb.unwrap_or(10)) + 2) * GB;
+        if layout.largest_free_bytes < need {
+            return Some(format!(
+                "{} has {} of unallocated space; {} needs about {}. Shrink a partition on it first, or erase it.",
+                d.model.trim(),
+                human_bytes(layout.largest_free_bytes),
+                e.name,
+                human_bytes(need)
+            ));
+        }
+        None
+    }
+
+    /// True when the system is added next to what is on the drive.
+    pub fn keeps_existing(&self) -> bool {
+        self.keep_existing && self.offer_keep_existing()
+    }
+
     /// What stops "Next" on the current screen, in words for the user.
     pub fn blocker(&self) -> Option<String> {
         match self.screen {
@@ -638,6 +710,11 @@ impl Wizard {
             Screen::Drives => {
                 if self.selected.is_empty() {
                     return Some("Pick at least one drive.".into());
+                }
+                if self.keeps_existing()
+                    && let Some(why) = self.keep_existing_blocker()
+                {
+                    return Some(why);
                 }
                 let img = self.image.as_ref()?;
                 if let Some(d) = self
@@ -678,9 +755,11 @@ impl Wizard {
                 } else if let Some(t) = self.internal_confirm_target()
                     && !self.internal_confirm.trim().eq_ignore_ascii_case(&t)
                 {
-                    Some(format!(
-                        "Type \"{t}\" to confirm erasing this internal drive."
-                    ))
+                    Some(if self.keeps_existing() {
+                        format!("Type \"{t}\" to confirm adding a system to this internal drive.")
+                    } else {
+                        format!("Type \"{t}\" to confirm erasing this internal drive.")
+                    })
                 } else {
                     None
                 }
@@ -751,7 +830,11 @@ impl Wizard {
     /// Supported for single-drive Windows To Go on Windows, and for single-drive installs
     /// (Windows To Go and native Linux builders) on Linux.
     pub fn can_direct_to_drive(&self) -> bool {
-        if self.selected.len() > 1 || self.any_virtual() || self.image.is_some() {
+        if self.selected.len() > 1
+            || self.any_virtual()
+            || self.image.is_some()
+            || self.keep_existing
+        {
             return false;
         }
         let Some(e) = self.picked_entry() else {
@@ -957,6 +1040,71 @@ pub(crate) mod tests {
             warnings: vec![],
             layout: None,
         }
+    }
+
+    fn with_layout(mut d: Drive, table: hitch_core::PartitionTable, free_gb: u64) -> Drive {
+        d.layout = Some(hitch_core::Layout {
+            table,
+            largest_free_bytes: free_gb * 1_000_000_000,
+        });
+        d
+    }
+
+    #[test]
+    fn keeping_what_is_on_a_drive() {
+        use hitch_core::PartitionTable::{Gpt, Mbr};
+        let blank = hitch_core::PartitionTable::None;
+        let mut w = Wizard::new(catalog());
+        w.set_drives(vec![
+            with_layout(drive("/dev/sdb", 256, Bus::Usb, false), Gpt, 100),
+            with_layout(drive("/dev/sdc", 64, Bus::Usb, false), Gpt, 5),
+            with_layout(drive("/dev/sdd", 64, Bus::Usb, false), Mbr, 40),
+            with_layout(drive("/dev/sde", 64, Bus::Usb, false), blank, 64),
+        ]);
+        w.pick("ubuntu-desktop@24.04");
+        w.screen = Screen::Drives;
+        w.toggle(&DriveId("/dev/sdb".into()));
+        assert!(w.offer_keep_existing());
+        assert!(!w.keeps_existing(), "erasing stays the default");
+        w.keep_existing = true;
+        assert!(w.keeps_existing());
+        assert_eq!(w.blocker(), None);
+        assert!(
+            !w.direct_to_drive(),
+            "the system is built first, then added"
+        );
+
+        // Too little free space, an MBR drive: said in words.
+        w.toggle(&DriveId("/dev/sdb".into()));
+        w.toggle(&DriveId("/dev/sdc".into()));
+        assert!(w.blocker().unwrap().contains("unallocated"));
+        w.toggle(&DriveId("/dev/sdc".into()));
+        w.toggle(&DriveId("/dev/sdd".into()));
+        assert!(w.blocker().unwrap().contains("MBR"));
+        // A blank drive: nothing to keep, so not offered (and not in effect).
+        w.toggle(&DriveId("/dev/sdd".into()));
+        w.toggle(&DriveId("/dev/sde".into()));
+        assert!(!w.offer_keep_existing());
+        assert!(!w.keeps_existing());
+        // Two drives: one at a time.
+        w.toggle(&DriveId("/dev/sdb".into()));
+        assert!(!w.offer_keep_existing());
+
+        // A system not boot-tested next to others yet.
+        let mut w2 = Wizard::new(catalog());
+        w2.set_drives(vec![with_layout(
+            drive("/dev/sdb", 256, Bus::Usb, false),
+            Gpt,
+            100,
+        )]);
+        w2.pick("windows-to-go");
+        w2.toggle(&DriveId("/dev/sdb".into()));
+        assert!(!w2.offer_keep_existing());
+        w2.pick("arch-linux");
+        assert_eq!(w2.picked_entry().unwrap().id, "arch-linux");
+        w2.keep_existing = true;
+        w2.screen = Screen::Drives;
+        assert!(w2.blocker().unwrap().contains("can't share a drive yet"));
     }
 
     fn wizard() -> Wizard {

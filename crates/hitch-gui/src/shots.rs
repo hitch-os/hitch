@@ -1,4 +1,4 @@
-//! `HITCH_SHOTS=<folder> hitch-os`: walk through all six screens with demo data, save a PNG
+//! `HITCH_SHOTS=<folder> hitch-os`: walk through the screens with demo data, save a PNG
 //! of each (for checking the layout against the mockups, and for the README), then quit.
 
 use crate::model::{Accounts, RowInput, Screen};
@@ -8,13 +8,16 @@ use hitch_core::protocol::{BuildEvent, HelperEvent, Phase};
 use iced::{Task, window};
 use std::time::Duration;
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 8] = [
     "1-system",
     "2-drives",
     "3-options",
     "4-review",
     "5-progress",
     "6-done",
+    // Keeping what is on a drive (one drive with files and free space).
+    "7-drives-keep",
+    "8-review-keep",
 ];
 
 pub fn show(app: &mut App, n: usize) -> Task<Message> {
@@ -93,6 +96,18 @@ pub fn show(app: &mut App, n: usize) -> Task<Message> {
                 p.apply(Event::Finished);
             }
             w.screen = Screen::Done;
+        }
+        6 => {
+            app.progress = None;
+            w.selected.clear();
+            w.accounts = Accounts::AskOnFirstBoot;
+            w.toggle(&hitch_core::DriveId("/dev/sdc".into()));
+            w.keep_existing = true;
+            w.screen = Screen::Drives;
+        }
+        7 => {
+            w.backed_up = true;
+            w.screen = Screen::Review;
         }
         _ => return iced::exit(),
     }

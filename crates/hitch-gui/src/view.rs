@@ -1092,6 +1092,27 @@ fn drives(app: &App) -> E<'_> {
         );
     }
     body = body.push(scroll(list).height(Length::Fill));
+    if w.offer_keep_existing() {
+        let keep = w.keep_existing;
+        body = body.push(section(
+            "What's on the drive",
+            row![
+                option_box(
+                    "Erase it",
+                    "The whole drive becomes this system.",
+                    !keep,
+                    Message::KeepExisting(false)
+                ),
+                option_box(
+                    "Keep it",
+                    "Adds this system in its free space, with a start menu to pick from.",
+                    keep,
+                    Message::KeepExisting(true)
+                ),
+            ]
+            .spacing(10),
+        ));
+    }
     column![
         main_area(body),
         footer(
@@ -1725,10 +1746,24 @@ fn review(app: &App) -> E<'_> {
         .size(16)
         .text_size(13)
         .style(style::check);
-    let erase = button(text("Erase and install").size(14).font(SEMIBOLD))
-        .padding([11, 22])
-        .style(style::danger_waking(app.motion.erase.value(app.motion.now)))
-        .on_press_maybe(w.review_ready().then_some(Message::Start));
+    let keep = w.keeps_existing();
+    let erase = button(
+        text(if keep {
+            "Install next to it"
+        } else {
+            "Erase and install"
+        })
+        .size(14)
+        .font(SEMIBOLD),
+    )
+    .padding([11, 22])
+    .on_press_maybe(w.review_ready().then_some(Message::Start));
+    // Nothing is erased when the system goes next to what is on the drive.
+    let erase = if keep {
+        erase.style(style::primary)
+    } else {
+        erase.style(style::danger_waking(app.motion.erase.value(app.motion.now)))
+    };
 
     let body = column![
         column![
@@ -1736,6 +1771,8 @@ fn review(app: &App) -> E<'_> {
             title(
                 if w.image.is_some() {
                     format!("Copy {name} to {n} {drives_word}")
+                } else if keep {
+                    format!("Add {name} to this drive")
                 } else {
                     format!("Install {name} on {n} {drives_word}")
                 },
@@ -1747,12 +1784,21 @@ fn review(app: &App) -> E<'_> {
         notes,
     ]
     .spacing(18);
-    let warning = text(format!(
-        "Everything on these {n} {drives_word} will be erased."
-    ))
-    .size(13)
-    .font(MEDIUM)
-    .color(style::DANGER);
+    let warning = if keep {
+        text(format!(
+            "What's on the drive stays; {name} goes into its free space."
+        ))
+        .size(13)
+        .font(MEDIUM)
+        .color(TEAL)
+    } else {
+        text(format!(
+            "Everything on these {n} {drives_word} will be erased."
+        ))
+        .size(13)
+        .font(MEDIUM)
+        .color(style::DANGER)
+    };
     // Narrow: the warning and the backup box go on a line of their own above the buttons.
     if app.narrow {
         return column![

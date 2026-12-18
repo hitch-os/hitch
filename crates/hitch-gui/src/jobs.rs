@@ -53,6 +53,9 @@ pub struct Job {
     /// "Copy a disk image": (path, qemu-img format). Every target gets an exact copy; nothing
     /// is built.
     pub copy_image: Option<(PathBuf, &'static str)>,
+    /// Keep what is on the (single) drive: the system is added in its free space under this
+    /// name in the drive's start menu (`hitch-helper add`), instead of erasing it.
+    pub add_name: Option<String>,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -988,7 +991,26 @@ async fn write_drives(
         "--verify".into(),
     ];
     let exact = job.copy_image.is_some();
-    if exact {
+    if let Some(name) = &job.add_name {
+        // Next to what is on the drive: one drive, the built system added in its free space.
+        let [(target, conf)] = targets else {
+            return Err("keeping what's on a drive works with one drive at a time".into());
+        };
+        let path = job.work.join("firstboot-1.conf");
+        write_private(&path, conf)?;
+        write = vec![
+            "add".to_string(),
+            "--target".into(),
+            target.clone(),
+            "--system".into(),
+            image.display().to_string(),
+            "--firstboot".into(),
+            format!("1={}", path.display()),
+            "--name".into(),
+            format!("1={name}"),
+            "--verify".into(),
+        ];
+    } else if exact {
         write.push("--exact".into());
     } else if let Some(label) = &job.boot_label {
         write.extend(["--boot-label".into(), label.clone()]);
@@ -1006,7 +1028,8 @@ async fn write_drives(
     #[cfg(target_os = "linux")]
     let r = {
         let helper = tool("hitch-helper");
-        if !is_root() {
+        // `add` reads and writes the whole drive itself: always as root.
+        if !is_root() && job.add_name.is_none() {
             match run_tool_once(&helper, &write, false, true, tx, |line| {
                 HelperEvent::from_line(line).ok().map(Event::Helper)
             })
@@ -2222,16 +2245,22 @@ pub fn demo_drives() -> Vec<Drive> {
         warnings: warnings.iter().map(|w| w.to_string()).collect(),
         layout: None,
     };
+    // A drive with files and room left: "Keep what's on the drive" is offered for it.
+    let mut t7 = d(
+        "/dev/sdc",
+        "Samsung T7",
+        500,
+        Bus::Usb,
+        false,
+        &["Contains data"],
+    );
+    t7.layout = Some(hitch_core::Layout {
+        table: hitch_core::PartitionTable::Gpt,
+        largest_free_bytes: 300_000_000_000,
+    });
     vec![
         d("/dev/sdb", "SanDisk Extreme", 128, Bus::Usb, false, &[]),
-        d(
-            "/dev/sdc",
-            "Samsung T7",
-            500,
-            Bus::Usb,
-            false,
-            &["Contains data"],
-        ),
+        t7,
         d(
             "/dev/sdd",
             "Kingston DataTraveler",
@@ -2506,6 +2535,7 @@ mod tests {
             windows_hostname: None,
             windows_account: None,
             copy_image: Some((src.clone(), img.format)),
+            add_name: None,
         };
         let mut events = std::pin::pin!(run(job));
         let mut finished = 0;
