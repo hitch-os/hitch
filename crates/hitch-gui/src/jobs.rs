@@ -996,6 +996,19 @@ async fn write_drives(
         let [(target, conf)] = targets else {
             return Err("keeping what's on a drive works with one drive at a time".into());
         };
+        // Only needed when no loader on the drive or in the system can be the start menu;
+        // the helper decides. Without it, such a drive is refused in words.
+        let fallback = match fetch_fedora_loader(&job.work).await {
+            Ok(dir) => Some(dir),
+            Err(e) => {
+                let _ = tx
+                    .send(Event::Note(format!(
+                        "Fedora's start-menu loader could not be fetched ({e}); going on without it"
+                    )))
+                    .await;
+                None
+            }
+        };
         let path = job.work.join("firstboot-1.conf");
         write_private(&path, conf)?;
         write = vec![
@@ -1010,6 +1023,9 @@ async fn write_drives(
             format!("1={name}"),
             "--verify".into(),
         ];
+        if let Some(dir) = fallback {
+            write.extend(["--fallback-loader".into(), dir.display().to_string()]);
+        }
     } else if exact {
         write.push("--exact".into());
     } else if let Some(label) = &job.boot_label {
@@ -1132,6 +1148,80 @@ fn client() -> Result<reqwest::Client, String> {
         .connect_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())
+}
+
+/// Fedora's signed loader (shim + GRUB) for a drive's start menu, unpacked into
+/// `work/fedora-loader/` for `hitch-helper add --fallback-loader`: the newest packages of the
+/// newest Fedora release whose key Hitch carries, each checked against that key. Fetched again
+/// after a day. `None` when it can't be had (offline, say): the helper then decides without it.
+pub async fn fetch_fedora_loader(work: &Path) -> Result<PathBuf, String> {
+    use hitch_core::fedora_loader as fl;
+    let dir = work.join("fedora-loader");
+    let fresh = std::fs::metadata(dir.join("grubx64.efi"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(24 * 3600));
+    if fresh && dir.join("shimx64.efi").exists() {
+        return Ok(dir);
+    }
+    let http = client()?;
+    let mut last = String::from("no Fedora release had both packages");
+    'release: for (release, _) in fl::RELEASES {
+        let mut files = Vec::new();
+        for package in fl::PACKAGES {
+            let mut got = None;
+            for listing in fl::listing_urls(release, &package) {
+                let Some(html) = index_text(&http, &listing).await else {
+                    continue;
+                };
+                let Some(file) = fl::newest_in_listing(&html, package.name) else {
+                    continue;
+                };
+                let url = format!("{listing}{file}");
+                let bytes = match http
+                    .get(&url)
+                    .timeout(Duration::from_secs(300))
+                    .send()
+                    .await
+                    .and_then(|r| r.error_for_status())
+                {
+                    Ok(r) => match r.bytes().await {
+                        Ok(b) => b,
+                        Err(e) => {
+                            last = format!("{url}: {e}");
+                            continue;
+                        }
+                    },
+                    Err(e) => {
+                        last = format!("{url}: {e}");
+                        continue;
+                    }
+                };
+                match fl::unpack(&file, &bytes, &package) {
+                    Ok(f) => {
+                        got = Some(f);
+                        break;
+                    }
+                    Err(e) => last = e.to_string(),
+                }
+            }
+            match got {
+                Some(f) => files.extend(f),
+                None => continue 'release,
+            }
+        }
+        let tmp = work.join("fedora-loader.part");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        for (name, data) in &files {
+            std::fs::write(tmp.join(name), data).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
+        return Ok(dir);
+    }
+    Err(last)
 }
 
 /// Where the signed catalog is published (by `.github/workflows/catalog.yml`).
@@ -2660,6 +2750,24 @@ mod tests {
         assert!(inspect_image(empty).await.is_err());
         assert!(inspect_image(dir.join("x.iso")).await.is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Fedora's start-menu loader from Fedora's servers, each package checked against its key.
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn fedoras_loader_is_fetched_and_checked() {
+        let work = std::env::temp_dir().join(format!("hitch-fl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        let dir = fetch_fedora_loader(&work).await.unwrap();
+        for f in ["shimx64.efi", "grubx64.efi", "mmx64.efi"] {
+            let data = std::fs::read(dir.join(f)).unwrap();
+            assert!(data.starts_with(b"MZ") && data.len() > 100_000, "{f}");
+        }
+        // Fetched once a day: the second call uses the folder.
+        let again = fetch_fedora_loader(&work).await.unwrap();
+        assert_eq!(again, dir);
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     /// `cargo test -p hitch-gui -- --ignored`: the published catalog is signed by Hitch's key

@@ -100,6 +100,10 @@ enum Cmd {
         /// A folder with the menu's signed loader (shimx64.efi, grubx64.efi, mmx64.efi).
         #[arg(long)]
         menu_loader: Option<PathBuf>,
+        /// Like --menu-loader (Fedora's, which reads its menu from its own folder), but used
+        /// only when no loader on the drive or in the systems can be the menu.
+        #[arg(long)]
+        fallback_loader: Option<PathBuf>,
         /// Read the copied partitions back and compare them.
         #[arg(long)]
         verify: bool,
@@ -242,11 +246,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             firstboot,
             names,
             menu_loader,
+            fallback_loader,
             verify,
         } => {
             let confs = indexed_args(&firstboot, systems.len(), "--firstboot")?;
             let names = indexed_args(&names, systems.len(), "--name")?;
             let loader = menu_loader.as_deref().map(read_loader).transpose()?;
+            let fallback = fallback_loader.as_deref().map(read_loader).transpose()?;
             let mut opened = Vec::new();
             for (i, path) in systems.iter().enumerate() {
                 let conf = confs
@@ -274,7 +280,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 }
                 let mut f = OpenOptions::new().read(true).write(true).open(&file)?;
                 let name = file.display().to_string();
-                let a = add_systems(&mut f, meta.len(), &name, &mut opened, loader, verify)?;
+                let a = add_systems(
+                    &mut f,
+                    meta.len(),
+                    &name,
+                    &mut opened,
+                    loader,
+                    fallback,
+                    verify,
+                )?;
                 f.sync_all()?;
                 emit(HelperEvent::Added {
                     target: name,
@@ -292,7 +306,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     let f = OpenOptions::new().read(true).write(true).open(&d.id.0)?;
                     let len = disk_len(&f)?;
                     let mut io = sectors::SectorIo::new(f, len);
-                    let a = add_systems(&mut io, len, &d.id.0, &mut opened, loader, verify)?;
+                    let a =
+                        add_systems(&mut io, len, &d.id.0, &mut opened, loader, fallback, verify)?;
                     io.into_inner().sync_all()?;
                     a
                 };
@@ -360,6 +375,7 @@ fn add_systems<D: std::io::Read + std::io::Write + std::io::Seek>(
     target: &str,
     systems: &mut [multiboot::NewSystem<std::fs::File>],
     loader: Option<multiboot::Loader>,
+    fallback: Option<multiboot::Loader>,
     verify: bool,
 ) -> Result<multiboot::Added> {
     let start = std::time::Instant::now();
@@ -370,6 +386,7 @@ fn add_systems<D: std::io::Read + std::io::Write + std::io::Seek>(
         len / 512,
         systems,
         loader,
+        fallback,
         verify,
         &mut |done, total| {
             if !started {

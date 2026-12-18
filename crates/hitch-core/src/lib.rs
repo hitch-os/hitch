@@ -7,6 +7,7 @@ pub mod alpine;
 pub mod catalog;
 pub mod download;
 pub mod drive;
+pub mod fedora_loader;
 pub mod firstboot;
 pub mod gpt;
 pub mod lang;

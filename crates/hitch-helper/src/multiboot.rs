@@ -209,6 +209,7 @@ pub fn add<D: Read + Write + Seek, R: Read + Seek>(
     sectors: u64,
     systems: &mut [NewSystem<R>],
     loader: Option<Loader>,
+    fallback: Option<Loader>,
     verify: bool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Added> {
@@ -234,9 +235,13 @@ pub fn add<D: Read + Write + Seek, R: Read + Seek>(
             };
             match installed {
                 Some(l) => l,
-                None => {
-                    loader_from_systems(systems, &|v| !taken.contains(&v.to_ascii_lowercase()))?
-                }
+                None => match loader_from_systems(systems, &|v| {
+                    !taken.contains(&v.to_ascii_lowercase())
+                }) {
+                    Ok(l) => l,
+                    // Fedora's, fetched by the app: it reads its menu from its own folder.
+                    Err(e) => fallback.ok_or(e)?,
+                },
             }
         }
     };
@@ -966,9 +971,15 @@ mod tests {
             system("fedora", "Fedora 44"),
         ];
         let mut last = 0;
-        let a = add(&mut d, sectors, &mut systems, None, true, &mut |done, _| {
-            last = done
-        })
+        let a = add(
+            &mut d,
+            sectors,
+            &mut systems,
+            None,
+            None,
+            true,
+            &mut |done, _| last = done,
+        )
         .unwrap();
         assert_eq!(last, 2 * 99 * MIB * 512);
         assert_eq!(a.menu_partition, 1);
@@ -1045,7 +1056,16 @@ mod tests {
         let table_before = gpt::read(&mut d).unwrap();
 
         let mut systems = vec![system("ubuntu", "Ubuntu")];
-        let a = add(&mut d, sectors, &mut systems, None, false, &mut |_, _| {}).unwrap();
+        let a = add(
+            &mut d,
+            sectors,
+            &mut systems,
+            None,
+            None,
+            false,
+            &mut |_, _| {},
+        )
+        .unwrap();
         assert_eq!(a.menu_partition, 1, "the existing EFI partition");
         assert_eq!(a.menu, vec!["Fedora", "Ubuntu"]);
         // Existing partitions: same entries; the data partition and the OS's root byte for byte.
@@ -1077,7 +1097,16 @@ mod tests {
 
         // Adding again: the menu is rebuilt, previous-boot kept as it was.
         let mut more = vec![system("debian", "Debian")];
-        let a = add(&mut d, sectors, &mut more, None, false, &mut |_, _| {}).unwrap();
+        let a = add(
+            &mut d,
+            sectors,
+            &mut more,
+            None,
+            None,
+            false,
+            &mut |_, _| {},
+        )
+        .unwrap();
         assert_eq!(a.menu, vec!["Fedora", "Ubuntu", "Debian"]);
         assert_eq!(
             fat_file(&mut d, 1, "EFI/hitch/previous-boot/BOOTX64.EFI").unwrap(),
@@ -1094,6 +1123,7 @@ mod tests {
             &mut d,
             sectors,
             &mut [system("ubuntu", "Ubuntu")],
+            None,
             None,
             false,
             &mut |_, _| {},
@@ -1116,6 +1146,7 @@ mod tests {
             sectors,
             &mut [system("debian", "Debian")],
             None,
+            None,
             false,
             &mut |_, _| {},
         )
@@ -1137,7 +1168,16 @@ mod tests {
             system("fedora", "B"),
             system("fedora", "C"),
         ];
-        let e = add(&mut d, sectors, &mut systems, None, false, &mut |_, _| {}).unwrap_err();
+        let e = add(
+            &mut d,
+            sectors,
+            &mut systems,
+            None,
+            None,
+            false,
+            &mut |_, _| {},
+        )
+        .unwrap_err();
         assert!(e.to_string().contains("not enough free space"), "{e}");
         assert!(d.get_ref().iter().all(|&b| b == 0), "nothing written");
 
@@ -1149,6 +1189,7 @@ mod tests {
             &mut d,
             sectors,
             &mut [system("fedora", "A")],
+            None,
             None,
             false,
             &mut |_, _| {},
@@ -1170,6 +1211,7 @@ mod tests {
             d,
             sectors,
             &mut [system(vendor, name)],
+            None,
             None,
             false,
             &mut |_, _| {},
@@ -1215,6 +1257,40 @@ mod tests {
         let e = add_one(&mut d, sectors, "ubuntu", "U").unwrap_err();
         assert!(e.to_string().contains("Fedora"), "{e}");
         assert!(*d.get_ref() == before, "nothing written");
+
+        // With Fedora's loader fetched by the app, it is the menu instead.
+        let fedora = Loader {
+            shim: b"shim-fedora".to_vec(),
+            grub: b"grub-fedora".to_vec(),
+            mm: None,
+            fixed_folder: None,
+        };
+        let a = add(
+            &mut d,
+            sectors,
+            &mut [system("ubuntu", "U")],
+            None,
+            Some(fedora),
+            false,
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(a.menu, vec!["Ubuntu", "U"]);
+        assert_eq!(
+            fat_file(&mut d, 1, "EFI/BOOT/BOOTX64.EFI").unwrap(),
+            "shim-fedora"
+        );
+        let cfg = fat_file(&mut d, 1, "EFI/hitch/grub.cfg").unwrap();
+        assert!(
+            cfg.contains("starting U from") && cfg.contains("gpt3"),
+            "{cfg}"
+        );
+        assert!(
+            !fat_file(&mut d, 1, "EFI/ubuntu/grub.cfg")
+                .unwrap()
+                .contains(MENU_HEADER),
+            "the other OS's folder is left alone"
+        );
     }
 
     #[test]
