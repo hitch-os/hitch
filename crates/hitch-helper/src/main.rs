@@ -5,6 +5,8 @@
 //!   hitch-helper write --image os.img --target /dev/sdb [--target /dev/sdc] [--verify]
 //!                [--firstboot /dev/sdb=lab-1.conf ...]
 //!   hitch-helper personalize --image-file os.img [--firstboot lab-1.conf]
+//!   hitch-helper add --target /dev/sdb --system a.img --system b.img [--firstboot 1=a.conf]
+//!                [--name 1="Ubuntu 26.04"] [--menu-loader DIR] [--verify]
 //!
 //! Every written drive gets its own GPT GUIDs, and its firstboot.conf if one is given;
 //! with `--exact` it stays a byte-for-byte copy of the image (copying a disk image someone
@@ -17,6 +19,7 @@
 mod ext4;
 #[cfg(target_os = "linux")]
 mod linux;
+mod multiboot;
 mod personalize;
 mod sectors;
 #[cfg(target_os = "linux")]
@@ -72,6 +75,34 @@ enum Cmd {
         /// An exact copy: no new GUIDs, no firstboot.conf.
         #[arg(long, conflicts_with_all = ["firstboot", "boot_label"])]
         exact: bool,
+    },
+    /// Add systems to a drive next to what is on it (free space only), with a start menu.
+    Add {
+        /// Whole-disk path of the drive.
+        #[arg(
+            long,
+            conflicts_with = "drive_file",
+            required_unless_present = "drive_file"
+        )]
+        target: Option<String>,
+        /// A disk image file standing in for the drive (tests, virtual disks).
+        #[arg(long)]
+        drive_file: Option<PathBuf>,
+        /// A built system image (Hitch's own). Repeat for several, in menu order.
+        #[arg(long = "system", required = true)]
+        systems: Vec<PathBuf>,
+        /// N=FILE: system N's firstboot.conf (1-based).
+        #[arg(long = "firstboot")]
+        firstboot: Vec<String>,
+        /// N=TEXT: system N's name in the start menu.
+        #[arg(long = "name")]
+        names: Vec<String>,
+        /// A folder with the menu's signed loader (shimx64.efi, grubx64.efi, mmx64.efi).
+        #[arg(long)]
+        menu_loader: Option<PathBuf>,
+        /// Read the copied partitions back and compare them.
+        #[arg(long)]
+        verify: bool,
     },
     /// Do the after-write steps (new GUIDs, firstboot.conf) on an image file or a directly-written
     /// drive target.
@@ -204,6 +235,75 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 n => bail!("{n} of {} drives failed", targets.len()),
             }
         }
+        Cmd::Add {
+            target,
+            drive_file,
+            systems,
+            firstboot,
+            names,
+            menu_loader,
+            verify,
+        } => {
+            let confs = indexed_args(&firstboot, systems.len(), "--firstboot")?;
+            let names = indexed_args(&names, systems.len(), "--name")?;
+            let loader = menu_loader.as_deref().map(read_loader).transpose()?;
+            let mut opened = Vec::new();
+            for (i, path) in systems.iter().enumerate() {
+                let conf = confs
+                    .get(&(i + 1))
+                    .map(|f| read_conf(Path::new(f)))
+                    .transpose()?;
+                let name = names.get(&(i + 1)).cloned().unwrap_or_else(|| {
+                    path.file_stem()
+                        .map_or("System".into(), |s| s.to_string_lossy().into())
+                });
+                let f = std::fs::File::open(path)
+                    .with_context(|| format!("opening {}", path.display()))?;
+                opened.push(
+                    multiboot::NewSystem::open(f, conf, name)
+                        .with_context(|| format!("{}", path.display()))?,
+                );
+            }
+            if let Some(file) = drive_file {
+                let meta = std::fs::metadata(&file)?;
+                if !meta.file_type().is_file() {
+                    bail!(
+                        "{} is not a regular file; use --target for a drive",
+                        file.display()
+                    );
+                }
+                let mut f = OpenOptions::new().read(true).write(true).open(&file)?;
+                let name = file.display().to_string();
+                let a = add_systems(&mut f, meta.len(), &name, &mut opened, loader, verify)?;
+                f.sync_all()?;
+                emit(HelperEvent::Added {
+                    target: name,
+                    menu: a.menu,
+                });
+            } else if let Some(target_id) = target {
+                let drives = list_drives()?;
+                let d = check_target(&drives, &target_id, 0)?;
+                check_sector_size(d)?;
+                for path in &systems {
+                    check_not_holding(d, &std::fs::canonicalize(path)?)?;
+                }
+                let a = {
+                    let _prepared = prepare(d)?;
+                    let f = OpenOptions::new().read(true).write(true).open(&d.id.0)?;
+                    let len = disk_len(&f)?;
+                    let mut io = sectors::SectorIo::new(f, len);
+                    let a = add_systems(&mut io, len, &d.id.0, &mut opened, loader, verify)?;
+                    io.into_inner().sync_all()?;
+                    a
+                };
+                reread_partitions(d);
+                emit(HelperEvent::Added {
+                    target: d.id.0.clone(),
+                    menu: a.menu,
+                });
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Cmd::Personalize {
             image_file,
             target,
@@ -251,6 +351,94 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
     }
+}
+
+/// Add the systems to an opened drive, reporting progress as a write.
+fn add_systems<D: std::io::Read + std::io::Write + std::io::Seek>(
+    disk: &mut D,
+    len: u64,
+    target: &str,
+    systems: &mut [multiboot::NewSystem<std::fs::File>],
+    loader: Option<multiboot::Loader>,
+    verify: bool,
+) -> Result<multiboot::Added> {
+    let start = std::time::Instant::now();
+    let mut last = std::time::Instant::now();
+    let mut started = false;
+    let a = multiboot::add(
+        disk,
+        len / 512,
+        systems,
+        loader,
+        verify,
+        &mut |done, total| {
+            if !started {
+                emit(HelperEvent::Started {
+                    target: target.into(),
+                    total_bytes: total,
+                });
+                started = true;
+            }
+            if last.elapsed().as_millis() >= 500 || done == total {
+                let secs = start.elapsed().as_secs_f64().max(0.001);
+                emit(HelperEvent::Progress {
+                    target: target.into(),
+                    phase: hitch_core::protocol::Phase::Writing,
+                    done_bytes: done,
+                    total_bytes: total,
+                    bytes_per_sec: (done as f64 / secs) as u64,
+                });
+                last = std::time::Instant::now();
+            }
+        },
+    )
+    .with_context(|| format!("adding systems to {target}"))?;
+    emit(HelperEvent::Finished {
+        target: target.into(),
+        verified: verify,
+    });
+    Ok(a)
+}
+
+/// `N=VALUE` arguments for systems 1..=count, each at most once.
+fn indexed_args(args: &[String], count: usize, flag: &str) -> Result<HashMap<usize, String>> {
+    let mut out = HashMap::new();
+    for a in args {
+        let Some((n, v)) = a.split_once('=') else {
+            bail!("{flag} takes N=VALUE, got {a:?}");
+        };
+        let n: usize = n
+            .parse()
+            .map_err(|_| anyhow!("{flag}: {n:?} is not a system number"))?;
+        if n == 0 || n > count {
+            bail!("{flag} names system {n}; there are {count}");
+        }
+        if out.insert(n, v.to_string()).is_some() {
+            bail!("{flag} names system {n} twice");
+        }
+    }
+    Ok(out)
+}
+
+/// The menu's loader from a folder (its files are checked by the firmware's Secure Boot, not
+/// here; a wrong file only means the menu does not start).
+fn read_loader(dir: &Path) -> Result<multiboot::Loader> {
+    let get = |n: &str| -> Result<Vec<u8>> {
+        let p = dir.join(n);
+        let len = std::fs::metadata(&p)
+            .with_context(|| format!("reading {}", p.display()))?
+            .len();
+        if len > 16 << 20 {
+            bail!("{} is larger than 16 MiB", p.display());
+        }
+        Ok(std::fs::read(&p)?)
+    };
+    Ok(multiboot::Loader {
+        shim: get("shimx64.efi")?,
+        grub: get("grubx64.efi")?,
+        mm: get("mmx64.efi").ok(),
+        fixed_folder: None,
+    })
 }
 
 /// Drives written at once. USB hubs share their bandwidth, and every write reads the image

@@ -35,6 +35,9 @@ pub enum HelperEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         fs_uuid_kept: Option<String>,
     },
+    /// Systems were added to a drive next to what was on it (`add`); its start menu lists
+    /// `menu`, in order.
+    Added { target: String, menu: Vec<String> },
     /// Something went wrong; the helper exits non-zero after this.
     Error {
         target: Option<String>,
