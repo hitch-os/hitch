@@ -237,6 +237,301 @@ fn write_table<D: Write + Seek>(
     Ok(())
 }
 
+/// The basic data partition type, EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, as stored. Hitch gives
+/// it to the EFI partitions of systems that share a drive: the firmware then starts only the
+/// drive's menu, and each system's own loader is started from there.
+pub const BASIC_DATA_TYPE: Guid = [
+    0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44, 0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7,
+];
+
+/// A partition table being added to: the primary header and the entry array. Existing entries
+/// keep their place and contents; [`Table::add`] only fills empty slots in free space, and
+/// [`Table::shrink`] only moves one partition's end earlier (after its file system was shrunk).
+#[derive(Debug, Clone)]
+pub struct Table {
+    header: Vec<u8>,
+    entries: Vec<u8>,
+    entry_size: usize,
+    /// Where the old backup header was, when [`Table::reach_end`] moved it (to be cleared).
+    moved_backup: Option<u64>,
+    /// No table was on the drive: a protective MBR is written too.
+    new: bool,
+}
+
+impl Table {
+    /// Read the drive's table (both copies must agree on the layout of the entry array).
+    pub fn read<D: Read + Seek>(d: &mut D) -> Result<Table, GptError> {
+        let h = read_header(d, 1)?;
+        let entries = read_entries(d, &h)?;
+        Ok(Table {
+            entry_size: h.entry_size as usize,
+            header: h.raw,
+            entries,
+            moved_backup: None,
+            new: false,
+        })
+    }
+
+    /// A new, empty table for a drive of `sectors` (128 entries, as sgdisk makes them).
+    pub fn new_empty(sectors: u64, disk_guid: Guid) -> Result<Table, GptError> {
+        if sectors < 2048 + 34 {
+            return Err(GptError::Unsupported(format!(
+                "a drive of {sectors} sectors"
+            )));
+        }
+        let mut h = vec![0u8; MIN_HEADER];
+        h[..8].copy_from_slice(SIGNATURE);
+        h[8..12].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+        h[12..16].copy_from_slice(&(MIN_HEADER as u32).to_le_bytes());
+        h[24..32].copy_from_slice(&1u64.to_le_bytes());
+        h[32..40].copy_from_slice(&(sectors - 1).to_le_bytes());
+        h[40..48].copy_from_slice(&34u64.to_le_bytes());
+        h[48..56].copy_from_slice(&(sectors - 34).to_le_bytes());
+        h[56..72].copy_from_slice(&disk_guid);
+        h[72..80].copy_from_slice(&2u64.to_le_bytes());
+        h[80..84].copy_from_slice(&128u32.to_le_bytes());
+        h[84..88].copy_from_slice(&128u32.to_le_bytes());
+        Ok(Table {
+            header: h,
+            entries: vec![0u8; 128 * 128],
+            entry_size: 128,
+            moved_backup: None,
+            new: true,
+        })
+    }
+
+    fn entry_sectors(&self) -> u64 {
+        (self.entries.len() as u64).div_ceil(SECTOR)
+    }
+    pub fn first_usable(&self) -> u64 {
+        le64(&self.header, 40)
+    }
+    pub fn last_usable(&self) -> u64 {
+        le64(&self.header, 48)
+    }
+    pub fn backup_lba(&self) -> u64 {
+        le64(&self.header, 32)
+    }
+    pub fn disk_guid(&self) -> Guid {
+        self.header[56..72].try_into().expect("16 bytes")
+    }
+
+    /// The partitions, in slot order.
+    pub fn partitions(&self) -> Vec<Partition> {
+        let mut out = Vec::new();
+        for (i, e) in self.entries.chunks(self.entry_size).enumerate() {
+            let type_guid: Guid = e[..16].try_into().expect("16 bytes");
+            if type_guid == [0; 16] {
+                continue;
+            }
+            let name: Vec<u16> = e[56..128]
+                .chunks(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|&c| c != 0)
+                .collect();
+            out.push(Partition {
+                number: i as u32 + 1,
+                type_guid,
+                unique_guid: e[16..32].try_into().expect("16 bytes"),
+                first_lba: le64(e, 32),
+                last_lba: le64(e, 40),
+                name: String::from_utf16_lossy(&name),
+            });
+        }
+        out
+    }
+
+    /// A drive written from a smaller image keeps the image's backup table in the middle of
+    /// the drive, and the space after it unusable. Move the backup to the drive's last
+    /// sector, so that space can hold partitions. Nothing happens if it is there already.
+    pub fn reach_end(&mut self, sectors: u64) -> Result<(), GptError> {
+        let last = sectors - 1;
+        let old = self.backup_lba();
+        if old == last {
+            return Ok(());
+        }
+        if old > last {
+            return Err(GptError::Unsupported(format!(
+                "the table says the drive has {} sectors, it has {sectors}",
+                old + 1
+            )));
+        }
+        let last_usable = last - self.entry_sectors() - 1;
+        self.header[32..40].copy_from_slice(&last.to_le_bytes());
+        self.header[48..56].copy_from_slice(&last_usable.to_le_bytes());
+        self.moved_backup = Some(old);
+        Ok(())
+    }
+
+    /// Unused stretches between `first_usable` and `last_usable`, as (first, last) sectors,
+    /// starting on a multiple of `align` sectors and at least `align` long.
+    pub fn free(&self, align: u64) -> Vec<(u64, u64)> {
+        let mut parts: Vec<(u64, u64)> = self
+            .partitions()
+            .iter()
+            .map(|p| (p.first_lba, p.last_lba))
+            .collect();
+        parts.sort();
+        let mut out = Vec::new();
+        let mut at = self.first_usable();
+        let end = self.last_usable();
+        for (first, last) in parts.into_iter().chain([(end + 1, end + 1)]) {
+            let start = at.div_ceil(align) * align;
+            if first > start && first - start >= align {
+                out.push((start, first - 1));
+            }
+            at = at.max(last + 1);
+        }
+        out
+    }
+
+    /// Add a partition in an empty slot. It must lie in the usable area and overlap no other.
+    /// Returns its number.
+    pub fn add(
+        &mut self,
+        type_guid: Guid,
+        unique_guid: Guid,
+        first: u64,
+        last: u64,
+        name: &str,
+    ) -> Result<u32, GptError> {
+        if type_guid == [0; 16] || first > last {
+            return Err(GptError::Unsupported("an empty partition".into()));
+        }
+        if first < self.first_usable() || last > self.last_usable() {
+            return Err(GptError::Unsupported(format!(
+                "sectors {first}..={last} are outside the usable area {}..={}",
+                self.first_usable(),
+                self.last_usable()
+            )));
+        }
+        if let Some(p) = self
+            .partitions()
+            .iter()
+            .find(|p| first <= p.last_lba && p.first_lba <= last)
+        {
+            return Err(GptError::Unsupported(format!(
+                "sectors {first}..={last} overlap partition {}",
+                p.number
+            )));
+        }
+        let name16: Vec<u16> = name.encode_utf16().collect();
+        if name16.len() > 36 {
+            return Err(GptError::Unsupported(format!(
+                "the name {name:?} is too long"
+            )));
+        }
+        let size = self.entry_size;
+        let Some(slot) = self.entries.chunks(size).position(|e| e[..16] == [0; 16]) else {
+            return Err(GptError::Unsupported("the partition table is full".into()));
+        };
+        let e = &mut self.entries[slot * size..(slot + 1) * size];
+        e.fill(0);
+        e[..16].copy_from_slice(&type_guid);
+        e[16..32].copy_from_slice(&unique_guid);
+        e[32..40].copy_from_slice(&first.to_le_bytes());
+        e[40..48].copy_from_slice(&last.to_le_bytes());
+        for (j, c) in name16.iter().enumerate() {
+            e[56 + 2 * j..58 + 2 * j].copy_from_slice(&c.to_le_bytes());
+        }
+        Ok(slot as u32 + 1)
+    }
+
+    /// Move partition `number`'s last sector to `new_last` (earlier, never later): the file
+    /// system in it must already end before `new_last + 1`.
+    pub fn shrink(&mut self, number: u32, new_last: u64) -> Result<(), GptError> {
+        let p = self
+            .partitions()
+            .into_iter()
+            .find(|p| p.number == number)
+            .ok_or_else(|| GptError::Unsupported(format!("no partition {number}")))?;
+        if new_last < p.first_lba || new_last >= p.last_lba {
+            return Err(GptError::Unsupported(format!(
+                "partition {number} ({}..={}) can't end at {new_last}",
+                p.first_lba, p.last_lba
+            )));
+        }
+        let size = self.entry_size;
+        let e = &mut self.entries[(number as usize - 1) * size..number as usize * size];
+        e[40..48].copy_from_slice(&new_last.to_le_bytes());
+        Ok(())
+    }
+
+    /// Write both copies (backup first, so an interrupted write leaves the old primary
+    /// valid), and for a new table a protective MBR; a moved backup's old header is cleared.
+    pub fn write<D: Read + Write + Seek>(&self, d: &mut D) -> Result<(), GptError> {
+        let crc = crc32(&self.entries);
+        let backup_lba = self.backup_lba();
+        let backup_entries = backup_lba - self.entry_sectors();
+
+        let finish = |mut raw: Vec<u8>| {
+            raw[88..92].copy_from_slice(&crc.to_le_bytes());
+            raw[16..20].fill(0);
+            let c = crc32(&raw);
+            raw[16..20].copy_from_slice(&c.to_le_bytes());
+            raw
+        };
+        let mut backup = self.header.clone();
+        backup[24..32].copy_from_slice(&backup_lba.to_le_bytes());
+        backup[32..40].copy_from_slice(&1u64.to_le_bytes());
+        backup[72..80].copy_from_slice(&backup_entries.to_le_bytes());
+        d.seek(SeekFrom::Start(backup_entries * SECTOR))?;
+        d.write_all(&self.entries)?;
+        d.seek(SeekFrom::Start(backup_lba * SECTOR))?;
+        d.write_all(&finish(backup))?;
+
+        d.seek(SeekFrom::Start(le64(&self.header, 72) * SECTOR))?;
+        d.write_all(&self.entries)?;
+        d.seek(SeekFrom::Start(SECTOR))?;
+        d.write_all(&finish(self.header.clone()))?;
+
+        if let Some(old) = self.moved_backup {
+            d.seek(SeekFrom::Start(old * SECTOR))?;
+            d.write_all(&[0u8; SECTOR as usize])?;
+        }
+        if self.new || self.moved_backup.is_some() {
+            self.write_protective_mbr(d, backup_lba + 1)?;
+        }
+        d.flush()?;
+        Ok(())
+    }
+
+    /// A protective MBR (one partition of type EE over the whole drive). An existing MBR is
+    /// only touched if it is a plain protective one (never a hybrid MBR).
+    fn write_protective_mbr<D: Read + Write + Seek>(
+        &self,
+        d: &mut D,
+        sectors: u64,
+    ) -> Result<(), GptError> {
+        let mut entry = [0u8; 16];
+        entry[2] = 0x02; // CHS of LBA 1
+        entry[4] = 0xee;
+        entry[5..8].copy_from_slice(&[0xff, 0xff, 0xff]);
+        entry[8..12].copy_from_slice(&1u32.to_le_bytes());
+        let size = u32::try_from(sectors - 1).unwrap_or(u32::MAX);
+        entry[12..16].copy_from_slice(&size.to_le_bytes());
+        let mut mbr = [0u8; SECTOR as usize];
+        if self.new {
+            mbr[446..462].copy_from_slice(&entry);
+            mbr[510] = 0x55;
+            mbr[511] = 0xaa;
+        } else {
+            d.seek(SeekFrom::Start(0))?;
+            d.read_exact(&mut mbr)?;
+            let plain = mbr[510..512] == [0x55, 0xaa]
+                && mbr[446 + 4] == 0xee
+                && mbr[462..510].iter().all(|&b| b == 0);
+            if !plain {
+                return Ok(());
+            }
+            mbr[446 + 12..446 + 16].copy_from_slice(&entry[12..16]);
+        }
+        d.seek(SeekFrom::Start(0))?;
+        d.write_all(&mbr)?;
+        Ok(())
+    }
+}
+
 /// CRC-32 (IEEE 802.3), as GPT uses.
 pub fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;
@@ -419,6 +714,88 @@ mod tests {
 
         let mut d = std::io::Cursor::new(vec![0u8; 8192 * 512]);
         assert!(matches!(read(&mut d), Err(GptError::NotGpt)));
+    }
+
+    #[test]
+    fn table_adds_partitions_in_free_space_only() {
+        let mut d = disk(65536); // root fills the rest: no free space yet
+        let mut t = Table::read(&mut d).unwrap();
+        assert!(t.free(2048).is_empty());
+        // Shrink nothing; a bigger drive instead: the image was written to a larger disk.
+        let mut big = d.get_ref().clone();
+        big.resize(131072 * 512, 0);
+        let mut d = std::io::Cursor::new(big);
+        t.reach_end(131072).unwrap();
+        assert_eq!(t.backup_lba(), 131071);
+        assert_eq!(t.last_usable(), 131071 - 33);
+        assert_eq!(t.free(2048), vec![(65536, 131071 - 33)]);
+        // Overlapping an existing partition or leaving the usable area is refused.
+        assert!(t.add(LINUX_ROOT, [9; 16], 60000, 70000, "x").is_err());
+        assert!(t.add(LINUX_ROOT, [9; 16], 70000, 131071, "x").is_err());
+        let n = t
+            .add(BASIC_DATA_TYPE, [7; 16], 65536, 69631, "hitch-esp")
+            .unwrap();
+        assert_eq!(n, 3);
+        assert!(t.add(LINUX_ROOT, [8; 16], 69000, 70000, "x").is_err());
+        t.add(LINUX_ROOT, [8; 16], 69632, 100000, "hitch-root")
+            .unwrap();
+        t.write(&mut d).unwrap();
+
+        // Both copies valid; the old partitions untouched; the old backup header cleared.
+        let g = read(&mut d).unwrap();
+        assert_eq!(g.partitions.len(), 4);
+        assert_eq!(g.partitions[0].unique_guid, [0x22; 16]);
+        assert_eq!(g.partitions[1].last_lba, 65536 - 34);
+        assert_eq!(g.partitions[2].name, "hitch-esp");
+        assert_eq!(g.partitions[3].first_lba, 69632);
+        assert_eq!(g.backup_lba, 131071);
+        let b = read_header(&mut d, 131071).unwrap();
+        assert_eq!(
+            read_entries(&mut d, &b).unwrap(),
+            Table::read(&mut d).unwrap().entries
+        );
+        assert!(read_header(&mut d, 65535).is_err());
+        let t = Table::read(&mut d).unwrap();
+        assert_eq!(t.free(2048), vec![(100352, 131071 - 33)]);
+    }
+
+    #[test]
+    fn a_partition_shrinks_and_frees_the_space_after_it() {
+        let sectors = 1 << 16;
+        let mut d = disk(sectors);
+        let mut t = Table::new_empty(sectors, [7; 16]).unwrap();
+        let n = t
+            .add(BASIC_DATA_TYPE, [1; 16], 2048, 40_000, "Win")
+            .unwrap();
+        t.shrink(n, 20_479).unwrap();
+        assert!(t.shrink(n, 30_000).is_err(), "never later");
+        assert!(t.shrink(n, 100).is_err(), "never before its start");
+        assert!(t.shrink(9, 100).is_err(), "no such partition");
+        t.write(&mut d).unwrap();
+        let back = Table::read(&mut d).unwrap();
+        let p = &back.partitions()[0];
+        assert_eq!(
+            (p.first_lba, p.last_lba, p.name.as_str()),
+            (2048, 20_479, "Win")
+        );
+        assert_eq!(p.unique_guid, [1; 16]);
+        assert_eq!(back.free(2048).first(), Some(&(20_480, back.last_usable())));
+    }
+
+    #[test]
+    fn a_new_table_has_a_protective_mbr() {
+        let mut d = std::io::Cursor::new(vec![0u8; 16384 * 512]);
+        let mut t = Table::new_empty(16384, [5; 16]).unwrap();
+        assert_eq!(t.free(2048), vec![(2048, 16384 - 34)]);
+        t.add(ESP_TYPE, [6; 16], 2048, 4095, "hitch-menu").unwrap();
+        t.write(&mut d).unwrap();
+        let g = read(&mut d).unwrap();
+        assert_eq!(g.disk_guid, [5; 16]);
+        assert_eq!(g.esp().unwrap().name, "hitch-menu");
+        let mbr = &d.get_ref()[..512];
+        assert_eq!(mbr[446 + 4], 0xee);
+        assert_eq!(&mbr[510..], &[0x55, 0xaa]);
+        assert_eq!(u32::from_le_bytes(mbr[458..462].try_into().unwrap()), 16383);
     }
 
     #[test]

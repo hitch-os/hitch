@@ -53,6 +53,13 @@ pub struct Job {
     /// "Copy a disk image": (path, qemu-img format). Every target gets an exact copy; nothing
     /// is built.
     pub copy_image: Option<(PathBuf, &'static str)>,
+    /// Keep what is on the (single) drive: the system is added in its free space under this
+    /// name in the drive's start menu (`hitch-helper add`), instead of erasing it.
+    pub add_name: Option<String>,
+    /// With `add_name`: shrink the drive's NTFS partition to make room (`--make-room`).
+    pub make_room: bool,
+    /// With `add_name`: the space the system gets, in bytes (`--size`); the rest stays free.
+    pub add_size: Option<u64>,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -975,12 +982,51 @@ async fn make_virtual_disk(
     Ok(())
 }
 
-async fn write_drives(
+/// The menu entry's name in the PC's firmware boot menu, for a start menu on an internal drive.
+const MENU_BOOT_LABEL: &str = "hitch start menu";
+
+/// `hitch-helper`'s arguments for the drives: `write` (each target with its firstboot.conf,
+/// written into the work folder), or `add` for the one drive whose contents stay.
+fn helper_args(
     job: &Job,
     image: &Path,
     targets: &[(String, String)],
-    tx: &mut mpsc::Sender<Event>,
-) -> Result<(), String> {
+    fallback: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    if let Some(name) = &job.add_name {
+        // Next to what is on the drive: one drive, the built system added in its free space.
+        let [(target, conf)] = targets else {
+            return Err("keeping what's on a drive works with one drive at a time".into());
+        };
+        let path = job.work.join("firstboot-1.conf");
+        write_private(&path, conf)?;
+        let mut add = vec![
+            "add".to_string(),
+            "--target".into(),
+            target.clone(),
+            "--system".into(),
+            image.display().to_string(),
+            "--firstboot".into(),
+            format!("1={}", path.display()),
+            "--name".into(),
+            format!("1={name}"),
+            "--verify".into(),
+        ];
+        if let Some(dir) = fallback {
+            add.extend(["--fallback-loader".into(), dir.display().to_string()]);
+        }
+        if job.make_room {
+            add.push("--make-room".into());
+        }
+        if let Some(size) = job.add_size {
+            add.extend(["--size".into(), format!("1={size}")]);
+        }
+        if job.boot_label.is_some() {
+            // The firmware starts the menu, which starts every system on the drive.
+            add.extend(["--boot-label".into(), MENU_BOOT_LABEL.into()]);
+        }
+        return Ok(add);
+    }
     let mut write = vec![
         "write".to_string(),
         "--image".into(),
@@ -1001,12 +1047,40 @@ async fn write_drives(
             write.extend(["--firstboot".into(), format!("{target}={}", path.display())]);
         }
     }
+    Ok(write)
+}
+
+async fn write_drives(
+    job: &Job,
+    image: &Path,
+    targets: &[(String, String)],
+    tx: &mut mpsc::Sender<Event>,
+) -> Result<(), String> {
+    let fallback = if job.add_name.is_some() {
+        // Only needed when no loader on the drive or in the system can be the start menu;
+        // the helper decides. Without it, such a drive is refused in words.
+        match fetch_fedora_loader(&job.work).await {
+            Ok(dir) => Some(dir),
+            Err(e) => {
+                let _ = tx
+                    .send(Event::Note(format!(
+                        "Fedora's start-menu loader could not be fetched ({e}); going on without it"
+                    )))
+                    .await;
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let write = helper_args(job, image, targets, fallback.as_deref())?;
     #[cfg(windows)]
     let r = run_elevated_helper(&write, &job.work, tx).await;
     #[cfg(target_os = "linux")]
     let r = {
         let helper = tool("hitch-helper");
-        if !is_root() {
+        // `add` reads and writes the whole drive itself: always as root.
+        if !is_root() && job.add_name.is_none() {
             match run_tool_once(&helper, &write, false, true, tx, |line| {
                 HelperEvent::from_line(line).ok().map(Event::Helper)
             })
@@ -1109,6 +1183,80 @@ fn client() -> Result<reqwest::Client, String> {
         .connect_timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())
+}
+
+/// Fedora's signed loader (shim + GRUB) for a drive's start menu, unpacked into
+/// `work/fedora-loader/` for `hitch-helper add --fallback-loader`: the newest packages of the
+/// newest Fedora release whose key Hitch carries, each checked against that key. Fetched again
+/// after a day. `None` when it can't be had (offline, say): the helper then decides without it.
+pub async fn fetch_fedora_loader(work: &Path) -> Result<PathBuf, String> {
+    use hitch_core::fedora_loader as fl;
+    let dir = work.join("fedora-loader");
+    let fresh = std::fs::metadata(dir.join("grubx64.efi"))
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(24 * 3600));
+    if fresh && dir.join("shimx64.efi").exists() {
+        return Ok(dir);
+    }
+    let http = client()?;
+    let mut last = String::from("no Fedora release had both packages");
+    'release: for (release, _) in fl::RELEASES {
+        let mut files = Vec::new();
+        for package in fl::PACKAGES {
+            let mut got = None;
+            for listing in fl::listing_urls(release, &package) {
+                let Some(html) = index_text(&http, &listing).await else {
+                    continue;
+                };
+                let Some(file) = fl::newest_in_listing(&html, package.name) else {
+                    continue;
+                };
+                let url = format!("{listing}{file}");
+                let bytes = match http
+                    .get(&url)
+                    .timeout(Duration::from_secs(300))
+                    .send()
+                    .await
+                    .and_then(|r| r.error_for_status())
+                {
+                    Ok(r) => match r.bytes().await {
+                        Ok(b) => b,
+                        Err(e) => {
+                            last = format!("{url}: {e}");
+                            continue;
+                        }
+                    },
+                    Err(e) => {
+                        last = format!("{url}: {e}");
+                        continue;
+                    }
+                };
+                match fl::unpack(&file, &bytes, &package) {
+                    Ok(f) => {
+                        got = Some(f);
+                        break;
+                    }
+                    Err(e) => last = e.to_string(),
+                }
+            }
+            match got {
+                Some(f) => files.extend(f),
+                None => continue 'release,
+            }
+        }
+        let tmp = work.join("fedora-loader.part");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        for (name, data) in &files {
+            std::fs::write(tmp.join(name), data).map_err(|e| e.to_string())?;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
+        return Ok(dir);
+    }
+    Err(last)
 }
 
 /// Where the signed catalog is published (by `.github/workflows/catalog.yml`).
@@ -2220,17 +2368,27 @@ pub fn demo_drives() -> Vec<Drive> {
         is_system_disk: system,
         mountpoints: vec![],
         warnings: warnings.iter().map(|w| w.to_string()).collect(),
+        layout: None,
     };
+    // A drive with files and room left: "Keep what's on the drive" is offered for it.
+    let mut t7 = d(
+        "/dev/sdc",
+        "Samsung T7",
+        500,
+        Bus::Usb,
+        false,
+        &["Contains Windows or NTFS data"],
+    );
+    t7.layout = Some(hitch_core::Layout {
+        table: hitch_core::PartitionTable::Gpt,
+        largest_free_bytes: 99_000_000_000,
+        shrinkable_bytes: 400_000_000_000,
+        shrinkable_used_bytes: Some(180_000_000_000),
+        shrinkable_fs: Some("ntfs".into()),
+    });
     vec![
         d("/dev/sdb", "SanDisk Extreme", 128, Bus::Usb, false, &[]),
-        d(
-            "/dev/sdc",
-            "Samsung T7",
-            500,
-            Bus::Usb,
-            false,
-            &["Contains data"],
-        ),
+        t7,
         d(
             "/dev/sdd",
             "Kingston DataTraveler",
@@ -2505,6 +2663,9 @@ mod tests {
             windows_hostname: None,
             windows_account: None,
             copy_image: Some((src.clone(), img.format)),
+            add_name: None,
+            make_room: false,
+            add_size: None,
         };
         let mut events = std::pin::pin!(run(job));
         let mut finished = 0;
@@ -2534,6 +2695,69 @@ mod tests {
             );
             std::fs::remove_file(&back).unwrap();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keeping_a_drive_asks_the_helper_to_add_once() {
+        let dir = std::env::temp_dir().join(format!("hitch-args-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut job = Job {
+            demo: false,
+            family: Family::Casper,
+            entry_id: "ubuntu".into(),
+            iso: None,
+            download: None,
+            work: dir.clone(),
+            targets: vec![],
+            language: hitch_core::lang::LANGUAGES[0],
+            keyboard: "us",
+            direct_to_drive: false,
+            boot_label: Some("Ubuntu (Hitch)".into()),
+            this_pc: true,
+            windows_edition_index: None,
+            windows_hostname: None,
+            windows_account: None,
+            copy_image: None,
+            add_name: Some("Ubuntu 26.04".into()),
+            make_room: true,
+            add_size: Some(30_000_000_000),
+        };
+        let targets = [("/dev/sdb".to_string(), "hostname=a\n".to_string())];
+        let img = Path::new("os.img");
+        let a = helper_args(&job, img, &targets, Some(Path::new("fl"))).unwrap();
+        let count = |f: &str| a.iter().filter(|x| *x == f).count();
+        assert_eq!(a[0], "add");
+        for (flag, n) in [
+            ("--target", 1),
+            ("--system", 1),
+            ("--firstboot", 1),
+            ("--name", 1),
+            ("--make-room", 1),
+            ("--size", 1),
+            ("--fallback-loader", 1),
+            ("--boot-label", 1),
+            ("--image", 0),
+        ] {
+            assert_eq!(count(flag), n, "{flag} in {a:?}");
+        }
+        let after = |f: &str| a[a.iter().position(|x| x == f).unwrap() + 1].clone();
+        assert_eq!(after("--target"), "/dev/sdb");
+        assert!(after("--firstboot").starts_with("1="));
+        assert_eq!(after("--size"), "1=30000000000");
+        assert_eq!(after("--boot-label"), MENU_BOOT_LABEL);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("firstboot-1.conf")).unwrap(),
+            "hostname=a\n"
+        );
+        // Two drives can't be kept at once; a plain write names each drive with its own conf.
+        let two = [targets[0].clone(), ("/dev/sdc".into(), "x".into())];
+        assert!(helper_args(&job, img, &two, None).is_err());
+        job.add_name = None;
+        let w = helper_args(&job, img, &two, None).unwrap();
+        assert_eq!(w[0], "write");
+        assert_eq!(w.iter().filter(|x| *x == "--target").count(), 2);
+        assert!(w.iter().any(|x| x.starts_with("/dev/sdc=")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2629,6 +2853,24 @@ mod tests {
         assert!(inspect_image(empty).await.is_err());
         assert!(inspect_image(dir.join("x.iso")).await.is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Fedora's start-menu loader from Fedora's servers, each package checked against its key.
+    #[tokio::test]
+    #[ignore = "needs the network"]
+    async fn fedoras_loader_is_fetched_and_checked() {
+        let work = std::env::temp_dir().join(format!("hitch-fl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(&work).unwrap();
+        let dir = fetch_fedora_loader(&work).await.unwrap();
+        for f in ["shimx64.efi", "grubx64.efi", "mmx64.efi"] {
+            let data = std::fs::read(dir.join(f)).unwrap();
+            assert!(data.starts_with(b"MZ") && data.len() > 100_000, "{f}");
+        }
+        // Fetched once a day: the second call uses the folder.
+        let again = fetch_fedora_loader(&work).await.unwrap();
+        assert_eq!(again, dir);
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     /// `cargo test -p hitch-gui -- --ignored`: the published catalog is signed by Hitch's key

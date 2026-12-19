@@ -337,6 +337,16 @@ impl Progress {
                     d.state = DriveState::Done;
                 }
             }
+            HelperEvent::Log { line } => self.log("write", line),
+            HelperEvent::Added { target, menu } => {
+                self.log(
+                    "write",
+                    format!("{target}: start menu with {}", menu.join(", ")),
+                );
+                if let Some(d) = self.drive(&target) {
+                    d.state = DriveState::Done;
+                }
+            }
             HelperEvent::Error { target, message } => {
                 // One drive failing stays with that drive; the job's error comes at the end.
                 if let Some(t) = &target

@@ -4,7 +4,7 @@
 //! helper no longer needs to run as root; polkit then asks the user per write.
 
 use anyhow::{Context, Result, bail};
-use hitch_core::{Bus, Drive, DriveId};
+use hitch_core::{Bus, Drive, DriveId, Layout, PartitionTable};
 use serde::Deserialize;
 use std::process::Command;
 
@@ -30,6 +30,15 @@ struct Dev {
     mountpoints: Vec<Option<String>>,
     #[serde(default)]
     fstype: Option<String>,
+    /// Bytes its file system holds; only while it is mounted.
+    #[serde(default)]
+    fsused: Option<u64>,
+    /// The partition table type ("gpt", "dos"), on disks.
+    #[serde(default)]
+    pttype: Option<String>,
+    /// A partition's first sector (512-byte units).
+    #[serde(default)]
+    start: Option<u64>,
     #[serde(default)]
     children: Vec<Dev>,
 }
@@ -51,16 +60,18 @@ fn bool_or_int<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error>
 }
 
 pub fn list_drives() -> Result<Vec<Drive>> {
-    let out = Command::new("lsblk")
-        .args([
-            "--json",
-            "--bytes",
-            "--tree",
-            "--output",
-            "PATH,TYPE,SIZE,MODEL,TRAN,RM,MOUNTPOINTS,FSTYPE",
-        ])
-        .output()
-        .context("running lsblk")?;
+    const COLUMNS: &str = "PATH,TYPE,SIZE,MODEL,TRAN,RM,MOUNTPOINTS,FSTYPE,PTTYPE,START";
+    let run = |columns: &str| {
+        Command::new("lsblk")
+            .args(["--json", "--bytes", "--tree", "--output", columns])
+            .output()
+            .context("running lsblk")
+    };
+    // FSUSED needs util-linux 2.33 (2019); without it, listing goes on without.
+    let mut out = run(&format!("{COLUMNS},FSUSED"))?;
+    if !out.status.success() {
+        out = run(COLUMNS)?;
+    }
     if !out.status.success() {
         bail!(
             "lsblk failed: {}",
@@ -89,6 +100,7 @@ fn mounts_of(d: &Dev, out: &mut Vec<String>) {
 }
 
 fn to_drive(d: Dev) -> Drive {
+    let layout = layout_of(&d);
     let mut mountpoints = Vec::new();
     mounts_of(&d, &mut mountpoints);
     let is_system_disk = mountpoints
@@ -134,7 +146,45 @@ fn to_drive(d: Dev) -> Drive {
         is_system_disk,
         mountpoints,
         warnings,
+        layout,
     }
+}
+
+/// The partition table and the largest free stretch, from what lsblk says.
+fn layout_of(d: &Dev) -> Option<Layout> {
+    let size = d.size?;
+    let table = match d.pttype.as_deref() {
+        Some("gpt") => PartitionTable::Gpt,
+        Some("dos") => PartitionTable::Mbr,
+        Some(_) => return None,
+        None if d.children.is_empty() => PartitionTable::None,
+        None => return None,
+    };
+    let mut parts = Vec::new();
+    for c in &d.children {
+        parts.push((c.start? * 512, c.size?));
+    }
+    // What `add --make-room` can shrink here (room.rs): NTFS, ext2/3/4, btrfs.
+    let shrinkable = |c: &&Dev| -> Option<&'static str> {
+        match c.fstype.as_deref()? {
+            "ntfs" => Some("ntfs"),
+            "ext2" | "ext3" | "ext4" => Some("ext4"),
+            "btrfs" => Some("btrfs"),
+            _ => None,
+        }
+    };
+    let ntfs = d
+        .children
+        .iter()
+        .filter(|c| shrinkable(c).is_some() && c.size.is_some())
+        .max_by_key(|c| c.size);
+    Some(Layout {
+        table,
+        largest_free_bytes: hitch_core::drive::largest_free(size, &parts),
+        shrinkable_bytes: ntfs.and_then(|c| c.size).unwrap_or(0),
+        shrinkable_used_bytes: ntfs.and_then(|c| c.fsused),
+        shrinkable_fs: ntfs.as_ref().and_then(shrinkable).map(String::from),
+    })
 }
 
 /// Hitch's images use 512-byte sectors; a drive that reports another logical sector size
@@ -221,5 +271,37 @@ mod tests {
         assert_eq!(usb.bus, Bus::Usb);
         assert_eq!(usb.model, "SanDisk Extreme");
         assert!(usb.warnings.iter().any(|w| w == "Mounted"));
+        // No PTTYPE/START in this (older lsblk) sample: the layout is unknown.
+        assert!(usb.layout.is_none());
+    }
+
+    #[test]
+    fn layout_from_partition_starts() {
+        let json = r#"{"blockdevices":[
+          {"path":"/dev/sdc","type":"disk","size":32212254720,"model":"Stick","tran":"usb","rm":true,"mountpoints":[null],"pttype":"gpt",
+           "children":[
+             {"path":"/dev/sdc1","type":"part","size":536870912,"start":2048,"mountpoints":[null],"fstype":"vfat"},
+             {"path":"/dev/sdc2","type":"part","size":10737418240,"start":1050624,"mountpoints":[null],"fstype":"ext4"},
+             {"path":"/dev/sdc3","type":"part","size":4294967296,"start":22022144,"mountpoints":["/media/x"],"fstype":"ntfs","fsused":1000000000}
+           ]},
+          {"path":"/dev/sdd","type":"disk","size":16106127360,"model":"Blank","tran":"usb","rm":true,"mountpoints":[null]},
+          {"path":"/dev/sde","type":"disk","size":16106127360,"model":"Old","tran":"usb","rm":true,"mountpoints":[null],"pttype":"dos",
+           "children":[{"path":"/dev/sde1","type":"part","size":16105078784,"start":2048,"mountpoints":[null],"fstype":"vfat"}]}
+        ]}"#;
+        let d = parse_lsblk(json).unwrap();
+        let l = d[0].layout.as_ref().unwrap();
+        assert_eq!(l.table, PartitionTable::Gpt);
+        // 30 GiB disk; 0.5 + 10 GiB used from 1 MiB on; the last MiB kept.
+        assert_eq!(
+            l.largest_free_bytes,
+            32212254720 - (1 << 20) - 536870912 - 10737418240 - 4294967296 - (1 << 20)
+        );
+        // The largest partition Hitch can shrink: the ext4 one (what it holds unknown: unmounted).
+        assert_eq!(l.shrinkable_bytes, 10737418240);
+        assert_eq!(l.shrinkable_used_bytes, None);
+        assert_eq!(l.shrinkable_fs.as_deref(), Some("ext4"));
+        assert_eq!(d[1].layout.as_ref().unwrap().table, PartitionTable::None);
+        assert_eq!(d[2].layout.as_ref().unwrap().table, PartitionTable::Mbr);
+        assert_eq!(d[2].layout.as_ref().unwrap().largest_free_bytes, 0);
     }
 }

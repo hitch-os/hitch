@@ -31,6 +31,59 @@ pub struct Drive {
     pub mountpoints: Vec<String>,
     /// Hints such as "contains Windows" for the confirmation screen.
     pub warnings: Vec<String>,
+    /// Its partition table and free space, for adding systems next to what is on it.
+    /// Absent when the helper could not tell (older helpers, virtual disks).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
+}
+
+/// What a drive's partition table says about room for more systems.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Layout {
+    pub table: PartitionTable,
+    /// The largest unallocated stretch, in whole MiB (as bytes).
+    pub largest_free_bytes: u64,
+    /// The largest partition `hitch-helper add --make-room` may shrink (0: none): NTFS, and on
+    /// Linux also ext2/3/4 and btrfs. How much it can give depends on what it holds; the helper
+    /// finds out.
+    #[serde(default, alias = "shrinkable_bytes")]
+    pub shrinkable_bytes: u64,
+    /// What its file system holds, when known (on Linux only while it is mounted): for
+    /// estimating how much it can give. The helper finds the exact amount when writing.
+    #[serde(default, alias = "shrinkable_used_bytes")]
+    pub shrinkable_used_bytes: Option<u64>,
+    /// Its file system: "ntfs", "ext4" (also ext2/3) or "btrfs".
+    #[serde(default)]
+    pub shrinkable_fs: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PartitionTable {
+    Gpt,
+    Mbr,
+    /// A blank drive.
+    None,
+}
+
+const MIB: u64 = 1 << 20;
+
+/// The largest unallocated stretch of a disk of `size` bytes holding partitions at
+/// (start, length) in bytes: whole MiB, keeping the first MiB and the last MiB (the partition
+/// tables) out.
+pub fn largest_free(size: u64, parts: &[(u64, u64)]) -> u64 {
+    let end = (size / MIB).saturating_sub(1) * MIB;
+    let mut parts: Vec<(u64, u64)> = parts.to_vec();
+    parts.sort();
+    let mut at = MIB;
+    let mut best = 0;
+    for (start, len) in parts.into_iter().chain([(end, 0)]) {
+        let from = at.div_ceil(MIB) * MIB;
+        let to = start.min(end) / MIB * MIB;
+        best = best.max(to.saturating_sub(from));
+        at = at.max(start + len);
+    }
+    best
 }
 
 impl Drive {
@@ -61,6 +114,7 @@ impl Drive {
             is_system_disk: false,
             mountpoints: Vec::new(),
             warnings: Vec::new(),
+            layout: None,
         }
     }
 
@@ -104,6 +158,19 @@ pub fn human_bytes(b: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn largest_free_stretch() {
+        const G: u64 = 1 << 30;
+        // Blank: all but the first and last MiB.
+        assert_eq!(largest_free(8 * G, &[]), 8 * G - 2 * MIB);
+        // A partition from 1 MiB to 2 GiB, another from 5 to 6 GiB: 3 GiB between them.
+        let parts = [(MIB, 2 * G - MIB), (5 * G, G)];
+        assert_eq!(largest_free(8 * G, &parts), 3 * G);
+        assert_eq!(largest_free(7 * G, &parts), 3 * G);
+        // Full.
+        assert_eq!(largest_free(2 * G, &[(MIB, 2 * G - 2 * MIB)]), 0);
+    }
 
     #[test]
     fn human_sizes() {

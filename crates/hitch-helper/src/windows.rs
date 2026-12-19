@@ -2,7 +2,7 @@
 //! from), written as `\\.\PhysicalDriveN` after every volume on them is locked and dismounted.
 
 use anyhow::{Context, Result, anyhow, bail};
-use hitch_core::{Bus, Drive, DriveId};
+use hitch_core::{Bus, Drive, DriveId, Layout, PartitionTable};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fs::File;
@@ -28,6 +28,18 @@ pub struct Disk {
     pub sector: u32,
     #[serde(default)]
     pub partitions: u32,
+    /// `MSFT_Disk.PartitionStyle`: RAW, MBR or GPT (a number or its name).
+    #[serde(default)]
+    pub style: serde_json::Value,
+    /// `MSFT_Disk.LargestFreeExtent`, in bytes.
+    #[serde(default)]
+    pub free: u64,
+    /// The largest NTFS partition's size, in bytes (0: none).
+    #[serde(default)]
+    pub ntfs: u64,
+    /// What that partition's file system holds, in bytes.
+    #[serde(default)]
+    pub ntfs_used: Option<u64>,
     #[serde(default)]
     pub letters: Vec<String>,
     #[serde(default)]
@@ -42,6 +54,13 @@ $ErrorActionPreference = 'Stop'
 $out = foreach ($d in Get-Disk) {
     $parts = @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue)
     $vols = @($parts | Get-Volume -ErrorAction SilentlyContinue)
+    $ntfs = @($parts | ForEach-Object {
+        $p = $_
+        $v = $p | Get-Volume -ErrorAction SilentlyContinue
+        if ($v -and $v.FileSystem -eq 'NTFS') {
+            [pscustomobject]@{ Size = [uint64]$p.Size; Used = [uint64]($v.Size - $v.SizeRemaining) }
+        }
+    } | Sort-Object Size -Descending | Select-Object -First 1)
     [pscustomobject]@{
         Number      = [int]$d.Number
         Name        = [string]$d.FriendlyName
@@ -51,6 +70,10 @@ $out = foreach ($d in Get-Disk) {
         System      = [bool]$d.IsSystem
         Sector      = [int]$d.LogicalSectorSize
         Partitions  = $parts.Count
+        Style       = "$($d.PartitionStyle)"
+        Free        = [uint64]$d.LargestFreeExtent
+        Ntfs        = $(if ($ntfs) { $ntfs[0].Size } else { [uint64]0 })
+        NtfsUsed    = $(if ($ntfs) { $ntfs[0].Used } else { $null })
         Letters     = @($parts | Where-Object { $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter })
         Volumes     = @($parts | ForEach-Object { $_.AccessPaths } | Where-Object { $_ -like '\\?\Volume*' })
         FileSystems = @($vols | ForEach-Object { [string]$_.FileSystem } | Where-Object { $_ })
@@ -153,7 +176,34 @@ pub fn to_drive(d: &Disk) -> Drive {
         is_system_disk: d.boot || d.system,
         mountpoints,
         warnings,
+        layout: layout_of(d),
     }
+}
+
+/// The partition table and the largest free stretch (whole MiB), as Windows reports them.
+fn layout_of(d: &Disk) -> Option<Layout> {
+    let s = match &d.style {
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => s.to_ascii_lowercase(),
+        _ => return None,
+    };
+    // MSFT_Disk.PartitionStyle: 0 RAW, 1 MBR, 2 GPT.
+    let (table, free) = match s.as_str() {
+        "0" | "raw" => (
+            PartitionTable::None,
+            hitch_core::drive::largest_free(d.size, &[]),
+        ),
+        "1" | "mbr" => (PartitionTable::Mbr, d.free),
+        "2" | "gpt" => (PartitionTable::Gpt, d.free),
+        _ => return None,
+    };
+    Some(Layout {
+        table,
+        largest_free_bytes: free / (1 << 20) * (1 << 20),
+        shrinkable_bytes: d.ntfs,
+        shrinkable_used_bytes: d.ntfs_used,
+        shrinkable_fs: (d.ntfs > 0).then(|| "ntfs".into()),
+    })
 }
 
 fn last(drive: &Drive) -> Result<std::sync::MutexGuard<'static, Option<HashMap<String, Disk>>>> {

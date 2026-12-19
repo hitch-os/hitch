@@ -122,6 +122,20 @@ pub fn replace_on_esp<D: Read + Write + Seek>(
     let Some(esp) = table.esp().cloned() else {
         return Ok(0);
     };
+    replace_in_fat(disk, &esp, old, new)
+}
+
+/// [`replace_on_esp`] on a given FAT partition (a system's own EFI partition on a drive it
+/// shares, where it has the basic data type).
+pub fn replace_in_fat<D: Read + Write + Seek>(
+    disk: &mut D,
+    esp: &gpt::Partition,
+    old: &[u8],
+    new: &[u8],
+) -> Result<usize> {
+    if old.len() != new.len() || old.is_empty() {
+        bail!("replacement must keep the length");
+    }
     let part = Slice::new(disk, esp.offset_bytes(), esp.len_bytes())?;
     let fs = fatfs::FileSystem::new(part, fatfs::FsOptions::new())
         .context("the EFI partition is not a FAT filesystem")?;
@@ -188,6 +202,16 @@ pub fn write_esp_file<D: Read + Write + Seek>(disk: &mut D, path: &str, data: &[
         .esp()
         .ok_or_else(|| anyhow!("the drive has no EFI system partition"))?
         .clone();
+    write_fat_file(disk, &esp, path, data)
+}
+
+/// [`write_esp_file`] on a given FAT partition.
+pub fn write_fat_file<D: Read + Write + Seek>(
+    disk: &mut D,
+    esp: &gpt::Partition,
+    path: &str,
+    data: &[u8],
+) -> Result<()> {
     let part = Slice::new(disk, esp.offset_bytes(), esp.len_bytes())?;
     let fs = fatfs::FileSystem::new(part, fatfs::FsOptions::new())
         .context("the EFI partition is not a FAT filesystem")?;
@@ -210,7 +234,7 @@ pub fn write_esp_file<D: Read + Write + Seek>(disk: &mut D, path: &str, data: &[
 }
 
 /// A window onto part of a disk, so the FAT driver sees only the partition.
-struct Slice<'a, D> {
+pub(crate) struct Slice<'a, D> {
     disk: &'a mut D,
     start: u64,
     len: u64,
@@ -218,7 +242,7 @@ struct Slice<'a, D> {
 }
 
 impl<'a, D: Seek> Slice<'a, D> {
-    fn new(disk: &'a mut D, start: u64, len: u64) -> Result<Self> {
+    pub(crate) fn new(disk: &'a mut D, start: u64, len: u64) -> Result<Self> {
         let end = disk.seek(SeekFrom::End(0))?;
         if start.checked_add(len).is_none_or(|e| e > end) {
             bail!("the EFI partition reaches past the end of the drive");

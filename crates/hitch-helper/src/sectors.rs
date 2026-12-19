@@ -30,6 +30,17 @@ impl<D: Read + Write + Seek> SectorIo<D> {
         (start, (self.len - start).min(BLOCK) as usize)
     }
 
+    /// How many bytes of a `want`-byte transfer at the current position are whole, aligned
+    /// blocks inside the disk (0 if the position is not on a block boundary).
+    fn whole_blocks(&self, want: usize) -> usize {
+        if !self.pos.is_multiple_of(BLOCK) {
+            return 0;
+        }
+        let room = self.len.saturating_sub(self.pos);
+        let n = (want as u64).min(room) / BLOCK * BLOCK;
+        n as usize
+    }
+
     fn read_block(&mut self, start: u64, buf: &mut [u8]) -> io::Result<()> {
         self.disk.seek(SeekFrom::Start(start))?;
         self.disk.read_exact(buf)
@@ -40,6 +51,14 @@ impl<D: Read + Write + Seek> Read for SectorIo<D> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if self.pos >= self.len || out.is_empty() {
             return Ok(0);
+        }
+        // Whole blocks straight through (large copies), the rest a block at a time.
+        let whole = self.whole_blocks(out.len());
+        if whole > 0 {
+            self.disk.seek(SeekFrom::Start(self.pos))?;
+            self.disk.read_exact(&mut out[..whole])?;
+            self.pos += whole as u64;
+            return Ok(whole);
         }
         let (start, n) = self.block_at(self.pos);
         let mut block = vec![0u8; n];
@@ -62,6 +81,13 @@ impl<D: Read + Write + Seek> Write for SectorIo<D> {
                 io::ErrorKind::WriteZero,
                 "write past the end of the drive",
             ));
+        }
+        let whole = self.whole_blocks(data.len());
+        if whole > 0 {
+            self.disk.seek(SeekFrom::Start(self.pos))?;
+            self.disk.write_all(&data[..whole])?;
+            self.pos += whole as u64;
+            return Ok(whole);
         }
         let (start, n) = self.block_at(self.pos);
         let from = (self.pos - start) as usize;
@@ -159,6 +185,20 @@ mod tests {
         assert_eq!(back, expect);
         assert_eq!(d.seek(SeekFrom::End(0)).unwrap(), len as u64);
         assert!(d.write(&[1]).is_err(), "nothing past the end");
+    }
+
+    #[test]
+    fn large_aligned_transfers_go_straight_through() {
+        let len = 5 * 4096 + 512;
+        let mut d = disk(len);
+        d.seek(SeekFrom::Start(4096)).unwrap();
+        d.write_all(&[3u8; 3 * 4096 + 100]).unwrap();
+        let mut back = vec![0u8; len];
+        d.seek(SeekFrom::Start(0)).unwrap();
+        d.read_exact(&mut back).unwrap();
+        assert!(back[4096..4 * 4096 + 100].iter().all(|&b| b == 3));
+        assert_eq!(back[4095], (4095 % 251) as u8);
+        assert_eq!(back[4 * 4096 + 100], ((4 * 4096 + 100) % 251) as u8);
     }
 
     #[test]

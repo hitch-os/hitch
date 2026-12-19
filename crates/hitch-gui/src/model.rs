@@ -8,6 +8,46 @@ use hitch_core::plan::{AccountRow, AccountsMode, InstallMode, InstallPlan};
 use hitch_core::{Catalog, CatalogEntry, Drive, DriveId, MIN_TARGET_BYTES};
 use std::path::PathBuf;
 
+const GB: u64 = 1_000_000_000;
+/// "Keep it": the system's size unless the user drags it elsewhere (or all the free space,
+/// when that is less but enough).
+const KEEP_DEFAULT: u64 = 25 * GB;
+/// Windows keeps at least this beyond what it holds (the helper's margin: 4 GiB or 15%).
+const WINDOWS_MARGIN: u64 = 4 << 30;
+
+/// The space "Keep it" can give the new system on a drive, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepRoom {
+    /// The drive's largest free stretch.
+    pub free: u64,
+    /// Its largest partition that can be made smaller (0: none) and what that holds, when known.
+    pub ntfs: u64,
+    pub ntfs_used: Option<u64>,
+    /// That partition holds Linux (ext4, btrfs), not Windows (NTFS): its file system's name.
+    pub linux_fs: Option<&'static str>,
+    /// The least the system needs, and the most it can get (an estimate when Windows would
+    /// shrink: the helper finds the exact amount and refuses in words past it).
+    pub min: u64,
+    pub max: u64,
+    /// The chosen size.
+    pub size: u64,
+}
+
+impl KeepRoom {
+    /// The partition's owner, as the drive bar and Review name it.
+    pub fn part_name(&self) -> String {
+        match self.linux_fs {
+            Some(fs) => format!("Linux ({fs})"),
+            None => "Windows".into(),
+        }
+    }
+
+    /// What the partition before the free space gives up for the chosen size.
+    pub fn taken_from_ntfs(&self) -> u64 {
+        self.size.saturating_sub(self.free)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     System,
@@ -116,6 +156,11 @@ pub struct Wizard {
     pub work_free: Option<u64>,
     /// Write straight to the target drive without a temporary image (when supported).
     pub direct_to_drive: bool,
+    /// Keep what is on the drive: add the system in its free space, with a start menu
+    /// (`hitch-helper add`), instead of erasing it.
+    pub keep_existing: bool,
+    /// "Keep it": the size the user dragged the new system to, in bytes (`None`: the default).
+    pub keep_size: Option<u64>,
     /// Editions read from the selected Windows ISO's `install.wim` / `install.esd`.
     pub windows_editions: Vec<hitch_core::wim::WimEdition>,
     /// Selected 1-based Windows WIM/ESD edition index.
@@ -293,6 +338,8 @@ impl Wizard {
             package_manager: None,
             work_free: None,
             direct_to_drive: true,
+            keep_existing: false,
+            keep_size: None,
             windows_editions: Vec::new(),
             windows_edition: None,
             show_passwords: false,
@@ -439,6 +486,7 @@ impl Wizard {
 
     pub fn pick(&mut self, id: &str) {
         if self.catalog.get(id).is_some() {
+            self.keep_size = None;
             self.picked = Some(id.to_string());
             self.image = None;
             // Windows To Go, and systems without a download source, need the user's ISO.
@@ -478,6 +526,7 @@ impl Wizard {
     }
 
     pub fn toggle(&mut self, id: &DriveId) {
+        self.keep_size = None;
         if let Some(i) = self.selected.iter().position(|s| s == id) {
             self.selected.remove(i);
         } else if self
@@ -620,6 +669,130 @@ impl Wizard {
         }
     }
 
+    /// Whether "Keep what's on the drive" makes sense to offer: one real drive that already
+    /// holds partitions, and a system that is built (not an image copy, not Windows To Go).
+    pub fn offer_keep_existing(&self) -> bool {
+        let drives = self.selected_drives();
+        let [d] = drives.as_slice() else {
+            return false;
+        };
+        !d.is_virtual()
+            && self.image.is_none()
+            && self
+                .picked_entry()
+                .is_some_and(|e| e.family != Family::Windows)
+            && d.layout
+                .as_ref()
+                .is_some_and(|l| l.table != hitch_core::PartitionTable::None)
+    }
+
+    /// Why the system can't be added next to what is on the drive, if it can't.
+    pub fn keep_existing_blocker(&self) -> Option<String> {
+        use hitch_core::drive::human_bytes;
+        let e = self.picked_entry()?;
+        // Boot-tested on one drive with others (2026-12-18): Ubuntu and its family, Fedora,
+        // Debian. Their signed loaders are what the start menu starts.
+        if !matches!(
+            e.family,
+            Family::Casper | Family::FedoraLive | Family::DebianLive
+        ) || e.secure_boot != hitch_core::SecureBoot::Works
+        {
+            return Some(format!(
+                "{} can't share a drive yet: so far Ubuntu (and its family), Fedora and Debian can.",
+                e.name
+            ));
+        }
+        let drives = self.selected_drives();
+        let [d] = drives.as_slice() else {
+            return Some("Keeping what's on a drive works with one drive at a time.".into());
+        };
+        let Some(layout) = &d.layout else {
+            return Some(format!(
+                "Hitch can't tell what's on {}; it can only be erased.",
+                d.model.trim()
+            ));
+        };
+        if layout.table == hitch_core::PartitionTable::Mbr {
+            return Some(format!(
+                "{} has an MBR partition table: Hitch adds systems only to GPT drives.",
+                d.model.trim()
+            ));
+        }
+        let room = Self::room_on(e, layout, self.keep_size);
+        if room.max < room.min {
+            return Some(format!(
+                "{} has {} of unallocated space; {} needs about {}. Free some space on it first, or erase it.",
+                d.model.trim(),
+                human_bytes(layout.largest_free_bytes),
+                e.name,
+                human_bytes(room.min)
+            ));
+        }
+        None
+    }
+
+    /// The space the system can get next to what is on the drive, and the chosen size.
+    pub fn keep_room(&self) -> Option<KeepRoom> {
+        if !self.keeps_existing() {
+            return None;
+        }
+        let drives = self.selected_drives();
+        let (Some(e), [d]) = (self.picked_entry(), drives.as_slice()) else {
+            return None;
+        };
+        Some(Self::room_on(e, d.layout.as_ref()?, self.keep_size))
+    }
+
+    fn room_on(e: &CatalogEntry, l: &hitch_core::drive::Layout, chosen: Option<u64>) -> KeepRoom {
+        let min = Self::keep_need(e);
+        let free = l.largest_free_bytes;
+        // What Windows can give: all but what it holds plus its margin. Unknown use (an
+        // unmounted partition on Linux): half of it, for the helper to check.
+        let give = match l.shrinkable_used_bytes {
+            _ if l.shrinkable_bytes == 0 => 0,
+            Some(used) => l
+                .shrinkable_bytes
+                .saturating_sub(used + WINDOWS_MARGIN.max(used * 15 / 100)),
+            None => l.shrinkable_bytes / 2,
+        };
+        let max = (free + give) / GB * GB;
+        let default = if free >= min {
+            free.min(KEEP_DEFAULT).max(min)
+        } else {
+            KEEP_DEFAULT.max(min).min(max)
+        };
+        let size = chosen.unwrap_or(default).clamp(min, max.max(min));
+        KeepRoom {
+            free,
+            ntfs: l.shrinkable_bytes,
+            ntfs_used: l.shrinkable_used_bytes,
+            linux_fs: match l.shrinkable_fs.as_deref() {
+                Some("ext4") => Some("ext4"),
+                Some("btrfs") => Some("btrfs"),
+                _ => None,
+            },
+            min,
+            max,
+            size,
+        }
+    }
+
+    /// Space a system needs next to what is on a drive: its size plus 2 GB.
+    fn keep_need(e: &CatalogEntry) -> u64 {
+        (u64::from(e.estimated_install_gb.unwrap_or(10)) + 2) * GB
+    }
+
+    /// True when keeping what is on the drive means making Windows' (NTFS) partition smaller:
+    /// the chosen size is more than the free space. Said on Review; the helper gets `--make-room`.
+    pub fn keep_shrinks(&self) -> bool {
+        self.keep_room().is_some_and(|r| r.size > r.free)
+    }
+
+    /// True when the system is added next to what is on the drive.
+    pub fn keeps_existing(&self) -> bool {
+        self.keep_existing && self.offer_keep_existing()
+    }
+
     /// What stops "Next" on the current screen, in words for the user.
     pub fn blocker(&self) -> Option<String> {
         match self.screen {
@@ -638,6 +811,11 @@ impl Wizard {
             Screen::Drives => {
                 if self.selected.is_empty() {
                     return Some("Pick at least one drive.".into());
+                }
+                if self.keeps_existing()
+                    && let Some(why) = self.keep_existing_blocker()
+                {
+                    return Some(why);
                 }
                 let img = self.image.as_ref()?;
                 if let Some(d) = self
@@ -678,9 +856,11 @@ impl Wizard {
                 } else if let Some(t) = self.internal_confirm_target()
                     && !self.internal_confirm.trim().eq_ignore_ascii_case(&t)
                 {
-                    Some(format!(
-                        "Type \"{t}\" to confirm erasing this internal drive."
-                    ))
+                    Some(if self.keeps_existing() {
+                        format!("Type \"{t}\" to confirm adding a system to this internal drive.")
+                    } else {
+                        format!("Type \"{t}\" to confirm erasing this internal drive.")
+                    })
                 } else {
                     None
                 }
@@ -751,7 +931,11 @@ impl Wizard {
     /// Supported for single-drive Windows To Go on Windows, and for single-drive installs
     /// (Windows To Go and native Linux builders) on Linux.
     pub fn can_direct_to_drive(&self) -> bool {
-        if self.selected.len() > 1 || self.any_virtual() || self.image.is_some() {
+        if self.selected.len() > 1
+            || self.any_virtual()
+            || self.image.is_some()
+            || self.keep_existing
+        {
             return false;
         }
         let Some(e) = self.picked_entry() else {
@@ -881,7 +1065,9 @@ impl Wizard {
                     Some((r.username.clone(), h))
                 }
             };
-            let boot_label = (self.mode == InstallMode::ThisPc)
+            // Next to what is on the drive the firmware starts the start menu (the helper adds
+            // that entry), not this system directly.
+            let boot_label = (self.mode == InstallMode::ThisPc && !self.keeps_existing())
                 .then(|| firstboot::sanitize_boot_label(&format!("{} (Hitch)", entry.name)))
                 .flatten();
             let conf = FirstbootConf {
@@ -955,7 +1141,112 @@ pub(crate) mod tests {
             is_system_disk: system,
             mountpoints: vec![],
             warnings: vec![],
+            layout: None,
         }
+    }
+
+    fn with_layout(mut d: Drive, table: hitch_core::PartitionTable, free_gb: u64) -> Drive {
+        d.layout = Some(hitch_core::Layout {
+            table,
+            largest_free_bytes: free_gb * 1_000_000_000,
+            shrinkable_bytes: 0,
+            shrinkable_used_bytes: None,
+            shrinkable_fs: None,
+        });
+        d
+    }
+
+    #[test]
+    fn keeping_what_is_on_a_drive() {
+        use hitch_core::PartitionTable::{Gpt, Mbr};
+        let blank = hitch_core::PartitionTable::None;
+        let mut w = Wizard::new(catalog());
+        w.set_drives(vec![
+            with_layout(drive("/dev/sdb", 256, Bus::Usb, false), Gpt, 100),
+            with_layout(drive("/dev/sdc", 64, Bus::Usb, false), Gpt, 5),
+            with_layout(drive("/dev/sdd", 64, Bus::Usb, false), Mbr, 40),
+            with_layout(drive("/dev/sde", 64, Bus::Usb, false), blank, 64),
+        ]);
+        w.pick("ubuntu-desktop@24.04");
+        w.screen = Screen::Drives;
+        w.toggle(&DriveId("/dev/sdb".into()));
+        assert!(w.offer_keep_existing());
+        assert!(!w.keeps_existing(), "erasing stays the default");
+        w.keep_existing = true;
+        assert!(w.keeps_existing());
+        assert_eq!(w.blocker(), None);
+        assert!(
+            !w.direct_to_drive(),
+            "the system is built first, then added"
+        );
+
+        assert!(!w.keep_shrinks(), "100 GB free: nothing to shrink");
+        // The size: 25 GB unless dragged, never past the free space without NTFS to shrink.
+        let r = w.keep_room().unwrap();
+        assert_eq!((r.size, r.max), (25 * GB, 100 * GB));
+        w.keep_size = Some(500 * GB);
+        assert_eq!(w.keep_room().unwrap().size, 100 * GB);
+        w.keep_size = Some(GB);
+        assert_eq!(w.keep_room().unwrap().size, r.min);
+
+        // Too little free space, an MBR drive: said in words.
+        w.toggle(&DriveId("/dev/sdb".into()));
+        w.toggle(&DriveId("/dev/sdc".into()));
+        assert!(w.blocker().unwrap().contains("unallocated"));
+        w.toggle(&DriveId("/dev/sdc".into()));
+        w.toggle(&DriveId("/dev/sdd".into()));
+        assert!(w.blocker().unwrap().contains("MBR"));
+        // A blank drive: nothing to keep, so not offered (and not in effect).
+        w.toggle(&DriveId("/dev/sdd".into()));
+        w.toggle(&DriveId("/dev/sde".into()));
+        assert!(!w.offer_keep_existing());
+        assert!(!w.keeps_existing());
+        // Two drives: one at a time.
+        w.toggle(&DriveId("/dev/sdb".into()));
+        assert!(!w.offer_keep_existing());
+
+        // Little free space but a large NTFS partition: offered, and said to shrink it.
+        let mut w3 = Wizard::new(catalog());
+        let mut d = with_layout(drive("/dev/sdb", 256, Bus::Usb, false), Gpt, 0);
+        d.layout.as_mut().unwrap().shrinkable_bytes = 200_000_000_000;
+        let mut small = with_layout(drive("/dev/sdc", 64, Bus::Usb, false), Gpt, 0);
+        small.layout.as_mut().unwrap().shrinkable_bytes = 20_000_000_000;
+        w3.set_drives(vec![d, small]);
+        w3.pick("ubuntu-desktop@24.04");
+        w3.screen = Screen::Drives;
+        w3.toggle(&DriveId("/dev/sdb".into()));
+        w3.keep_existing = true;
+        assert_eq!(w3.blocker(), None);
+        assert!(w3.keep_shrinks());
+        // Windows' use unknown: up to half of it, for the helper to check.
+        assert_eq!(w3.keep_room().unwrap().max, 100 * GB);
+        // Known: all but what it holds plus 4 GiB (or 15%).
+        let mut w4 = w3.clone();
+        let d = w4.drives.iter_mut().find(|d| d.id.0 == "/dev/sdb").unwrap();
+        d.layout.as_mut().unwrap().shrinkable_used_bytes = Some(60 * GB);
+        let r = w4.keep_room().unwrap();
+        assert_eq!(r.max, 131 * GB, "200 - 60 - 9");
+        assert_eq!(r.taken_from_ntfs(), 25 * GB);
+        // An NTFS partition too small to give the room: refused in words.
+        w3.toggle(&DriveId("/dev/sdb".into()));
+        w3.toggle(&DriveId("/dev/sdc".into()));
+        assert!(w3.blocker().unwrap().contains("Free some space"));
+
+        // A system not boot-tested next to others yet.
+        let mut w2 = Wizard::new(catalog());
+        w2.set_drives(vec![with_layout(
+            drive("/dev/sdb", 256, Bus::Usb, false),
+            Gpt,
+            100,
+        )]);
+        w2.pick("windows-to-go");
+        w2.toggle(&DriveId("/dev/sdb".into()));
+        assert!(!w2.offer_keep_existing());
+        w2.pick("arch-linux");
+        assert_eq!(w2.picked_entry().unwrap().id, "arch-linux");
+        w2.keep_existing = true;
+        w2.screen = Screen::Drives;
+        assert!(w2.blocker().unwrap().contains("can't share a drive yet"));
     }
 
     fn wizard() -> Wizard {

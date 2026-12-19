@@ -7,6 +7,7 @@ pub mod alpine;
 pub mod catalog;
 pub mod download;
 pub mod drive;
+pub mod fedora_loader;
 pub mod firstboot;
 pub mod gpt;
 pub mod lang;
@@ -18,5 +19,5 @@ pub mod tz;
 pub mod wim;
 
 pub use catalog::{Catalog, CatalogEntry, SecureBoot, SourceKind, Support};
-pub use drive::{Bus, Drive, DriveId};
+pub use drive::{Bus, Drive, DriveId, Layout, PartitionTable};
 pub use plan::{AccountsMode, InstallMode, InstallPlan, MIN_TARGET_BYTES, PlanError};

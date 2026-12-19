@@ -121,6 +121,9 @@ pub enum Message {
     Timezone(&'static str),
     Keyboard(hitch_core::lang::Keyboard),
     BackedUp(bool),
+    KeepExisting(bool),
+    /// "Keep it": the drive bar's handle was dragged to this many GB from its left end.
+    KeepSize(f64),
     InternalConfirm(String),
     Next,
     Back,
@@ -569,6 +572,16 @@ impl App {
                 });
             }
             Message::BackedUp(b) => w.backed_up = b,
+            Message::KeepExisting(b) => w.keep_existing = b,
+            // The handle sits where the new system starts: its size is what lies right of it.
+            Message::KeepSize(at) => {
+                if let Some(r) = w.keep_room() {
+                    let total = r.ntfs + r.free;
+                    let gb = 1_000_000_000u64;
+                    let size = total.saturating_sub((at.max(0.0) * gb as f64) as u64) / gb * gb;
+                    w.keep_size = Some(size.clamp(r.min, r.max.max(r.min)));
+                }
+            }
             Message::InternalConfirm(s) => w.internal_confirm = s,
             Message::Next => {
                 // Tools installed meanwhile count.
@@ -800,6 +813,9 @@ impl App {
             windows_hostname: self.wizard.hostname_for(1),
             windows_account,
             copy_image: None,
+            add_name: self.wizard.keeps_existing().then(|| entry.name.clone()),
+            make_room: self.wizard.keep_shrinks(),
+            add_size: self.wizard.keep_room().map(|r| r.size),
         };
         let hostnames = (1..=plan.targets.len())
             .map(|n| self.wizard.hostname_for(n))
@@ -835,6 +851,9 @@ impl App {
             windows_hostname: None,
             windows_account: None,
             copy_image: Some((img.path.clone(), img.format)),
+            add_name: None,
+            make_room: false,
+            add_size: None,
         };
         let mut progress = Progress::new(&drives, vec![None; drives.len()]);
         progress.exact = true;

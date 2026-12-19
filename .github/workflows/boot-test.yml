@@ -43,6 +43,9 @@ on:
         type: choice
         options: ["no", qcow2, vhdx, vmdk, vdi]
         default: "no"
+      multi:
+        description: "Multi-boot: more systems for the same drive, distro:release:flavour separated by spaces (e.g. ubuntu:26.04:live-server). Empty: one system"
+        default: ""
 
 permissions:
   contents: read
@@ -103,7 +106,7 @@ jobs:
           WORK: ${{ runner.temp }}/boot-test
         run: ci/boot-test-windows.sh target/release/hitch-build target/release/hitch-helper
       - name: Build and boot
-        if: inputs.distro != 'windows'
+        if: inputs.distro != 'windows' && inputs.multi == ''
         env:
           WORK: ${{ runner.temp }}/boot-test
           BUILDER: ${{ inputs.builder }}
@@ -118,6 +121,18 @@ jobs:
         run: >-
           ci/boot-test.sh target/release/hitch-build target/release/hitch-helper
           "${{ inputs.distro }}" "${{ inputs.release }}" "${{ inputs.flavour }}"
+      - name: Build several systems onto one drive and boot each from its menu
+        if: inputs.distro != 'windows' && inputs.multi != ''
+        env:
+          WORK: ${{ runner.temp }}/boot-test
+          BUILDER: ${{ inputs.builder }}
+          HITCH_ACCOUNT: ${{ inputs.account }}
+          GUEST: target/x86_64-unknown-linux-musl/release/hitch-build
+          FIRST: ${{ inputs.distro }}:${{ inputs.release }}:${{ inputs.flavour }}
+          MORE: ${{ inputs.multi }}
+        run: |
+          read -ra more <<<"$MORE"
+          ci/multiboot-test.sh target/release/hitch-build target/release/hitch-helper "$FIRST" "${more[@]}"
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v7
@@ -132,4 +147,10 @@ jobs:
             ${{ runner.temp }}/boot-test/os.vm/
             ${{ runner.temp }}/boot-test/win-*.png
             ${{ runner.temp }}/boot-test/setupact.log
+            ${{ runner.temp }}/boot-test/s*/build.log
+            ${{ runner.temp }}/boot-test/s*/serial.log
+            ${{ runner.temp }}/boot-test/s*/first-start.png
+            ${{ runner.temp }}/boot-test/s*/fail.png
+            ${{ runner.temp }}/boot-test/fail.png
+            ${{ runner.temp }}/boot-test/*-serial.log
           if-no-files-found: ignore

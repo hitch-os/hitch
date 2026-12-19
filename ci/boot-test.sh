@@ -45,6 +45,11 @@ if [[ $account == ask-screen ]]; then
     screen=yes
 fi
 twin=${HITCH_TWIN:-no}
+# HITCH_STAGE=image stops once os.img is ready (built, personalised, probe added);
+# HITCH_STAGE=boot skips fetching and building and boots HITCH_DISK, a drive made from such
+# images (ci/multiboot-test.sh: several systems on one drive).
+stage=${HITCH_STAGE:-all}
+host=${HITCH_HOSTNAME:-hitch-ci}
 guest_bin=
 # BUILDER=vm-offline: as vm, but the VM's tools come from a local repository fetched by the app's
 # own code (its live test, `cargo test -p hitch-gui alpine_tools`), and the VM has no network.
@@ -56,6 +61,8 @@ release=${4:-}
 flavour=${5:-}
 work=${WORK:-$PWD/boot-test}
 timeout_s=${BOOT_TIMEOUT:-900}
+# OVMF_DIR: where the UEFI firmware files are (default: Ubuntu's ovmf package); BOOT_MEM: MiB.
+ovmf=${OVMF_DIR:-/usr/share/OVMF}
 
 mkdir -p "$work"
 cd "$work"
@@ -73,118 +80,128 @@ newest_dir() {
 }
 
 # --- 1. The official ISO, checked against the distro's published checksums --------------
-case $distro in
-    ubuntu)
-        release=${release:-24.04} flavour=${flavour:-live-server}
-        base="https://releases.ubuntu.com/$release"
-        curl -fsSL "$base/SHA256SUMS" -o SUMS
-        iso=$(grep -oE "ubuntu-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
-        ;;
-    kubuntu | xubuntu | lubuntu | ubuntu-mate | ubuntu-budgie | ubuntustudio | ubuntu-unity | \
-        ubuntucinnamon | edubuntu | ubuntukylin)
-        # Ubuntu's official flavours: same ISO layout, on cdimage.ubuntu.com.
-        default=26.04
-        [[ $distro == ubuntu-mate ]] && default=24.04 # MATE has no 26.04
-        release=${release:-$default} flavour=${flavour:-desktop}
-        base="https://cdimage.ubuntu.com/$distro/releases/$release/release"
-        curl -fsSL "$base/SHA256SUMS" -o SUMS
-        # (|| true: no match must reach the "no ISO listed" message, not stop set -e here.)
-        iso=$(grep -oE "$distro-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1 || true)
-        # Ubuntu Studio 24.04 named its desktop ISO "dvd".
-        [[ -z $iso && $flavour == desktop ]] &&
-            iso=$(grep -oE "$distro-$release(\.[0-9]+)?-dvd-amd64\.iso" SUMS | sort -V | tail -n1 || true)
-        ;;
-    mint)
-        root=https://mirrors.kernel.org/linuxmint/stable
-        release=${release:-$(newest_dir "$root/")} flavour=${flavour:-cinnamon}
-        base="$root/$release"
-        curl -fsSL "$base/sha256sum.txt" -o SUMS
-        iso=$(grep -oE "linuxmint-$release-$flavour-64bit\.iso" SUMS | head -n1)
-        ;;
-    zorin)
-        root=https://mirrors.edge.kernel.org/zorinos-isos
-        release=${release:-$(newest_dir "$root/")} flavour=${flavour:-Core}
-        base="$root/$release"
-        curl -fsSL "$base/SHA256SUMS.txt" -o SUMS
-        iso=$(grep -oE "Zorin-OS-$release(\.[0-9]+)*-$flavour-64-bit(-r[0-9]+)?\.iso" SUMS |
-            sort -V | tail -n1)
-        ;;
-    pop)
-        release=${release:-24.04} flavour=${flavour:-generic}
-        curl -fsSL "https://api.pop-os.org/builds/$release/$flavour" -o build.json
-        url=$(jq -r .url build.json)
-        iso=${url##*/} base=${url%/*}
-        printf '%s  %s\n' "$(jq -r .sha_sum build.json)" "$iso" > SUMS
-        ;;
-    debian)
-        release=${release:-current} flavour=${flavour:-gnome}
-        base="https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid"
-        curl -fsSL "$base/SHA256SUMS" -o SUMS
-        iso=$(grep -oE "debian-live-[0-9.]+-amd64-$flavour\.iso" SUMS | sort -V | tail -n1)
-        ;;
-    lmde)
-        release=${release:-7} flavour=${flavour:-cinnamon}
-        base="https://mirrors.kernel.org/linuxmint/debian"
-        curl -fsSL "$base/sha256sum.txt" -o SUMS
-        iso=$(grep -oE "lmde-$release-$flavour-64bit\.iso" SUMS | sort -V | tail -n1)
-        ;;
-    kali)
-        release=${release:-current} flavour=${flavour:-live}
-        base="https://cdimage.kali.org/current"
-        curl -fsSL "$base/SHA256SUMS" -o SUMS
-        iso=$(grep -oE "kali-linux-[0-9.a-z]+-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
-        torrent="$base/$iso.torrent"
-        ;;
-    fedora)
-        release=${release:-45} flavour=${flavour:-Workstation}
-        # Support Workstation, KDE, Spins (Xfce, Cinnamon, COSMIC, ...), and all Labs.
-        case $flavour in
-            Workstation) dir="fedora/linux/releases/$release/Workstation/x86_64/iso"; prefix="Fedora-Workstation-Live-$release-" ;;
-            KDE)         dir="fedora/linux/releases/$release/KDE/x86_64/iso"; prefix="Fedora-KDE-Desktop-Live-$release-" ;;
-            Security | Design_suite | Games | Jam_KDE | Scientific_KDE | Astronomy_KDE | Python-Classroom | Robotics)
-                         dir="alt/releases/$release/Labs/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
-            *)           dir="fedora/linux/releases/$release/Spins/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
-        esac
-        # Fedora's AWS CloudFront mirror is fast and reliable on GitHub Actions runners.
-        base="https://d2lzkl7pfhq30w.cloudfront.net/pub/$dir"
-        sums_file=$(curl -fsSL "$base/" | grep -oE 'Fedora-[A-Za-z0-9._-]+-CHECKSUM' | head -n1)
-        curl -fsSL "$base/$sums_file" -o SUMS
-        iso=$(grep -oE "${prefix}[0-9.]+\.x86_64\.iso" SUMS | sort -V | tail -n1)
-        # Convert BSD-style `SHA256 (file) = hash` to GNU `hash  file` for sha256sum -c.
-        awk -F'[()= ]+' '/^SHA256 \(/ { print $3 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
-        ;;
-    opensuse)
-        flavour=${flavour:-KDE}
-        case "$flavour" in
-            leap-kde|Leap-KDE)
-                base="https://download.opensuse.org/distribution/leap/16.0/appliances"
-                curl -fsSL "$base/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256" -o SUMS
-                iso=$(awk '{ print $2; exit }' SUMS)
-                ;;
-            leap-gnome|Leap-GNOME)
-                base="https://download.opensuse.org/distribution/leap/16.0/appliances"
-                curl -fsSL "$base/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256" -o SUMS
-                iso=$(awk '{ print $2; exit }' SUMS)
-                ;;
-            *)
-                base="https://download.opensuse.org/tumbleweed/iso"
-                curl -fsSL "$base/openSUSE-Tumbleweed-${flavour}-Live-x86_64-Current.iso.sha256" -o SUMS
-                iso=$(awk '{ print $2; exit }' SUMS)
-                ;;
-        esac
-        ;;
-    arch|cachyos)
-        flavour=${flavour:-kde}
-        base="https://geo.mirror.pkgbuild.com/iso/latest"
-        curl -fsSL "$base/sha256sums.txt" -o SUMS
-        iso="archlinux-bootstrap-x86_64.tar.zst"
-        ;;
-    fedora-atomic|bazzite|nixos)
-        iso=""
-        ;;
-    *) echo "unknown distro $distro"; exit 2 ;;
-esac
-if [[ $distro != fedora-atomic && $distro != bazzite && $distro != nixos ]]; then
+# Sets release/flavour defaults, then finds the ISO and its checksum list (network).
+pick_iso() {
+    case $distro in
+        ubuntu)
+            release=${release:-24.04} flavour=${flavour:-live-server}
+            base="https://releases.ubuntu.com/$release"
+            curl -fsSL "$base/SHA256SUMS" -o SUMS
+            iso=$(grep -oE "ubuntu-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+            ;;
+        kubuntu | xubuntu | lubuntu | ubuntu-mate | ubuntu-budgie | ubuntustudio | ubuntu-unity | \
+            ubuntucinnamon | edubuntu | ubuntukylin)
+            # Ubuntu's official flavours: same ISO layout, on cdimage.ubuntu.com.
+            default=26.04
+            [[ $distro == ubuntu-mate ]] && default=24.04 # MATE has no 26.04
+            release=${release:-$default} flavour=${flavour:-desktop}
+            base="https://cdimage.ubuntu.com/$distro/releases/$release/release"
+            curl -fsSL "$base/SHA256SUMS" -o SUMS
+            # (|| true: no match must reach the "no ISO listed" message, not stop set -e here.)
+            iso=$(grep -oE "$distro-$release(\.[0-9]+)?-$flavour-amd64\.iso" SUMS | sort -V | tail -n1 || true)
+            # Ubuntu Studio 24.04 named its desktop ISO "dvd".
+            [[ -z $iso && $flavour == desktop ]] &&
+                iso=$(grep -oE "$distro-$release(\.[0-9]+)?-dvd-amd64\.iso" SUMS | sort -V | tail -n1 || true)
+            ;;
+        mint)
+            root=https://mirrors.kernel.org/linuxmint/stable
+            release=${release:-$(newest_dir "$root/")} flavour=${flavour:-cinnamon}
+            base="$root/$release"
+            curl -fsSL "$base/sha256sum.txt" -o SUMS
+            iso=$(grep -oE "linuxmint-$release-$flavour-64bit\.iso" SUMS | head -n1)
+            ;;
+        zorin)
+            root=https://mirrors.edge.kernel.org/zorinos-isos
+            release=${release:-$(newest_dir "$root/")} flavour=${flavour:-Core}
+            base="$root/$release"
+            curl -fsSL "$base/SHA256SUMS.txt" -o SUMS
+            iso=$(grep -oE "Zorin-OS-$release(\.[0-9]+)*-$flavour-64-bit(-r[0-9]+)?\.iso" SUMS |
+                sort -V | tail -n1)
+            ;;
+        pop)
+            release=${release:-24.04} flavour=${flavour:-generic}
+            curl -fsSL "https://api.pop-os.org/builds/$release/$flavour" -o build.json
+            url=$(jq -r .url build.json)
+            iso=${url##*/} base=${url%/*}
+            printf '%s  %s\n' "$(jq -r .sha_sum build.json)" "$iso" > SUMS
+            ;;
+        debian)
+            release=${release:-current} flavour=${flavour:-gnome}
+            base="https://cdimage.debian.org/debian-cd/current-live/amd64/iso-hybrid"
+            curl -fsSL "$base/SHA256SUMS" -o SUMS
+            iso=$(grep -oE "debian-live-[0-9.]+-amd64-$flavour\.iso" SUMS | sort -V | tail -n1)
+            ;;
+        lmde)
+            release=${release:-7} flavour=${flavour:-cinnamon}
+            base="https://mirrors.kernel.org/linuxmint/debian"
+            curl -fsSL "$base/sha256sum.txt" -o SUMS
+            iso=$(grep -oE "lmde-$release-$flavour-64bit\.iso" SUMS | sort -V | tail -n1)
+            ;;
+        kali)
+            release=${release:-current} flavour=${flavour:-live}
+            base="https://cdimage.kali.org/current"
+            curl -fsSL "$base/SHA256SUMS" -o SUMS
+            iso=$(grep -oE "kali-linux-[0-9.a-z]+-$flavour-amd64\.iso" SUMS | sort -V | tail -n1)
+            torrent="$base/$iso.torrent"
+            ;;
+        fedora)
+            release=${release:-45} flavour=${flavour:-Workstation}
+            # Support Workstation, KDE, Spins (Xfce, Cinnamon, COSMIC, ...), and all Labs.
+            case $flavour in
+                Workstation) dir="fedora/linux/releases/$release/Workstation/x86_64/iso"; prefix="Fedora-Workstation-Live-$release-" ;;
+                KDE)         dir="fedora/linux/releases/$release/KDE/x86_64/iso"; prefix="Fedora-KDE-Desktop-Live-$release-" ;;
+                Security | Design_suite | Games | Jam_KDE | Scientific_KDE | Astronomy_KDE | Python-Classroom | Robotics)
+                             dir="alt/releases/$release/Labs/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
+                *)           dir="fedora/linux/releases/$release/Spins/x86_64/iso"; prefix="Fedora-$flavour-Live-$release-" ;;
+            esac
+            # Fedora's AWS CloudFront mirror is fast and reliable on GitHub Actions runners.
+            base="https://d2lzkl7pfhq30w.cloudfront.net/pub/$dir"
+            sums_file=$(curl -fsSL "$base/" | grep -oE 'Fedora-[A-Za-z0-9._-]+-CHECKSUM' | head -n1)
+            curl -fsSL "$base/$sums_file" -o SUMS
+            iso=$(grep -oE "${prefix}[0-9.]+\.x86_64\.iso" SUMS | sort -V | tail -n1)
+            # Convert BSD-style `SHA256 (file) = hash` to GNU `hash  file` for sha256sum -c.
+            awk -F'[()= ]+' '/^SHA256 \(/ { print $3 "  " $2 }' SUMS > SUMS.gnu && mv SUMS.gnu SUMS
+            ;;
+        opensuse)
+            flavour=${flavour:-KDE}
+            case "$flavour" in
+                leap-kde|Leap-KDE)
+                    base="https://download.opensuse.org/distribution/leap/16.0/appliances"
+                    curl -fsSL "$base/Leap-16.0-OEM.x86_64-KDE.raw.xz.sha256" -o SUMS
+                    iso=$(awk '{ print $2; exit }' SUMS)
+                    ;;
+                leap-gnome|Leap-GNOME)
+                    base="https://download.opensuse.org/distribution/leap/16.0/appliances"
+                    curl -fsSL "$base/Leap-16.0-OEM.x86_64-GNOME.raw.xz.sha256" -o SUMS
+                    iso=$(awk '{ print $2; exit }' SUMS)
+                    ;;
+                *)
+                    base="https://download.opensuse.org/tumbleweed/iso"
+                    curl -fsSL "$base/openSUSE-Tumbleweed-${flavour}-Live-x86_64-Current.iso.sha256" -o SUMS
+                    iso=$(awk '{ print $2; exit }' SUMS)
+                    ;;
+            esac
+            ;;
+        arch|cachyos)
+            flavour=${flavour:-kde}
+            base="https://geo.mirror.pkgbuild.com/iso/latest"
+            curl -fsSL "$base/sha256sums.txt" -o SUMS
+            iso="archlinux-bootstrap-x86_64.tar.zst"
+            ;;
+        fedora-atomic|bazzite|nixos)
+            iso=""
+            ;;
+        *) echo "unknown distro $distro"; exit 2 ;;
+    esac
+}
+# The boot stage boots a drive built earlier: only the defaults matter, so a flaky network
+# (the lab's) must not stop it. (|| disables set -e inside the function.)
+if [[ $stage == boot ]]; then
+    pick_iso >/dev/null 2>&1 || true
+else
+    pick_iso
+fi
+if [[ $stage != boot && $distro != fedora-atomic && $distro != bazzite && $distro != nixos ]]; then
 say "Fetching $distro $release $flavour"
 [[ -n $iso ]] || { echo "no $flavour ISO listed for $distro $release"; exit 1; }
 if [[ ! -f $iso ]]; then
@@ -204,6 +221,12 @@ if [[ ! -f $iso ]]; then
 fi
 grep -E " \*?$iso\$" SUMS | sha256sum -c -
 fi
+
+# Whose first start can make the first account itself (catalog: setup_creates_account).
+system_setup=no
+[[ $distro == ubuntu && $flavour == desktop ]] && system_setup=yes
+
+if [[ $stage != boot ]]; then
 
 # --- 2. Build ----------------------------------------------------------------------------
 direct=${HITCH_DIRECT:-no}
@@ -331,15 +354,12 @@ if [[ $twin == yes ]]; then
     "$helper_bin" personalize --image-file twin.img --firstboot twin.conf > twin-personalize.log
 fi
 hash=$(openssl passwd -6 'hitch-ci-password')
-# Whose first start can make the first account itself (catalog: setup_creates_account).
-system_setup=no
-[[ $distro == ubuntu && $flavour == desktop ]] && system_setup=yes
 if [[ $account == ask && $system_setup == yes ]]; then
-    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" > firstboot.conf
+    printf '%s\n' "hostname=$host" "timezone=Asia/Dhaka" > firstboot.conf
 elif [[ $account == ask ]]; then
-    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" "account=ask" > firstboot.conf
+    printf '%s\n' "hostname=$host" "timezone=Asia/Dhaka" "account=ask" > firstboot.conf
 else
-    printf '%s\n' "hostname=hitch-ci" "timezone=Asia/Dhaka" "username=ci" "password_hash=$hash" "admin=yes" \
+    printf '%s\n' "hostname=$host" "timezone=Asia/Dhaka" "username=ci" "password_hash=$hash" "admin=yes" \
         "force_password_change=yes" "full_name=Hitch CI" > firstboot.conf
 fi
 if [[ ${HITCH_THIS_PC:-no} == yes ]]; then
@@ -446,6 +466,11 @@ if [[ $twin == yes ]]; then
     done
 fi
 
+if [[ $stage == image ]]; then
+    say "os.img is ready"
+    exit 0
+fi
+
 # The drive is bigger than the image: the backup GPT is no longer at the end.
 truncate -s +2G os.img
 
@@ -464,16 +489,21 @@ if [[ $vdisk != no ]]; then
     stick_format=$vdisk
 fi
 
+else
+    stick_file=$(realpath "${HITCH_DISK:?HITCH_STAGE=boot needs HITCH_DISK}")
+    stick_format=raw
+fi
+
 # --- 4. Boot from the removable path, as a USB stick, Secure Boot on --------------------
 # (Systems without a signed bootloader, like Pop!_OS, boot with Secure Boot off.)
 if grep -qE 'no signed bootloader|Secure Boot off' build.log; then
     secure_boot=off
-    code=/usr/share/OVMF/OVMF_CODE_4M.fd
-    cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
+    code=$ovmf/OVMF_CODE_4M.fd
+    cp "$ovmf/OVMF_VARS_4M.fd" vars.fd
 else
     secure_boot=on
-    code=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd
-    cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd vars.fd
+    code=$ovmf/OVMF_CODE_4M.secboot.fd
+    cp "$ovmf/OVMF_VARS_4M.ms.fd" vars.fd
 fi
 say "Booting"
 : > serial.log
@@ -484,7 +514,7 @@ if [[ $twin == yes ]]; then
     twin_args=(-drive 'if=none,id=twin,format=raw,file=twin.img' -device 'virtio-blk-pci,drive=twin')
 fi
 qemu-system-x86_64 \
-    -machine q35,smm=on -accel kvm -cpu host -m 3072 -smp 2 \
+    -machine q35,smm=on -accel kvm -cpu host -m "${BOOT_MEM:-3072}" -smp 2 \
     -global driver=cfi.pflash01,property=secure,value=on \
     -drive if=pflash,format=raw,unit=0,readonly=on,file="$code" \
     -drive if=pflash,format=raw,unit=1,file=vars.fd \
@@ -557,6 +587,14 @@ type_keys() {
         case $c in
             -) keys+=("sendkey minus") ;;
             ' ') keys+=("sendkey spc") ;;
+            '(') keys+=("sendkey shift-9") ;;
+            ')') keys+=("sendkey shift-0") ;;
+            '$') keys+=("sendkey shift-4") ;;
+            /) keys+=("sendkey slash") ;;
+            ,) keys+=("sendkey comma") ;;
+            .) keys+=("sendkey dot") ;;
+            =) keys+=("sendkey equal") ;;
+            [A-Z]) keys+=("sendkey shift-${c,,}") ;;
             *) keys+=("sendkey $c") ;;
         esac
     done
@@ -608,6 +646,21 @@ elif [[ $result == finished && $account == ask ]]; then
         sleep 3
     done
 fi
+[[ $result == failed ]] && sleep 5
+# Stopped at GRUB's prompt: ask it what it sees, for the log.
+if [[ $result != finished ]] && kill -0 "$qemu" 2>/dev/null && grep -q 'grub>' serial.log; then
+    # shellcheck disable=SC2016  # GRUB's variables, typed into GRUB
+    for cmd in 'set pager=0' 'echo cmdpath=$cmdpath prefix=$prefix root=$root' 'ls' \
+        'ls ($root)/' 'ls ($root)/EFI/' 'ls ($root)/EFI/BOOT/' 'ls ($root)/EFI/ubuntu/'; do
+        type_keys "$cmd"
+        monitor "sendkey ret"
+    done
+    sleep 3
+fi
+if [[ $result != finished ]] && kill -0 "$qemu" 2>/dev/null; then
+    monitor "screendump fail.png -f png"
+    [[ -f fail.png ]] && echo "screenshot: fail.png"
+fi
 sleep 5
 kill "$qemu" 2>/dev/null || true
 
@@ -618,7 +671,7 @@ expect() {
     if grep -qE "$1" serial.log; then echo "ok:   $2"; else echo "FAIL: $2"; fail=1; fi
 }
 expect "hitch-firstboot: Secure Boot is $secure_boot" "Secure Boot was $secure_boot"
-expect 'hitch-firstboot: setting hostname to hitch-ci' "hostname from firstboot.conf"
+expect "hitch-firstboot: setting hostname to $host" "hostname from firstboot.conf"
 if [[ $twin == yes ]]; then
     if grep -q 'setting hostname to hitch-twin' serial.log; then
         echo "FAIL: the stick started the other drive's system"; fail=1
