@@ -112,10 +112,15 @@ enum Cmd {
         /// Read the copied partitions back and compare them.
         #[arg(long)]
         verify: bool,
-        /// When the systems don't fit in the free space, shrink the NTFS partition before it
-        /// (Windows keeps what it uses plus a margin; a hibernated Windows is refused).
+        /// When the systems don't fit in the free space, shrink the partition before it: NTFS
+        /// (a hibernated Windows is refused), on Linux also ext4 and btrfs. It keeps what it
+        /// holds plus a margin.
         #[arg(long)]
         make_room: bool,
+        /// A firmware boot-menu entry with this name for the start menu (internal drives, "This
+        /// PC only"); the PC's default stays first.
+        #[arg(long)]
+        boot_label: Option<String>,
     },
     /// Do the after-write steps (new GUIDs, firstboot.conf) on an image file or a directly-written
     /// drive target.
@@ -259,6 +264,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             fallback_loader,
             verify,
             make_room,
+            boot_label,
         } => {
             let sizes = indexed_args(&sizes, systems.len(), "--size")?;
             let confs = indexed_args(&firstboot, systems.len(), "--firstboot")?;
@@ -348,6 +354,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
                     a
                 };
                 reread_partitions(d);
+                if let Some(label) = boot_label.as_deref() {
+                    register_uefi_boot_entry(d, label, a.menu_partition, MENU_LOADER);
+                }
                 emit(HelperEvent::Added {
                     target: d.id.0.clone(),
                     menu: a.menu,
@@ -393,7 +402,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 };
                 reread_partitions(d);
                 if let Some(label) = boot_label.as_deref() {
-                    register_uefi_boot_entry(d, label);
+                    register_uefi_boot_entry(d, label, 1, FALLBACK_LOADER);
                 }
                 emit_personalized(&d.id.0, p);
                 Ok(ExitCode::SUCCESS)
@@ -404,7 +413,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
-/// Where the NTFS to shrink is: a drive file (tests) or a drive.
+/// Where the partition to shrink is: a drive file (tests) or a drive.
 enum RoomAt<'a> {
     // Windows makes room on drives only (its own Resize-Partition).
     #[cfg_attr(windows, allow(dead_code))]
@@ -413,7 +422,7 @@ enum RoomAt<'a> {
     Disk(&'a Drive),
 }
 
-/// When the systems don't fit in the free space, shrink the NTFS partition before it.
+/// When the systems don't fit in the free space, shrink the partition before it.
 fn make_room_on<D: std::io::Read + std::io::Write + std::io::Seek>(
     disk: &mut D,
     len: u64,
@@ -429,25 +438,27 @@ fn make_room_on<D: std::io::Read + std::io::Write + std::io::Seek>(
     // Only systems without a size grow into extra room.
     let growing = systems.iter().filter(|s| s.size.is_none()).count();
     let (need, want) = room::amounts(need, growing);
-    let mut ntfs = std::collections::HashMap::new();
+    let mut fs = std::collections::HashMap::new();
     for p in table.partitions() {
-        ntfs.insert(p.number, room::is_ntfs(disk, &p)?);
+        fs.insert(p.number, room::detect(disk, &p)?);
     }
     let parts = table.partitions();
-    let s = room::choose(&table, need, want, |p| min_ntfs(at, p, ntfs[&p.number]))?;
+    let s = room::choose(&table, need, want, |p| min_fs(at, p, fs[&p.number]))?;
+    let kind = fs[&s.number].expect("only file systems Hitch can shrink are chosen");
     let p = parts
         .iter()
         .find(|p| p.number == s.number)
         .expect("chosen from the table");
     emit(HelperEvent::Log {
         line: format!(
-            "making room: shrinking partition {} (NTFS) from {:.1} GiB to {:.1} GiB",
+            "making room: shrinking partition {} ({}) from {:.1} GiB to {:.1} GiB",
             s.number,
+            kind.name(),
             p.len_bytes() as f64 / (1u64 << 30) as f64,
             s.new_bytes as f64 / (1u64 << 30) as f64
         ),
     });
-    shrink_ntfs(at, p, &s)?;
+    shrink_fs(at, p, kind, &s)?;
     // Windows' Resize-Partition changes the table itself.
     if !cfg!(windows) || matches!(at, RoomAt::File(_)) {
         table.shrink(s.number, s.new_last)?;
@@ -458,36 +469,54 @@ fn make_room_on<D: std::io::Read + std::io::Write + std::io::Seek>(
 }
 
 #[cfg(target_os = "linux")]
-fn min_ntfs(at: &RoomAt, p: &hitch_core::gpt::Partition, ntfs: bool) -> Result<Option<u64>> {
-    let path = match at {
-        RoomAt::File(f) => f.to_path_buf(),
-        RoomAt::Disk(d) => PathBuf::from(&d.id.0),
-    };
-    room::linux::min_bytes(&path, p, ntfs)
+fn room_at<'a>(at: &'a RoomAt) -> room::linux::At<'a> {
+    match at {
+        RoomAt::File(f) => room::linux::At::File(f),
+        RoomAt::Disk(d) => room::linux::At::Disk(&d.id.0),
+    }
 }
 
 #[cfg(target_os = "linux")]
-fn shrink_ntfs(at: &RoomAt, p: &hitch_core::gpt::Partition, s: &room::Shrink) -> Result<()> {
-    let path = match at {
-        RoomAt::File(f) => f.to_path_buf(),
-        RoomAt::Disk(d) => PathBuf::from(&d.id.0),
-    };
-    room::linux::shrink_fs(&path, p, s)
+fn min_fs(
+    at: &RoomAt,
+    p: &hitch_core::gpt::Partition,
+    fs: Option<room::Fs>,
+) -> Result<Option<u64>> {
+    room::linux::min_bytes(&room_at(at), p, fs)
+}
+
+#[cfg(target_os = "linux")]
+fn shrink_fs(
+    at: &RoomAt,
+    p: &hitch_core::gpt::Partition,
+    fs: room::Fs,
+    s: &room::Shrink,
+) -> Result<()> {
+    room::linux::shrink_fs(&room_at(at), p, fs, s)
 }
 
 #[cfg(windows)]
-fn min_ntfs(at: &RoomAt, p: &hitch_core::gpt::Partition, ntfs: bool) -> Result<Option<u64>> {
+fn min_fs(
+    at: &RoomAt,
+    p: &hitch_core::gpt::Partition,
+    fs: Option<room::Fs>,
+) -> Result<Option<u64>> {
     match at {
-        RoomAt::Disk(d) => room::windows::min_bytes(disk_number(d)?, p, ntfs),
-        RoomAt::File(_) => bail!("making room in a drive file needs Linux (ntfsresize)"),
+        RoomAt::Disk(d) => room::windows::min_bytes(disk_number(d)?, p, fs),
+        RoomAt::File(_) => bail!("making room in a drive file needs Linux"),
     }
 }
 
 #[cfg(windows)]
-fn shrink_ntfs(at: &RoomAt, _p: &hitch_core::gpt::Partition, s: &room::Shrink) -> Result<()> {
+fn shrink_fs(
+    at: &RoomAt,
+    _p: &hitch_core::gpt::Partition,
+    _fs: room::Fs,
+    s: &room::Shrink,
+) -> Result<()> {
     match at {
         RoomAt::Disk(d) => room::windows::shrink(disk_number(d)?, s),
-        RoomAt::File(_) => bail!("making room in a drive file needs Linux (ntfsresize)"),
+        RoomAt::File(_) => bail!("making room in a drive file needs Linux"),
     }
 }
 
@@ -500,12 +529,17 @@ fn disk_number(d: &Drive) -> Result<u32> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn min_ntfs(_: &RoomAt, _: &hitch_core::gpt::Partition, _: bool) -> Result<Option<u64>> {
+fn min_fs(_: &RoomAt, _: &hitch_core::gpt::Partition, _: Option<room::Fs>) -> Result<Option<u64>> {
     bail!("making room is not implemented on this platform")
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn shrink_ntfs(_: &RoomAt, _: &hitch_core::gpt::Partition, _: &room::Shrink) -> Result<()> {
+fn shrink_fs(
+    _: &RoomAt,
+    _: &hitch_core::gpt::Partition,
+    _: room::Fs,
+    _: &room::Shrink,
+) -> Result<()> {
     bail!("making room is not implemented on this platform")
 }
 
@@ -648,16 +682,22 @@ fn write_one(
         return Ok(()); // an exact copy: Finished (from the write) was its last word
     };
     if let Some(label) = boot_label {
-        register_uefi_boot_entry(d, label);
+        register_uefi_boot_entry(d, label, 1, FALLBACK_LOADER);
     }
     emit_personalized(&d.id.0, p);
     Ok(())
 }
 
-/// Best-effort UEFI firmware NVRAM boot-menu entry ("This PC only" mode).
-/// Adds the drive's EFI fallback loader (`\EFI\BOOT\BOOTX64.EFI`) to the motherboard's boot
-/// menu without replacing the host PC's default OS or touching the host's EFI partition.
-fn register_uefi_boot_entry(d: &Drive, raw_label: &str) {
+/// The EFI fallback loader a single system starts from.
+const FALLBACK_LOADER: &str = r"\EFI\BOOT\BOOTX64.EFI";
+/// The start menu's loader (`add` puts it there on every drive).
+const MENU_LOADER: &str = r"\EFI\hitch\shimx64.efi";
+
+/// Best-effort UEFI firmware NVRAM boot-menu entry ("This PC only" mode): `loader` on partition
+/// `part` of the drive, added last to the motherboard's boot menu without replacing the host
+/// PC's default OS or touching the host's EFI partition. None is added when an entry with the
+/// label is already there.
+fn register_uefi_boot_entry(d: &Drive, raw_label: &str, part: u32, loader: &str) {
     let label: String = raw_label
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '(' | ')'))
@@ -672,19 +712,29 @@ fn register_uefi_boot_entry(d: &Drive, raw_label: &str) {
         if !Path::new("/sys/firmware/efi").exists() {
             return;
         }
-        let _ = std::process::Command::new("efibootmgr")
-            .args([
-                "--create-only",
-                "--disk",
-                &d.id.0,
-                "--part",
-                "1",
-                "--label",
-                label,
-                "--loader",
-                r"\EFI\BOOT\BOOTX64.EFI",
-            ])
-            .status();
+        let listed = std::process::Command::new("efibootmgr")
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        if efibootmgr_has_label(&listed, label) {
+            return;
+        }
+        let ok = std::process::Command::new("efibootmgr")
+            .args(["--create-only", "--disk", &d.id.0, "--part"])
+            .arg(part.to_string())
+            .args(["--label", label, "--loader", loader])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        emit(HelperEvent::Log {
+            line: if ok {
+                format!("firmware boot entry '{label}' added")
+            } else {
+                format!(
+                    "could not add the firmware boot entry '{label}' (efibootmgr missing, or the firmware refused)"
+                )
+            },
+        });
     }
     #[cfg(windows)]
     {
@@ -698,7 +748,8 @@ fn register_uefi_boot_entry(d: &Drive, raw_label: &str) {
         let escaped_label = label.replace('\'', "''");
         let ps = format!(
             "$ErrorActionPreference = 'Stop'; \
-             $part = Get-Partition -DiskNumber {disk_num} -PartitionNumber 1; \
+             if ((bcdedit /enum firmware) -match [regex]::Escape('{escaped_label}')) {{ exit 0 }}; \
+             $part = Get-Partition -DiskNumber {disk_num} -PartitionNumber {part}; \
              $used = (Get-PSDrive -PSProvider FileSystem).Name; \
              $letter = ([char[]]([char]'Z'..[char]'K') | Where-Object {{ $used -notcontains $_ }} | Select-Object -First 1); \
              if (-not $letter) {{ exit 0 }}; \
@@ -708,7 +759,7 @@ fn register_uefi_boot_entry(d: &Drive, raw_label: &str) {
                if ($out -match '\\{{[0-9a-fA-F-]+\\}}') {{ \
                  $id = $Matches[0]; \
                  bcdedit /set $id device \"partition=${{letter}}:\" | Out-Null; \
-                 bcdedit /set $id path '\\EFI\\BOOT\\BOOTX64.EFI' | Out-Null; \
+                 bcdedit /set $id path '{loader}' | Out-Null; \
                  bcdedit /set '{{fwbootmgr}}' displayorder $id /addlast | Out-Null; \
                }} \
              }} finally {{ \
@@ -720,7 +771,18 @@ fn register_uefi_boot_entry(d: &Drive, raw_label: &str) {
             .status();
     }
     #[cfg(not(any(target_os = "linux", windows)))]
-    let _ = (d, label);
+    let _ = (d, label, part, loader);
+}
+
+/// Whether `efibootmgr`'s listing has an entry named exactly `label` ("Boot0003* NAME\tHD(...)").
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn efibootmgr_has_label(listing: &str, label: &str) -> bool {
+    listing.lines().any(|l| {
+        l.strip_prefix("Boot")
+            .filter(|r| r.len() > 4 && r[..4].chars().all(|c| c.is_ascii_hexdigit()))
+            .map(|r| r[4..].trim_start_matches('*').trim_start())
+            .is_some_and(|r| r.split('\t').next().unwrap_or("").trim_end() == label)
+    })
 }
 
 fn emit_personalized(target: &str, p: personalize::Personalized) {
@@ -900,6 +962,16 @@ fn prepare(_d: &Drive) -> Result<Prepared> {
 mod tests {
     use super::*;
     use hitch_core::{Bus, DriveId};
+
+    #[test]
+    fn an_existing_firmware_entry_is_found_by_its_exact_name() {
+        let listing = "BootCurrent: 0001\nBootOrder: 0001,0003\nBoot0001* Windows Boot Manager\tHD(1,GPT,..)\n\
+            Boot0003* hitch start menu\tHD(4,GPT,..)/\\EFI\\hitch\\shimx64.efi\n";
+        assert!(efibootmgr_has_label(listing, "hitch start menu"));
+        assert!(efibootmgr_has_label(listing, "Windows Boot Manager"));
+        assert!(!efibootmgr_has_label(listing, "hitch start"));
+        assert!(!efibootmgr_has_label(listing, "0001"));
+    }
 
     fn drive(path: &str, system: bool, size: u64) -> Drive {
         Drive {

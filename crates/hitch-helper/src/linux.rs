@@ -164,16 +164,26 @@ fn layout_of(d: &Dev) -> Option<Layout> {
     for c in &d.children {
         parts.push((c.start? * 512, c.size?));
     }
+    // What `add --make-room` can shrink here (room.rs): NTFS, ext2/3/4, btrfs.
+    let shrinkable = |c: &&Dev| -> Option<&'static str> {
+        match c.fstype.as_deref()? {
+            "ntfs" => Some("ntfs"),
+            "ext2" | "ext3" | "ext4" => Some("ext4"),
+            "btrfs" => Some("btrfs"),
+            _ => None,
+        }
+    };
     let ntfs = d
         .children
         .iter()
-        .filter(|c| c.fstype.as_deref() == Some("ntfs") && c.size.is_some())
+        .filter(|c| shrinkable(c).is_some() && c.size.is_some())
         .max_by_key(|c| c.size);
     Some(Layout {
         table,
         largest_free_bytes: hitch_core::drive::largest_free(size, &parts),
-        largest_ntfs_bytes: ntfs.and_then(|c| c.size).unwrap_or(0),
-        largest_ntfs_used_bytes: ntfs.and_then(|c| c.fsused),
+        shrinkable_bytes: ntfs.and_then(|c| c.size).unwrap_or(0),
+        shrinkable_used_bytes: ntfs.and_then(|c| c.fsused),
+        shrinkable_fs: ntfs.as_ref().and_then(shrinkable).map(String::from),
     })
 }
 
@@ -286,8 +296,10 @@ mod tests {
             l.largest_free_bytes,
             32212254720 - (1 << 20) - 536870912 - 10737418240 - 4294967296 - (1 << 20)
         );
-        assert_eq!(l.largest_ntfs_bytes, 4294967296);
-        assert_eq!(l.largest_ntfs_used_bytes, Some(1000000000));
+        // The largest partition Hitch can shrink: the ext4 one (what it holds unknown: unmounted).
+        assert_eq!(l.shrinkable_bytes, 10737418240);
+        assert_eq!(l.shrinkable_used_bytes, None);
+        assert_eq!(l.shrinkable_fs.as_deref(), Some("ext4"));
         assert_eq!(d[1].layout.as_ref().unwrap().table, PartitionTable::None);
         assert_eq!(d[2].layout.as_ref().unwrap().table, PartitionTable::Mbr);
         assert_eq!(d[2].layout.as_ref().unwrap().largest_free_bytes, 0);

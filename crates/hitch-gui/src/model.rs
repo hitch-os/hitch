@@ -20,9 +20,11 @@ const WINDOWS_MARGIN: u64 = 4 << 30;
 pub struct KeepRoom {
     /// The drive's largest free stretch.
     pub free: u64,
-    /// Its largest NTFS partition (0: none) and what that holds, when known.
+    /// Its largest partition that can be made smaller (0: none) and what that holds, when known.
     pub ntfs: u64,
     pub ntfs_used: Option<u64>,
+    /// That partition holds Linux (ext4, btrfs), not Windows (NTFS): its file system's name.
+    pub linux_fs: Option<&'static str>,
     /// The least the system needs, and the most it can get (an estimate when Windows would
     /// shrink: the helper finds the exact amount and refuses in words past it).
     pub min: u64,
@@ -32,7 +34,15 @@ pub struct KeepRoom {
 }
 
 impl KeepRoom {
-    /// What the NTFS partition gives up for the chosen size.
+    /// The partition's owner, as the drive bar and Review name it.
+    pub fn part_name(&self) -> String {
+        match self.linux_fs {
+            Some(fs) => format!("Linux ({fs})"),
+            None => "Windows".into(),
+        }
+    }
+
+    /// What the partition before the free space gives up for the chosen size.
     pub fn taken_from_ntfs(&self) -> u64 {
         self.size.saturating_sub(self.free)
     }
@@ -738,12 +748,12 @@ impl Wizard {
         let free = l.largest_free_bytes;
         // What Windows can give: all but what it holds plus its margin. Unknown use (an
         // unmounted partition on Linux): half of it, for the helper to check.
-        let give = match l.largest_ntfs_used_bytes {
-            _ if l.largest_ntfs_bytes == 0 => 0,
+        let give = match l.shrinkable_used_bytes {
+            _ if l.shrinkable_bytes == 0 => 0,
             Some(used) => l
-                .largest_ntfs_bytes
+                .shrinkable_bytes
                 .saturating_sub(used + WINDOWS_MARGIN.max(used * 15 / 100)),
-            None => l.largest_ntfs_bytes / 2,
+            None => l.shrinkable_bytes / 2,
         };
         let max = (free + give) / GB * GB;
         let default = if free >= min {
@@ -754,8 +764,13 @@ impl Wizard {
         let size = chosen.unwrap_or(default).clamp(min, max.max(min));
         KeepRoom {
             free,
-            ntfs: l.largest_ntfs_bytes,
-            ntfs_used: l.largest_ntfs_used_bytes,
+            ntfs: l.shrinkable_bytes,
+            ntfs_used: l.shrinkable_used_bytes,
+            linux_fs: match l.shrinkable_fs.as_deref() {
+                Some("ext4") => Some("ext4"),
+                Some("btrfs") => Some("btrfs"),
+                _ => None,
+            },
             min,
             max,
             size,
@@ -1050,7 +1065,9 @@ impl Wizard {
                     Some((r.username.clone(), h))
                 }
             };
-            let boot_label = (self.mode == InstallMode::ThisPc)
+            // Next to what is on the drive the firmware starts the start menu (the helper adds
+            // that entry), not this system directly.
+            let boot_label = (self.mode == InstallMode::ThisPc && !self.keeps_existing())
                 .then(|| firstboot::sanitize_boot_label(&format!("{} (Hitch)", entry.name)))
                 .flatten();
             let conf = FirstbootConf {
@@ -1132,8 +1149,9 @@ pub(crate) mod tests {
         d.layout = Some(hitch_core::Layout {
             table,
             largest_free_bytes: free_gb * 1_000_000_000,
-            largest_ntfs_bytes: 0,
-            largest_ntfs_used_bytes: None,
+            shrinkable_bytes: 0,
+            shrinkable_used_bytes: None,
+            shrinkable_fs: None,
         });
         d
     }
@@ -1190,9 +1208,9 @@ pub(crate) mod tests {
         // Little free space but a large NTFS partition: offered, and said to shrink it.
         let mut w3 = Wizard::new(catalog());
         let mut d = with_layout(drive("/dev/sdb", 256, Bus::Usb, false), Gpt, 0);
-        d.layout.as_mut().unwrap().largest_ntfs_bytes = 200_000_000_000;
+        d.layout.as_mut().unwrap().shrinkable_bytes = 200_000_000_000;
         let mut small = with_layout(drive("/dev/sdc", 64, Bus::Usb, false), Gpt, 0);
-        small.layout.as_mut().unwrap().largest_ntfs_bytes = 20_000_000_000;
+        small.layout.as_mut().unwrap().shrinkable_bytes = 20_000_000_000;
         w3.set_drives(vec![d, small]);
         w3.pick("ubuntu-desktop@24.04");
         w3.screen = Screen::Drives;
@@ -1205,7 +1223,7 @@ pub(crate) mod tests {
         // Known: all but what it holds plus 4 GiB (or 15%).
         let mut w4 = w3.clone();
         let d = w4.drives.iter_mut().find(|d| d.id.0 == "/dev/sdb").unwrap();
-        d.layout.as_mut().unwrap().largest_ntfs_used_bytes = Some(60 * GB);
+        d.layout.as_mut().unwrap().shrinkable_used_bytes = Some(60 * GB);
         let r = w4.keep_room().unwrap();
         assert_eq!(r.max, 131 * GB, "200 - 60 - 9");
         assert_eq!(r.taken_from_ntfs(), 25 * GB);

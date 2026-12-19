@@ -43,14 +43,18 @@ pub struct Layout {
     pub table: PartitionTable,
     /// The largest unallocated stretch, in whole MiB (as bytes).
     pub largest_free_bytes: u64,
-    /// The largest NTFS partition's size (0: none): what `hitch-helper add --make-room` may
-    /// shrink. How much it can give depends on what Windows uses; the helper finds out.
-    #[serde(default)]
-    pub largest_ntfs_bytes: u64,
+    /// The largest partition `hitch-helper add --make-room` may shrink (0: none): NTFS, and on
+    /// Linux also ext2/3/4 and btrfs. How much it can give depends on what it holds; the helper
+    /// finds out.
+    #[serde(default, alias = "shrinkable_bytes")]
+    pub shrinkable_bytes: u64,
     /// What its file system holds, when known (on Linux only while it is mounted): for
     /// estimating how much it can give. The helper finds the exact amount when writing.
+    #[serde(default, alias = "shrinkable_used_bytes")]
+    pub shrinkable_used_bytes: Option<u64>,
+    /// Its file system: "ntfs", "ext4" (also ext2/3) or "btrfs".
     #[serde(default)]
-    pub largest_ntfs_used_bytes: Option<u64>,
+    pub shrinkable_fs: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

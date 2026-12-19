@@ -200,8 +200,9 @@ fn layout_of(d: &Disk) -> Option<Layout> {
     Some(Layout {
         table,
         largest_free_bytes: free / (1 << 20) * (1 << 20),
-        largest_ntfs_bytes: d.ntfs,
-        largest_ntfs_used_bytes: d.ntfs_used,
+        shrinkable_bytes: d.ntfs,
+        shrinkable_used_bytes: d.ntfs_used,
+        shrinkable_fs: (d.ntfs > 0).then(|| "ntfs".into()),
     })
 }
 

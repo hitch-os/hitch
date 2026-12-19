@@ -1,10 +1,13 @@
-//! Making room on a drive for more systems: shrink the NTFS partition (Windows, Windows To Go, a
-//! data partition) that ends where the free space would be, by what the systems need plus some
-//! room to grow, never below what Windows itself needs plus a margin.
+//! Making room on a drive for more systems: shrink the partition (NTFS: Windows, Windows To Go,
+//! a data partition; on Linux also ext2/3/4 and single-device btrfs) that ends where the free
+//! space would be, by what the systems need plus some room to grow, never below what its file
+//! system holds plus a margin. Only the partition's end moves; its start and contents stay.
 //!
-//! Linux: `ntfsresize` on a loop device covering exactly that partition (it moves data that lies
-//! past the new end, and refuses a hibernated or unclean volume: never forced), then only that
-//! partition's end is moved in the table. Windows: the system's own `Resize-Partition`.
+//! Linux: on the partition itself (a loop device over exactly it, in a drive file):
+//! `ntfsresize` (it moves data that lies past the new end, and refuses a hibernated or unclean
+//! volume: never forced), `e2fsck -f -p` + `resize2fs`, or btrfs mounted and resized by the
+//! kernel; then only that partition's end is moved in the table. Windows: the system's own
+//! `Resize-Partition`, NTFS only.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -13,7 +16,7 @@ use hitch_core::gpt::{self, Partition, Table};
 
 const MIB: u64 = 2048; // sectors
 const GIB: u64 = 1024 * MIB;
-/// Windows keeps at least this much free after a shrink, or 15% of what it uses if more.
+/// A shrunk file system keeps at least this much free, or 15% of what it holds if more.
 const MARGIN: u64 = 4 * GIB;
 /// Room for each added system to grow into, when the NTFS partition can give it.
 const GROW: u64 = 8 * GIB;
@@ -26,12 +29,62 @@ fn align_down(s: u64) -> u64 {
     s / MIB * MIB
 }
 
-/// Whether the partition starting at `offset` holds NTFS (its boot sector's OEM id).
-pub fn is_ntfs<D: Read + Seek>(disk: &mut D, p: &Partition) -> Result<bool> {
+/// A file system Hitch can shrink.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fs {
+    Ntfs,
+    /// ext2, ext3 or ext4.
+    Ext,
+    /// btrfs on one device; its device id.
+    Btrfs {
+        devid: u64,
+    },
+}
+
+impl Fs {
+    pub fn name(self) -> &'static str {
+        match self {
+            Fs::Ntfs => "NTFS",
+            Fs::Ext => "ext4",
+            Fs::Btrfs { .. } => "btrfs",
+        }
+    }
+}
+
+fn sector_at<D: Read + Seek>(disk: &mut D, p: &Partition, at: u64) -> Result<[u8; 512]> {
     let mut b = [0u8; 512]; // a whole sector: raw Windows disks read nothing smaller
-    disk.seek(SeekFrom::Start(p.offset_bytes()))?;
+    if at + 512 > p.len_bytes() {
+        return Ok(b);
+    }
+    disk.seek(SeekFrom::Start(p.offset_bytes() + at))?;
     disk.read_exact(&mut b)?;
-    Ok(&b[3..11] == b"NTFS    ")
+    Ok(b)
+}
+
+/// The file system in `p`, when it is one Hitch can shrink. A btrfs spanning several devices
+/// is not (`None`): its other parts may be elsewhere.
+pub fn detect<D: Read + Seek>(disk: &mut D, p: &Partition) -> Result<Option<Fs>> {
+    let boot = sector_at(disk, p, 0)?;
+    if &boot[3..11] == b"NTFS    " {
+        return Ok(Some(Fs::Ntfs));
+    }
+    // ext: the superblock at 1024, magic 0xEF53 at its byte 56.
+    let sb = sector_at(disk, p, 1024)?;
+    if sb[56..58] == [0x53, 0xEF] {
+        return Ok(Some(Fs::Ext));
+    }
+    // btrfs: the superblock at 64 KiB, magic at 0x40, num_devices at 0x88, dev_item at 0xC9.
+    let sb = sector_at(disk, p, 0x10000)?;
+    if &sb[0x40..0x48] == b"_BHRfS_M" {
+        let u64_at = |o: usize| u64::from_le_bytes(sb[o..o + 8].try_into().unwrap());
+        if u64_at(0x88) != 1 {
+            return Ok(None);
+        }
+        return Ok(Some(Fs::Btrfs {
+            devid: u64_at(0xC9),
+        }));
+    }
+    Ok(None)
 }
 
 /// A partition to shrink: its number and new last sector.
@@ -54,9 +107,9 @@ fn gap_end(table: &Table, p: &Partition) -> u64 {
         .unwrap_or(table.last_usable() + 1)
 }
 
-/// Choose the NTFS partition to shrink so that one free stretch of at least `need` sectors (and
-/// up to `want`) follows it. `min_bytes(p)` is the smallest size its file system can take, or
-/// `None` when `p` is not NTFS. Partitions are tried from the end of the drive backwards.
+/// Choose the partition to shrink so that one free stretch of at least `need` sectors (and up to
+/// `want`) follows it. `min_bytes(p)` is the smallest size its file system can take, or `None`
+/// when it can't be shrunk. Partitions are tried from the end of the drive backwards.
 pub fn choose(
     table: &Table,
     need: u64,
@@ -107,18 +160,25 @@ pub fn choose(
     }
     if !errors.is_empty() {
         bail!(
-            "a Windows partition on the drive can't be shrunk: {}",
+            "the partition to make smaller can't be shrunk: {}",
             errors.join("; ")
         );
     }
     match best_short {
         Some(s) => bail!(
-            "not enough room even with a Windows partition shrunk: the systems need {:.1} GiB, it can give {:.1} GiB (Windows keeps what it uses plus {} GiB)",
+            "not enough room even with a partition made smaller: the systems need {:.1} GiB, it can give {:.1} GiB (it keeps what it holds plus 15%, at least {} GiB)",
             need as f64 / GIB as f64,
             s as f64 / GIB as f64,
             MARGIN / GIB
         ),
-        None => bail!("not enough free space, and no NTFS partition on the drive to shrink"),
+        None => bail!(
+            "not enough free space, and no partition on the drive Hitch can make smaller ({})",
+            if cfg!(windows) {
+                "on Windows: NTFS"
+            } else {
+                "NTFS, ext4 or btrfs"
+            }
+        ),
     }
 }
 
@@ -134,26 +194,99 @@ pub fn parse_min_size(out: &str) -> Option<u64> {
     rest.split_whitespace().next()?.parse().ok()
 }
 
+#[cfg(any(target_os = "linux", test))]
+/// `resize2fs -P`'s smallest size in blocks, times `dumpe2fs -h`'s block size.
+pub fn parse_ext_min(resize2fs_p: &str, dumpe2fs_h: &str) -> Option<u64> {
+    let blocks: u64 = resize2fs_p
+        .lines()
+        .find_map(|l| l.split("Estimated minimum size of the filesystem:").nth(1))?
+        .trim()
+        .parse()
+        .ok()?;
+    let block: u64 = dumpe2fs_h
+        .lines()
+        .find_map(|l| l.strip_prefix("Block size:"))?
+        .trim()
+        .parse()
+        .ok()?;
+    blocks.checked_mul(block)
+}
+
+#[cfg(any(target_os = "linux", test))]
+/// `btrfs inspect-internal min-dev-size`: "5678901248 bytes (5.29GiB)".
+pub fn parse_btrfs_min(out: &str) -> Option<u64> {
+    out.split_whitespace().next()?.parse().ok()
+}
+
 #[cfg(target_os = "linux")]
 pub mod linux {
-    //! ntfsresize through a loop device that covers exactly one partition of the drive (or of
-    //! a drive file).
+    //! The file system tools on the partition: its own device node on a drive (checked against
+    //! the table), a loop device over exactly it in a drive file.
     use super::*;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
-    struct Loop(String);
-    impl Drop for Loop {
+    /// Where the partition is: a drive (its node, e.g. /dev/sdb4) or a drive file.
+    pub enum At<'a> {
+        Disk(&'a str),
+        File(&'a Path),
+    }
+
+    /// A device for one partition; a loop device is detached when dropped.
+    struct PartDev {
+        path: String,
+        is_loop: bool,
+    }
+    impl Drop for PartDev {
         fn drop(&mut self) {
-            let _ = Command::new("losetup").args(["-d", &self.0]).status();
+            if self.is_loop {
+                let _ = Command::new("losetup").args(["-d", &self.path]).status();
+            }
         }
     }
 
-    fn attach(path: &Path, offset: u64, len: u64, read_only: bool) -> Result<Loop> {
+    /// The kernel's node for partition `p` of `disk`, checked to start and end where the table
+    /// says (so a stale view of the table is never written through).
+    fn node(disk: &str, p: &Partition) -> Result<String> {
+        let name = disk.trim_start_matches("/dev/");
+        let part = if name.ends_with(|c: char| c.is_ascii_digit()) {
+            format!("{name}p{}", p.number)
+        } else {
+            format!("{name}{}", p.number)
+        };
+        let sys = PathBuf::from("/sys/class/block").join(&part);
+        let read = |f: &str| -> Option<u64> {
+            std::fs::read_to_string(sys.join(f))
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        };
+        // sysfs counts 512-byte units whatever the drive's sector size.
+        if read("start") != Some(p.first_lba) || read("size") != Some(p.last_lba - p.first_lba + 1)
+        {
+            bail!(
+                "/dev/{part} doesn't match partition {} in the table; unplug the drive and plug it in again",
+                p.number
+            );
+        }
+        Ok(format!("/dev/{part}"))
+    }
+
+    fn open(at: &At, p: &Partition, read_only: bool) -> Result<PartDev> {
+        let path = match at {
+            At::Disk(d) => {
+                return Ok(PartDev {
+                    path: node(d, p)?,
+                    is_loop: false,
+                });
+            }
+            At::File(f) => f,
+        };
         let mut c = Command::new("losetup");
         c.args(["--find", "--show"])
-            .arg(format!("--offset={offset}"))
-            .arg(format!("--sizelimit={len}"));
+            .arg(format!("--offset={}", p.offset_bytes()))
+            .arg(format!("--sizelimit={}", p.len_bytes()));
         if read_only {
             c.arg("--read-only");
         }
@@ -161,45 +294,67 @@ pub mod linux {
         if !out.status.success() {
             bail!("losetup: {}", String::from_utf8_lossy(&out.stderr).trim());
         }
-        Ok(Loop(
-            String::from_utf8_lossy(&out.stdout).trim().to_string(),
-        ))
+        Ok(PartDev {
+            path: String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            is_loop: true,
+        })
     }
 
-    fn ntfsresize(args: &[&str], dev: &str) -> Result<String> {
-        let mut child = Command::new("ntfsresize")
+    /// Run a tool; its output (stdout + stderr) and exit code.
+    fn run(tool: &str, args: &[&str], answer: Option<&[u8]>) -> Result<(String, i32)> {
+        let mut child = Command::new(tool)
             .args(args)
-            .arg(dev)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| anyhow::anyhow!("ntfsresize (from ntfs-3g) is needed: {e}"))?;
-        // It asks before it writes; this is the answer to that question only.
-        if let Some(mut i) = child.stdin.take() {
+            .map_err(|e| {
+                let pkg = match tool {
+                    "ntfsresize" => "ntfs-3g",
+                    "btrfs" => "btrfs-progs",
+                    _ => "e2fsprogs",
+                };
+                anyhow::anyhow!("{tool} (from {pkg}) is needed: {e}")
+            })?;
+        if let (Some(a), Some(mut i)) = (answer, child.stdin.take()) {
             use std::io::Write;
-            let _ = i.write_all(b"y\n");
+            let _ = i.write_all(a);
         }
         let out = child.wait_with_output()?;
-        let text = format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        if !out.status.success() {
-            let why = text
-                .lines()
-                .filter(|l| {
-                    let l = l.to_ascii_lowercase();
-                    l.contains("hibernat")
-                        || l.contains("unclean")
-                        || l.contains("chkdsk")
-                        || l.contains("error")
-                        || l.contains("fail")
-                })
-                .take(3)
-                .collect::<Vec<_>>()
-                .join(" ");
+        Ok((
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+            out.status.code().unwrap_or(-1),
+        ))
+    }
+
+    /// The lines of a tool's output that say why it stopped.
+    fn why(text: &str) -> String {
+        text.lines()
+            .filter(|l| {
+                let l = l.to_ascii_lowercase();
+                l.contains("hibernat")
+                    || l.contains("unclean")
+                    || l.contains("chkdsk")
+                    || l.contains("error")
+                    || l.contains("fail")
+                    || l.contains("no space")
+                    || l.contains("too small")
+            })
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn ntfsresize(args: &[&str], dev: &str) -> Result<String> {
+        let mut all = args.to_vec();
+        all.push(dev);
+        // It asks before it writes; this is the answer to that question only.
+        let (text, code) = run("ntfsresize", &all, Some(b"y\n"))?;
+        if code != 0 {
             let hint = if text.to_ascii_lowercase().contains("hibernat") {
                 " Start that Windows, then shut it down fully (hold Shift while choosing Shut down) or turn off Fast Startup, and try again."
             } else if text.contains("chkdsk") || text.to_ascii_lowercase().contains("unclean") {
@@ -207,30 +362,145 @@ pub mod linux {
             } else {
                 ""
             };
-            bail!("ntfsresize refused: {}{hint}", why.trim());
+            bail!("ntfsresize refused: {}{hint}", why(&text).trim());
         }
         Ok(text)
     }
 
-    /// The smallest size the NTFS in `p` can take, or `None` when it isn't NTFS.
-    pub fn min_bytes(path: &Path, p: &Partition, ntfs: bool) -> Result<Option<u64>> {
-        if !ntfs {
-            return Ok(None);
+    /// A btrfs mounted in a folder of its own while it lives; unmounted when dropped.
+    struct Mounted(PathBuf);
+    impl Mounted {
+        fn new(dev: &str) -> Result<Self> {
+            let dir = std::env::temp_dir().join(format!("hitch-shrink-{}", std::process::id()));
+            std::fs::create_dir_all(&dir)?;
+            let (text, code) = run(
+                "mount",
+                &["-t", "btrfs", dev, &dir.display().to_string()],
+                None,
+            )?;
+            if code != 0 {
+                let _ = std::fs::remove_dir(&dir);
+                bail!("mounting the btrfs partition failed: {}", text.trim());
+            }
+            Ok(Mounted(dir))
         }
-        let l = attach(path, p.offset_bytes(), p.len_bytes(), true)?;
-        let out = ntfsresize(&["--info", "--no-progress-bar"], &l.0)?;
-        Ok(Some(parse_min_size(&out).ok_or_else(|| {
-            anyhow::anyhow!("ntfsresize gave no smallest size")
-        })?))
+        fn dir(&self) -> String {
+            self.0.display().to_string()
+        }
+    }
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            let _ = Command::new("umount").arg(&self.0).status();
+            let _ = std::fs::remove_dir(&self.0);
+        }
     }
 
-    /// Shrink the NTFS to `s.new_bytes` (a dry run first). The table is changed by the caller.
-    pub fn shrink_fs(path: &Path, p: &Partition, s: &Shrink) -> Result<()> {
-        let l = attach(path, p.offset_bytes(), p.len_bytes(), false)?;
+    fn ext_min(dev: &str) -> Result<u64> {
+        let (p, code) = run("resize2fs", &["-P", dev], None)?;
+        if code != 0 {
+            bail!("resize2fs gave no smallest size: {}", p.trim());
+        }
+        let (h, _) = run("dumpe2fs", &["-h", dev], None)?;
+        parse_ext_min(&p, &h).ok_or_else(|| anyhow::anyhow!("resize2fs gave no smallest size"))
+    }
+
+    /// The smallest size the file system in `p` can take, or `None` when it can't be shrunk.
+    pub fn min_bytes(at: &At, p: &Partition, fs: Option<Fs>) -> Result<Option<u64>> {
+        let Some(fs) = fs else { return Ok(None) };
+        let dev = open(at, p, !matches!(fs, Fs::Btrfs { .. }))?;
+        Ok(Some(match fs {
+            Fs::Ntfs => {
+                let out = ntfsresize(&["--info", "--no-progress-bar"], &dev.path)?;
+                parse_min_size(&out)
+                    .ok_or_else(|| anyhow::anyhow!("ntfsresize gave no smallest size"))?
+            }
+            Fs::Ext => ext_min(&dev.path)?,
+            Fs::Btrfs { .. } => {
+                let m = Mounted::new(&dev.path)?;
+                let (out, code) = run(
+                    "btrfs",
+                    &["inspect-internal", "min-dev-size", &m.dir()],
+                    None,
+                )?;
+                if code != 0 {
+                    bail!("btrfs gave no smallest size: {}", out.trim());
+                }
+                parse_btrfs_min(&out).ok_or_else(|| {
+                    anyhow::anyhow!("btrfs gave no smallest size ({})", out.trim())
+                })?
+            }
+        }))
+    }
+
+    /// Shrink the file system to `s.new_bytes`. The table is changed by the caller.
+    pub fn shrink_fs(at: &At, p: &Partition, fs: Fs, s: &Shrink) -> Result<()> {
+        let dev = open(at, p, false)?;
         let size = s.new_bytes.to_string();
-        ntfsresize(&["--no-action", "--no-progress-bar", "--size", &size], &l.0)?;
-        ntfsresize(&["--no-progress-bar", "--size", &size], &l.0)?;
+        match fs {
+            Fs::Ntfs => {
+                ntfsresize(
+                    &["--no-action", "--no-progress-bar", "--size", &size],
+                    &dev.path,
+                )?;
+                ntfsresize(&["--no-progress-bar", "--size", &size], &dev.path)?;
+            }
+            Fs::Ext => {
+                // resize2fs shrinks only a freshly checked file system. -p fixes only what is
+                // safe without asking; anything else stops here, unchanged by resize2fs.
+                let (text, code) = run("e2fsck", &["-f", "-p", &dev.path], None)?;
+                if code >= 2 {
+                    bail!(
+                        "the ext4 file system has errors e2fsck won't fix on its own ({}). Start that Linux and let it check the disk, then try again.",
+                        why(&text).trim()
+                    );
+                }
+                let k = format!("{}K", s.new_bytes / 1024);
+                let (text, code) = run("resize2fs", &[&dev.path, &k], None)?;
+                if code != 0 {
+                    bail!("resize2fs refused: {}", text.trim());
+                }
+            }
+            Fs::Btrfs { devid } => {
+                let m = Mounted::new(&dev.path)?;
+                let to = format!("{devid}:{size}");
+                let (text, code) = run("btrfs", &["filesystem", "resize", &to, &m.dir()], None)?;
+                if code != 0 {
+                    bail!("btrfs refused to shrink: {}", text.trim());
+                }
+                drop(m);
+            }
+        }
+        // The file system must now end within the new partition.
+        let fs_now = min_end(&dev.path, fs)?;
+        if let Some(end) = fs_now
+            && end > s.new_bytes
+        {
+            bail!(
+                "the {} file system still ends past the new size; stopping",
+                fs.name()
+            );
+        }
         Ok(())
+    }
+
+    /// Where the file system ends now, in bytes, when the tools say.
+    fn min_end(dev: &str, fs: Fs) -> Result<Option<u64>> {
+        Ok(match fs {
+            Fs::Ext => {
+                let (h, _) = run("dumpe2fs", &["-h", dev], None)?;
+                let get = |k: &str| -> Option<u64> {
+                    h.lines()
+                        .find_map(|l| l.strip_prefix(k))?
+                        .trim()
+                        .parse()
+                        .ok()
+                };
+                get("Block count:")
+                    .zip(get("Block size:"))
+                    .map(|(a, b)| a * b)
+            }
+            _ => None,
+        })
     }
 }
 
@@ -254,9 +524,10 @@ pub mod windows {
         format!("Get-Partition -DiskNumber {disk} | Where-Object {{ $_.Offset -eq {offset} }}")
     }
 
-    /// The smallest size Windows can shrink the NTFS in `p` to, or `None` when it isn't NTFS.
-    pub fn min_bytes(disk: u32, p: &Partition, ntfs: bool) -> Result<Option<u64>> {
-        if !ntfs {
+    /// The smallest size Windows can shrink the NTFS in `p` to, or `None` when it isn't NTFS
+    /// (Windows can't shrink other file systems).
+    pub fn min_bytes(disk: u32, p: &Partition, fs: Option<Fs>) -> Result<Option<u64>> {
+        if fs != Some(Fs::Ntfs) {
             return Ok(None);
         }
         let out = ps(&format!(
@@ -346,7 +617,7 @@ mod tests {
         assert!(e.to_string().contains("can give 6.0 GiB"), "{e}");
         // Not NTFS.
         let e = choose(&t, 12 * GIB, 20 * GIB, |_| Ok(None)).unwrap_err();
-        assert!(e.to_string().contains("no NTFS"), "{e}");
+        assert!(e.to_string().contains("no partition"), "{e}");
         // Hibernated: the tool's reason comes through.
         let e = choose(&t, 12 * GIB, 20 * GIB, |_| {
             bail!("ntfsresize refused: hibernated")
@@ -365,6 +636,57 @@ mod tests {
         let s = choose(&t, 12 * GIB, 20 * GIB, min).unwrap();
         assert_eq!(s.number, 1);
         assert!(s.new_last < ntfs_end - 12 * GIB);
+    }
+
+    #[test]
+    fn ext_and_btrfs_smallest_sizes_are_read() {
+        let p =
+            "resize2fs 1.47.0 (5-Feb-2023)\nEstimated minimum size of the filesystem: 1310720\n";
+        let h = "Filesystem volume name:   hitch-root\nBlock count:              4980736\nBlock size:               4096\n";
+        assert_eq!(parse_ext_min(p, h), Some(1310720 * 4096));
+        assert_eq!(parse_ext_min("nothing", h), None);
+        assert_eq!(
+            parse_btrfs_min("5678901248 bytes (5.29GiB)\n"),
+            Some(5678901248)
+        );
+        assert_eq!(parse_btrfs_min("ERROR: not a btrfs"), None);
+    }
+
+    #[test]
+    fn file_systems_are_told_apart_by_their_superblocks() {
+        let sectors = 2048 + 3 * 2048 * 4 + 2048;
+        let t = table(
+            &[
+                (2048, 2048 + 2048 - 1),
+                (4096, 4096 + 2048 - 1),
+                (6144, 6144 + 2048 - 1),
+                (8192, 8192 + 2048 - 1),
+            ],
+            sectors,
+        );
+        let mut disk = vec![0u8; sectors as usize * 512];
+        let parts = t.partitions();
+        let at = |n: usize| parts[n].offset_bytes() as usize;
+        disk[at(0) + 3..at(0) + 11].copy_from_slice(b"NTFS    ");
+        disk[at(1) + 1024 + 56..at(1) + 1024 + 58].copy_from_slice(&[0x53, 0xEF]);
+        let sb = at(2) + 0x10000;
+        disk[sb + 0x40..sb + 0x48].copy_from_slice(b"_BHRfS_M");
+        disk[sb + 0x88..sb + 0x90].copy_from_slice(&1u64.to_le_bytes());
+        disk[sb + 0xC9..sb + 0xD1].copy_from_slice(&3u64.to_le_bytes());
+        let mut d = std::io::Cursor::new(disk);
+        let found: Vec<_> = parts.iter().map(|p| detect(&mut d, p).unwrap()).collect();
+        assert_eq!(
+            found,
+            [
+                Some(Fs::Ntfs),
+                Some(Fs::Ext),
+                Some(Fs::Btrfs { devid: 3 }),
+                None
+            ]
+        );
+        // A btrfs over two devices is left alone.
+        d.get_mut()[sb + 0x88..sb + 0x90].copy_from_slice(&2u64.to_le_bytes());
+        assert_eq!(detect(&mut d, &parts[2]).unwrap(), None);
     }
 
     #[test]

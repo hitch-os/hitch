@@ -26,12 +26,20 @@
 #   windows-sized  the Windows To Go drive with 16 GiB more; the first system is added with
 #             `--size` (its image plus 2 GiB): after its first start its root file system must
 #             fill exactly that, the rest must still be free, and Windows must start.
+#   linux-full  the last system named as the Linux already on a drive it fills (its root grown
+#             to the end, as its first start would); the first system is added with
+#             `--make-room`, which shrinks that ext4 root: every file in it must read the same
+#             afterwards and e2fsck must find it clean, then both must start from the menu.
+#   btrfs-full  a data drive: one btrfs partition with files filling it; the first system is
+#             added with `--make-room`: the files must read the same, `btrfs check` must pass,
+#             and the system must start from the menu. Needs btrfs-progs.
 #   solo      no menu: the first system's own drive (for comparison)
 # The drive is then booted once per system, picking it in the menu, and each must run its own
 # first start (ci/boot-test.sh with HITCH_STAGE=boot): hostname, fstab pinned to its own
 # partitions, account, its firstboot.conf removed.
 #
 # Needs what ci/boot-test.sh needs, plus sfdisk (util-linux), jq, and ntfs-3g for `existing`.
+# The -full layouts run the helper with sudo (loop devices, mounts), keeping PATH.
 # MB_REUSE=yes keeps system images built by an earlier run.
 
 set -euo pipefail
@@ -374,6 +382,93 @@ windows-full)
     set_default "$(entry_of 1)"
     boot_system windows-full 1
     start_windows windows-full
+    ;;
+linux-full)
+    say "Layout linux-full: a system added next to a Linux that fills its drive"
+    rm -f drive.img
+    cp --sparse=always "s$n/os.img" drive.img
+    truncate -s +$((($(image_sectors s1/os.img) + MENU_MIB * 2048 + 12 * 1024 * 2048) * 512)) drive.img
+    sgdisk -e drive.img >/dev/null
+    root_num=$(parts drive.img | awk -F'\t' '$5 == "hitch-root" {print NR}')
+    echo ', +' | sfdisk -q --no-reread -N "$root_num" drive.img
+    attach
+    sudo e2fsck -f -p "${loop}p$root_num" >/dev/null
+    sudo resize2fs -p "${loop}p$root_num" >/dev/null
+    sudo mount -o ro "${loop}p$root_num" data
+    (cd data && sudo find . -xdev -type f -print0 | sort -z | sudo xargs -0 sha256sum) >root-before.sha256
+    sudo umount data
+    detach
+    sgdisk -p drive.img
+    echo "Linux root: $(wc -l <root-before.sha256) files"
+    ADD_SUDO="sudo env PATH=$PATH" ADD_ARGS=--make-room helper_add 1
+    sudo chown "$(id -u):$(id -g)" drive.img
+    sgdisk -p drive.img
+    attach
+    # shellcheck disable=SC2024 # the log is the test's own, not root's
+    if sudo e2fsck -f -n "${loop}p$root_num" >e2fsck.log 2>&1; then
+        echo "ok:   layout linux-full: the shrunk ext4 is clean" | tee -a results.txt
+    else
+        echo "FAIL: layout linux-full: e2fsck after the shrink" | tee -a results.txt
+        tail -n 20 e2fsck.log
+        fail=1
+    fi
+    sudo mount -o ro "${loop}p$root_num" data
+    (cd data && sudo find . -xdev -type f -print0 | sort -z | sudo xargs -0 sha256sum) >root-after.sha256
+    sudo umount data
+    detach
+    if cmp -s root-before.sha256 root-after.sha256; then
+        echo "ok:   layout linux-full: every file in the Linux root reads the same after the shrink" | tee -a results.txt
+    else
+        echo "FAIL: layout linux-full: files changed in the shrink" | tee -a results.txt
+        diff root-before.sha256 root-after.sha256 | head -n 20
+        fail=1
+    fi
+    for i in 1 "$n"; do
+        set_default "$(entry_of "$i")"
+        boot_system linux-full "$i"
+    done
+    ;;
+btrfs-full)
+    say "Layout btrfs-full: a system added to a drive whose btrfs partition fills it"
+    rm -f drive.img
+    truncate -s $(((2048 + $(image_sectors s1/os.img) + MENU_MIB * 2048 + 12 * 1024 * 2048 + 4096) * 512)) drive.img
+    sgdisk --clear -n "1:2048:0" -t "1:$DATA_TYPE" -c 1:Data drive.img >/dev/null
+    attach
+    sudo env PATH="$PATH" mkfs.btrfs -q -f -L Data "${loop}p1"
+    sudo mount "${loop}p1" data
+    for ((k = 1; k <= 40; k++)); do
+        sudo head -c $((RANDOM * 2048)) /dev/urandom | sudo tee "data/file-$k.bin" >/dev/null
+    done
+    sudo mkdir -p "data/Folder with spaces/Ünïcödé"
+    echo "kept by hitch" | sudo tee "data/Folder with spaces/Ünïcödé/note.txt" >/dev/null
+    (cd data && sudo find . -type f -print0 | sort -z | sudo xargs -0 sha256sum) >btrfs-before.sha256
+    sudo umount data
+    detach
+    echo "btrfs Data: $(wc -l <btrfs-before.sha256) files"
+    ADD_SUDO="sudo env PATH=$PATH" ADD_ARGS=--make-room helper_add 1
+    sudo chown "$(id -u):$(id -g)" drive.img
+    sgdisk -p drive.img
+    attach
+    # shellcheck disable=SC2024 # the log is the test's own, not root's
+    if sudo env PATH="$PATH" btrfs check --readonly "${loop}p1" >btrfs-check.log 2>&1; then
+        echo "ok:   layout btrfs-full: btrfs check passes after the shrink" | tee -a results.txt
+    else
+        echo "FAIL: layout btrfs-full: btrfs check after the shrink" | tee -a results.txt
+        tail -n 20 btrfs-check.log
+        fail=1
+    fi
+    sudo mount -o ro "${loop}p1" data
+    (cd data && sudo find . -type f -print0 | sort -z | sudo xargs -0 sha256sum) >btrfs-after.sha256
+    sudo umount data
+    detach
+    if cmp -s btrfs-before.sha256 btrfs-after.sha256; then
+        echo "ok:   layout btrfs-full: every file reads the same after the shrink" | tee -a results.txt
+    else
+        echo "FAIL: layout btrfs-full: files changed in the shrink" | tee -a results.txt
+        fail=1
+    fi
+    set_default "$(entry_of 1)"
+    boot_system btrfs-full 1
     ;;
 *)
     echo "unknown layout $layout" >&2

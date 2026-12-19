@@ -1131,7 +1131,8 @@ fn drives(app: &App) -> E<'_> {
     .into()
 }
 
-/// "Keep it": the drive's Windows (NTFS) partition and free space as a bar, the new system at
+/// "Keep it": the drive's partition that can be made smaller (Windows' NTFS, or on Linux an ext4
+/// or btrfs one) and its free space as a bar, the new system at
 /// its right end, with a handle to drag for its size (like a partition editor, in GB).
 fn keep_bar<'a>(r: crate::model::KeepRoom, name: &str, id: &str) -> E<'a> {
     use hitch_core::drive::human_bytes;
@@ -1155,10 +1156,11 @@ fn keep_bar<'a>(r: crate::model::KeepRoom, name: &str, id: &str) -> E<'a> {
                 .into()
         })
     };
+    let owner = r.part_name();
     let mut bar = Row::new().spacing(2).height(36);
     match r.ntfs_used {
         Some(used) if r.ntfs > 0 => {
-            bar = bar.extend(part(used, style::DASHED, style::DASHED, "Windows".into()));
+            bar = bar.extend(part(used, style::DASHED, style::DASHED, owner.clone()));
             bar = bar.extend(part(
                 windows_after.saturating_sub(used),
                 style::TRACK,
@@ -1167,7 +1169,7 @@ fn keep_bar<'a>(r: crate::model::KeepRoom, name: &str, id: &str) -> E<'a> {
             ));
         }
         _ => {
-            bar = bar.extend(part(windows_after, style::TRACK, BORDER, "Windows".into()));
+            bar = bar.extend(part(windows_after, style::TRACK, BORDER, owner.clone()));
         }
     }
     bar = bar.extend(part(free_after, WHITE, BORDER, "free".into()));
@@ -1185,12 +1187,12 @@ fn keep_bar<'a>(r: crate::model::KeepRoom, name: &str, id: &str) -> E<'a> {
     if r.ntfs > 0 {
         lines.push(if taken > 0 {
             format!(
-                "Windows' partition: {} → {}.",
+                "{owner} partition: {} → {}.",
                 human_bytes(r.ntfs),
                 human_bytes(windows_after)
             )
         } else {
-            format!("Windows' partition stays {}.", human_bytes(r.ntfs))
+            format!("{owner} partition stays {}.", human_bytes(r.ntfs))
         });
     }
     if free_after > 0 {
@@ -1203,13 +1205,13 @@ fn keep_bar<'a>(r: crate::model::KeepRoom, name: &str, id: &str) -> E<'a> {
             human_bytes(r.min)
         ),
         Some(used) => format!(
-            "Drag the handle: from {} to about {}. Windows holds {} and keeps that plus 15% (at least 4 GB); Hitch checks the exact amount before changing anything.",
+            "Drag the handle: from {} to about {}. The {owner} partition holds {} and keeps that plus 15% (at least 4 GB); Hitch checks the exact amount before changing anything.",
             human_bytes(r.min),
             human_bytes(r.max),
             human_bytes(used)
         ),
         None => format!(
-            "Drag the handle: from {} to about {}. How much Windows holds can't be read before writing; Hitch checks it first and stops, changing nothing, if it's too much.",
+            "Drag the handle: from {} to about {}. What the {owner} partition holds can't be read before writing; Hitch checks it first and stops, changing nothing, if it's too much.",
             human_bytes(r.min),
             human_bytes(r.max)
         ),
@@ -1816,7 +1818,18 @@ fn review(app: &App) -> E<'_> {
                 .font(MEDIUM)
         ]
         .spacing(4);
-        if r.taken_from_ntfs() > 0 {
+        if r.taken_from_ntfs() > 0 && r.linux_fs.is_some() {
+            lines = lines.push(
+                text(format!(
+                    "The {} partition is made smaller: {} → {}. Shut down the Linux on it if it is running somewhere; Hitch checks its file system first and stops, changing nothing, if it has errors or holds too much to give that.",
+                    r.part_name(),
+                    human_bytes(r.ntfs),
+                    human_bytes(r.ntfs - r.taken_from_ntfs())
+                ))
+                .size(13)
+                .color(style::DANGER),
+            );
+        } else if r.taken_from_ntfs() > 0 {
             lines = lines.push(
                 text(format!(
                     "Windows' partition is made smaller: {} → {}. Shut that Windows down fully first (not sleep or hibernate, and with Fast Startup off); Hitch stops, changing nothing, if Windows wasn't shut down or holds too much to give that.",
@@ -1899,10 +1912,13 @@ fn review(app: &App) -> E<'_> {
     ]
     .spacing(18);
     let warning = if keep && w.keep_shrinks() {
-        text("What's on the drive stays; Windows' partition is made smaller.")
-            .size(13)
-            .font(MEDIUM)
-            .color(style::DANGER)
+        let owner = w.keep_room().map_or("Windows".into(), |r| r.part_name());
+        text(format!(
+            "What's on the drive stays; the {owner} partition is made smaller."
+        ))
+        .size(13)
+        .font(MEDIUM)
+        .color(style::DANGER)
     } else if keep {
         text(format!(
             "What's on the drive stays; {name} goes into its free space."
