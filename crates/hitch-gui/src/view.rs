@@ -1112,6 +1112,11 @@ fn drives(app: &App) -> E<'_> {
             ]
             .spacing(10),
         ));
+        if let (Some(r), Some(e)) = (w.keep_room(), w.picked_entry())
+            && r.max >= r.min
+        {
+            body = body.push(keep_bar(r, &e.name, &e.id));
+        }
     }
     column![
         main_area(body),
@@ -1124,6 +1129,93 @@ fn drives(app: &App) -> E<'_> {
         )
     ]
     .into()
+}
+
+/// "Keep it": the drive's Windows (NTFS) partition and free space as a bar, the new system at
+/// its right end, with a handle to drag for its size (like a partition editor, in GB).
+fn keep_bar<'a>(r: crate::model::KeepRoom, name: &str, id: &str) -> E<'a> {
+    use hitch_core::drive::human_bytes;
+    const GB: f64 = 1e9;
+    let total = r.ntfs + r.free;
+    let taken = r.taken_from_ntfs();
+    let windows_after = r.ntfs - taken;
+    let free_after = r.free.saturating_sub(r.size);
+    let (pastel, strong) = style::card_colours(id);
+    // Each stretch's share of the bar, in thousandths (at least one, so it stays visible).
+    let part = |bytes: u64, bg, border, label: String| -> Option<E<'a>> {
+        (bytes > 0).then(|| {
+            let portion = ((bytes as u128 * 1000 / total.max(1) as u128) as u16).max(1);
+            container(text(label).size(11).font(MEDIUM).color(INK))
+                .padding([0, 6])
+                .center_y(Length::Fill)
+                .clip(true)
+                .width(Length::FillPortion(portion))
+                .height(Length::Fill)
+                .style(style::bar_part(bg, border))
+                .into()
+        })
+    };
+    let mut bar = Row::new().spacing(2).height(36);
+    match r.ntfs_used {
+        Some(used) if r.ntfs > 0 => {
+            bar = bar.extend(part(used, style::DASHED, style::DASHED, "Windows".into()));
+            bar = bar.extend(part(
+                windows_after.saturating_sub(used),
+                style::TRACK,
+                BORDER,
+                "unused".into(),
+            ));
+        }
+        _ => {
+            bar = bar.extend(part(windows_after, style::TRACK, BORDER, "Windows".into()));
+        }
+    }
+    bar = bar.extend(part(free_after, WHITE, BORDER, "free".into()));
+    bar = bar.extend(part(r.size, pastel, strong, name.to_string()));
+    // The handle, over the bar: where the new system starts, in GB from the bar's left end.
+    let total_gb = total as f64 / GB;
+    let at = (total - r.size) as f64 / GB;
+    let handle = iced::widget::slider(0.0..=total_gb, at, Message::KeepSize)
+        .step(1.0)
+        .height(36)
+        .style(style::bar_handle);
+    let bar = iced::widget::stack![container(bar).padding([0, 4]), handle];
+
+    let mut lines = vec![format!("{name} gets {}.", human_bytes(r.size))];
+    if r.ntfs > 0 {
+        lines.push(if taken > 0 {
+            format!(
+                "Windows' partition: {} → {}.",
+                human_bytes(r.ntfs),
+                human_bytes(windows_after)
+            )
+        } else {
+            format!("Windows' partition stays {}.", human_bytes(r.ntfs))
+        });
+    }
+    if free_after > 0 {
+        lines.push(format!("{} stays free.", human_bytes(free_after)));
+    }
+    let mut info = column![text(lines.join(" ")).size(13).color(INK)].spacing(4);
+    let limit = match r.ntfs_used {
+        _ if r.ntfs == 0 => format!(
+            "Drag the handle: from {} up to the drive's free space.",
+            human_bytes(r.min)
+        ),
+        Some(used) => format!(
+            "Drag the handle: from {} to about {}. Windows holds {} and keeps that plus 15% (at least 4 GB); Hitch checks the exact amount before changing anything.",
+            human_bytes(r.min),
+            human_bytes(r.max),
+            human_bytes(used)
+        ),
+        None => format!(
+            "Drag the handle: from {} to about {}. How much Windows holds can't be read before writing; Hitch checks it first and stops, changing nothing, if it's too much.",
+            human_bytes(r.min),
+            human_bytes(r.max)
+        ),
+    };
+    info = info.push(text(limit).size(12).color(MUTED));
+    section("Space for the new system", column![bar, info].spacing(8))
 }
 
 /// A target as people read it: a virtual disk's path without the `vdisk:` tag.
@@ -1715,6 +1807,28 @@ fn review(app: &App) -> E<'_> {
                 .style(style::panel),
         );
     }
+    // "Keep it": the sizes chosen on the drive bar, and what shrinking Windows needs.
+    if let (Some(r), Some(e)) = (w.keep_room(), w.picked_entry()) {
+        use hitch_core::drive::human_bytes;
+        let mut lines = column![
+            text(format!("{} gets {}.", e.name, human_bytes(r.size)))
+                .size(13)
+                .font(MEDIUM)
+        ]
+        .spacing(4);
+        if r.taken_from_ntfs() > 0 {
+            lines = lines.push(
+                text(format!(
+                    "Windows' partition is made smaller: {} → {}. Shut that Windows down fully first (not sleep or hibernate, and with Fast Startup off); Hitch stops, changing nothing, if Windows wasn't shut down or holds too much to give that.",
+                    human_bytes(r.ntfs),
+                    human_bytes(r.ntfs - r.taken_from_ntfs())
+                ))
+                .size(13)
+                .color(style::DANGER),
+            );
+        }
+        notes = notes.push(container(lines).padding([10, 14]).style(style::panel));
+    }
     if let Some(target) = w.internal_confirm_target() {
         notes = notes.push(
             container(
@@ -1785,12 +1899,10 @@ fn review(app: &App) -> E<'_> {
     ]
     .spacing(18);
     let warning = if keep && w.keep_shrinks() {
-        text(format!(
-            "What's on the drive stays. Its Windows partition is made smaller for {name} (Windows keeps what it uses plus at least 4 GB); shut that Windows down fully first."
-        ))
-        .size(13)
-        .font(MEDIUM)
-        .color(style::DANGER)
+        text("What's on the drive stays; Windows' partition is made smaller.")
+            .size(13)
+            .font(MEDIUM)
+            .color(style::DANGER)
     } else if keep {
         text(format!(
             "What's on the drive stays; {name} goes into its free space."

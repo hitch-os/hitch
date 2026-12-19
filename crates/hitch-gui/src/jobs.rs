@@ -58,6 +58,8 @@ pub struct Job {
     pub add_name: Option<String>,
     /// With `add_name`: shrink the drive's NTFS partition to make room (`--make-room`).
     pub make_room: bool,
+    /// With `add_name`: the space the system gets, in bytes (`--size`); the rest stays free.
+    pub add_size: Option<u64>,
 }
 
 /// A tool next to our own executable (that's how releases ship them).
@@ -1030,6 +1032,9 @@ async fn write_drives(
         }
         if job.make_room {
             write.push("--make-room".into());
+        }
+        if let Some(size) = job.add_size {
+            write.extend(["--size".into(), format!("1={size}")]);
         }
     } else if exact {
         write.push("--exact".into());
@@ -2347,12 +2352,13 @@ pub fn demo_drives() -> Vec<Drive> {
         500,
         Bus::Usb,
         false,
-        &["Contains data"],
+        &["Contains Windows or NTFS data"],
     );
     t7.layout = Some(hitch_core::Layout {
         table: hitch_core::PartitionTable::Gpt,
-        largest_free_bytes: 300_000_000_000,
-        largest_ntfs_bytes: 0,
+        largest_free_bytes: 99_000_000_000,
+        largest_ntfs_bytes: 400_000_000_000,
+        largest_ntfs_used_bytes: Some(180_000_000_000),
     });
     vec![
         d("/dev/sdb", "SanDisk Extreme", 128, Bus::Usb, false, &[]),
@@ -2633,6 +2639,7 @@ mod tests {
             copy_image: Some((src.clone(), img.format)),
             add_name: None,
             make_room: false,
+            add_size: None,
         };
         let mut events = std::pin::pin!(run(job));
         let mut finished = 0;

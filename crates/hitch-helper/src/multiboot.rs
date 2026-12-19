@@ -60,6 +60,10 @@ pub struct NewSystem<R> {
     pub table: Gpt,
     pub conf: Option<FirstbootConf>,
     pub name: String,
+    /// The space the system gets, in sectors (whole MiB): its root partition is made that much
+    /// larger and it is placed where nothing follows it, so its first start grows only into
+    /// that. `None`: an equal share of the free space, to grow into.
+    pub size: Option<u64>,
 }
 
 impl<R: Read + Seek> NewSystem<R> {
@@ -78,7 +82,22 @@ impl<R: Read + Seek> NewSystem<R> {
             table,
             conf,
             name,
+            size: None,
         })
+    }
+
+    /// The sectors the image's partitions take, each from a whole MiB.
+    fn image_sectors(&self) -> u64 {
+        self.table
+            .partitions
+            .iter()
+            .map(|p| align_up(p.last_lba + 1 - p.first_lba))
+            .sum()
+    }
+
+    /// The sectors the system takes on the drive.
+    pub fn sectors(&self) -> u64 {
+        self.size.unwrap_or_else(|| self.image_sectors())
     }
 }
 
@@ -105,10 +124,13 @@ fn gib(sectors: u64) -> String {
     format!("{:.1} GB", (sectors * gpt::SECTOR) as f64 / 1e9)
 }
 
-/// Place the menu (if the drive needs one) and the systems in the drive's free space. The
-/// systems go one after another into the largest free stretch, each followed by an equal
-/// share of what is left, for its root partition to grow into on its first start.
-pub fn plan(table: &Table, systems: &[&Gpt], need_menu: bool) -> Result<Plan> {
+/// Place the menu (if the drive needs one) and the systems in the drive's free space, all in
+/// the largest free stretch. Systems without a size go first, each followed by an equal share
+/// of what is left, for its root partition to grow into on its first start. Systems with a
+/// size (`Some(sectors)`) go at the stretch's end, one after another with their root
+/// partitions made that much larger: nothing free follows them, so they grow no further, and
+/// what is left stays free before them.
+pub fn plan(table: &Table, systems: &[(&Gpt, Option<u64>)], need_menu: bool) -> Result<Plan> {
     if systems.is_empty() {
         bail!("no systems to add");
     }
@@ -129,11 +151,25 @@ pub fn plan(table: &Table, systems: &[&Gpt], need_menu: bool) -> Result<Plan> {
     } else {
         None
     };
-    let need: u64 = systems
-        .iter()
-        .flat_map(|g| g.partitions.iter())
-        .map(|p| align_up(p.last_lba + 1 - p.first_lba))
-        .sum();
+    let image = |g: &Gpt| -> u64 {
+        g.partitions
+            .iter()
+            .map(|p| align_up(p.last_lba + 1 - p.first_lba))
+            .sum()
+    };
+    for (i, (g, size)) in systems.iter().enumerate() {
+        if let Some(s) = size
+            && *s < image(g)
+        {
+            bail!(
+                "system {} is given {}, less than its own size ({})",
+                i + 1,
+                gib(*s),
+                gib(image(g))
+            );
+        }
+    }
+    let need: u64 = systems.iter().map(|(g, s)| s.unwrap_or(image(g))).sum();
     let (start, last) = free
         .iter()
         .copied()
@@ -147,24 +183,67 @@ pub fn plan(table: &Table, systems: &[&Gpt], need_menu: bool) -> Result<Plan> {
             gib(room)
         );
     }
-    let share = (room - need) / systems.len() as u64 / ALIGN * ALIGN;
-    let mut at = start;
-    let mut out = Vec::new();
-    for g in systems {
+    let sized: u64 = systems.iter().filter_map(|(_, s)| *s).sum();
+    let growing = systems.iter().filter(|(_, s)| s.is_none()).count() as u64;
+    // The sized systems' block, from a whole MiB to the stretch's last sector.
+    let sized_at = (last + 1 - sized) / ALIGN * ALIGN;
+    let unsized_need = need - sized;
+    if sized_at < start + unsized_need {
+        bail!(
+            "not enough free space: the systems need {}, the largest free stretch on the drive is {}",
+            gib(need + ALIGN),
+            gib(room)
+        );
+    }
+    let share = (sized_at - start)
+        .saturating_sub(unsized_need)
+        .checked_div(growing)
+        .unwrap_or(0)
+        / ALIGN
+        * ALIGN;
+    let place = |g: &Gpt, size: Option<u64>, at: &mut u64, end: Option<u64>| -> Vec<Placed> {
         let mut parts = g.partitions.clone();
         parts.sort_by_key(|p| p.first_lba);
+        // A sized system's root takes what its other partitions leave of its size.
+        let others: u64 = parts
+            .iter()
+            .filter(|p| p.name != ROOT)
+            .map(|p| align_up(p.last_lba + 1 - p.first_lba))
+            .sum();
         let mut placed = Vec::new();
         for p in parts {
-            let len = p.last_lba + 1 - p.first_lba;
+            let mut len = p.last_lba + 1 - p.first_lba;
+            if let (Some(s), true) = (size, p.name == ROOT) {
+                len = s - others;
+            }
             placed.push(Placed {
-                first: at,
-                last: at + len - 1,
+                first: *at,
+                last: *at + len - 1,
                 src: p,
             });
-            at = align_up(at + len);
+            *at = align_up(*at + len);
         }
-        at += share;
-        out.push(placed);
+        // The last sized system reaches the stretch's end (less than a MiB more).
+        if let (Some(end), Some(root)) = (end, placed.iter_mut().rfind(|p| p.src.name == ROOT))
+            && root.last + 1 == *at
+        {
+            root.last = end;
+            *at = end + 1;
+        }
+        placed
+    };
+    let mut at = start;
+    let mut sized_next = sized_at;
+    let last_sized = systems.iter().rposition(|(_, s)| s.is_some());
+    let mut out = Vec::new();
+    for (i, (g, size)) in systems.iter().enumerate() {
+        if size.is_some() {
+            let end = (Some(i) == last_sized).then_some(last);
+            out.push(place(g, *size, &mut sized_next, end));
+        } else {
+            out.push(place(g, None, &mut at, None));
+            at += share;
+        }
     }
     Ok(Plan { menu, systems: out })
 }
@@ -192,7 +271,7 @@ pub fn open_table<D: Read + Write + Seek>(disk: &mut D, sectors: u64) -> Result<
 
 /// When the systems don't fit in the drive's free space: the sectors they need in one free
 /// stretch (with the start menu's partition when the drive has no EFI partition).
-pub fn room_needed<D: Read + Write + Seek, R>(
+pub fn room_needed<D: Read + Write + Seek, R: Read + Seek>(
     disk: &mut D,
     sectors: u64,
     systems: &[NewSystem<R>],
@@ -200,15 +279,11 @@ pub fn room_needed<D: Read + Write + Seek, R>(
     let mut table = open_table(disk, sectors)?;
     table.reach_end(sectors)?;
     let need_menu = !table.partitions().iter().any(|p| p.is_esp());
-    let tables: Vec<&Gpt> = systems.iter().map(|s| &s.table).collect();
+    let tables: Vec<(&Gpt, Option<u64>)> = systems.iter().map(|s| (&s.table, s.size)).collect();
     if plan(&table, &tables, need_menu).is_ok() {
         return Ok(None);
     }
-    let need: u64 = tables
-        .iter()
-        .flat_map(|g| g.partitions.iter())
-        .map(|p| align_up(p.last_lba + 1 - p.first_lba))
-        .sum();
+    let need: u64 = systems.iter().map(NewSystem::sectors).sum();
     Ok(Some(
         need + if need_menu { MENU_SECTORS } else { 0 } + ALIGN,
     ))
@@ -279,7 +354,7 @@ pub fn add<D: Read + Write + Seek, R: Read + Seek>(
     if let Some(esp) = &existing_esp {
         check_room(disk, esp, 2 * loader.bytes() + (1 << 20))?;
     }
-    let tables: Vec<&Gpt> = systems.iter().map(|s| &s.table).collect();
+    let tables: Vec<(&Gpt, Option<u64>)> = systems.iter().map(|s| (&s.table, s.size)).collect();
     let plan = plan(&table, &tables, existing_esp.is_none())?;
 
     // 1. The data, into free space only: nothing on the drive refers to it yet.
@@ -287,7 +362,7 @@ pub fn add<D: Read + Write + Seek, R: Read + Seek>(
         .systems
         .iter()
         .flatten()
-        .map(|p| (p.last + 1 - p.first) * gpt::SECTOR)
+        .map(|p| p.src.len_bytes())
         .sum();
     let mut done = 0u64;
     for (sys, placed) in systems.iter_mut().zip(&plan.systems) {
@@ -297,7 +372,7 @@ pub fn add<D: Read + Write + Seek, R: Read + Seek>(
                 p.src.offset_bytes(),
                 disk,
                 p.first * gpt::SECTOR,
-                (p.last + 1 - p.first) * gpt::SECTOR,
+                p.src.len_bytes(),
                 &mut done,
                 total,
                 progress,
@@ -312,7 +387,7 @@ pub fn add<D: Read + Write + Seek, R: Read + Seek>(
                     p.src.offset_bytes(),
                     disk,
                     p.first * gpt::SECTOR,
-                    (p.last + 1 - p.first) * gpt::SECTOR,
+                    p.src.len_bytes(),
                 )?;
             }
         }
@@ -1049,6 +1124,46 @@ mod tests {
         let gap = g.partitions[3].first_lba - (g.partitions[2].last_lba + 1);
         let tail = g.backup_lba - 33 - g.partitions[4].last_lba;
         assert!(gap > 700 * MIB && tail > 700 * MIB, "{gap} {tail}");
+    }
+
+    #[test]
+    fn a_system_with_a_size_gets_that_and_the_rest_stays_free() {
+        let sectors = 2048 * MIB;
+        let mut d = Cursor::new(vec![0u8; (sectors * 512) as usize]);
+        let mut s = system("ubuntu", "Ubuntu 26.04");
+        s.size = Some(300 * MIB);
+        let mut systems = vec![s];
+        let mut copied = 0;
+        add(
+            &mut d,
+            sectors,
+            &mut systems,
+            None,
+            None,
+            true,
+            &mut |done, _| copied = done,
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        assert_eq!(copied, 99 * MIB * 512, "only the image is copied");
+        let g = gpt::read(&mut d).unwrap();
+        let (esp, root) = (&g.partitions[1], &g.partitions[2]);
+        assert_eq!(root.name, ROOT);
+        // ESP + root = 300 MiB (the root reaches the drive's last usable sector).
+        let total = root.last_lba + 1 - esp.first_lba;
+        assert!((300 * MIB..301 * MIB).contains(&total), "{total}");
+        assert_eq!(root.last_lba, g.backup_lba - 33);
+        let at = root.offset_bytes() as usize;
+        assert_eq!(&d.get_ref()[at..at + 4], b"ROOT");
+        // The rest stays free, between the menu and the system.
+        let gap = esp.first_lba - (g.partitions[0].last_lba + 1);
+        assert!(gap > 1400 * MIB, "{gap}");
+
+        // Smaller than the image: refused.
+        let mut d = Cursor::new(vec![0u8; (sectors * 512) as usize]);
+        let mut s = system("ubuntu", "Ubuntu 26.04");
+        s.size = Some(10 * MIB);
+        let e = add(&mut d, sectors, &mut [s], None, None, false, &mut |_, _| {}).unwrap_err();
+        assert!(e.to_string().contains("less than its own size"), "{e:#}");
     }
 
     #[test]

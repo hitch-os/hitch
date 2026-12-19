@@ -118,6 +118,41 @@ pub fn tinted(bg: Color) -> impl Fn(&Theme) -> container::Style {
     }
 }
 
+/// A stretch of the "Keep it" drive bar.
+pub fn bar_part(bg: Color, border: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(bg)),
+        border: iced::Border {
+            color: border,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// The drive bar's handle: a slider with no rail of its own, laid over the bar.
+pub fn bar_handle(_: &Theme, status: iced::widget::slider::Status) -> iced::widget::slider::Style {
+    use iced::widget::slider::{Handle, HandleShape, Rail, Style};
+    let hot = !matches!(status, iced::widget::slider::Status::Active);
+    Style {
+        rail: Rail {
+            backgrounds: (Color::TRANSPARENT.into(), Color::TRANSPARENT.into()),
+            width: 0.0,
+            border: iced::Border::default(),
+        },
+        handle: Handle {
+            shape: HandleShape::Rectangle {
+                width: 8,
+                border_radius: 4.0.into(),
+            },
+            background: if hot { TEAL } else { INK }.into(),
+            border_width: 2.0,
+            border_color: WHITE,
+        },
+    }
+}
+
 pub fn dashed(_: &Theme) -> container::Style {
     container::Style {
         border: Border {

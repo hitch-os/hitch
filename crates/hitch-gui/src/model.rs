@@ -8,9 +8,35 @@ use hitch_core::plan::{AccountRow, AccountsMode, InstallMode, InstallPlan};
 use hitch_core::{Catalog, CatalogEntry, Drive, DriveId, MIN_TARGET_BYTES};
 use std::path::PathBuf;
 
-/// The least an NTFS partition must hold beyond the new system for "Keep it" to offer shrinking
-/// it (Windows' own use is found out by the helper, which refuses in words if it is more).
-const SHRINK_KEEP: u64 = 8_000_000_000;
+const GB: u64 = 1_000_000_000;
+/// "Keep it": the system's size unless the user drags it elsewhere (or all the free space,
+/// when that is less but enough).
+const KEEP_DEFAULT: u64 = 25 * GB;
+/// Windows keeps at least this beyond what it holds (the helper's margin: 4 GiB or 15%).
+const WINDOWS_MARGIN: u64 = 4 << 30;
+
+/// The space "Keep it" can give the new system on a drive, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepRoom {
+    /// The drive's largest free stretch.
+    pub free: u64,
+    /// Its largest NTFS partition (0: none) and what that holds, when known.
+    pub ntfs: u64,
+    pub ntfs_used: Option<u64>,
+    /// The least the system needs, and the most it can get (an estimate when Windows would
+    /// shrink: the helper finds the exact amount and refuses in words past it).
+    pub min: u64,
+    pub max: u64,
+    /// The chosen size.
+    pub size: u64,
+}
+
+impl KeepRoom {
+    /// What the NTFS partition gives up for the chosen size.
+    pub fn taken_from_ntfs(&self) -> u64 {
+        self.size.saturating_sub(self.free)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -123,6 +149,8 @@ pub struct Wizard {
     /// Keep what is on the drive: add the system in its free space, with a start menu
     /// (`hitch-helper add`), instead of erasing it.
     pub keep_existing: bool,
+    /// "Keep it": the size the user dragged the new system to, in bytes (`None`: the default).
+    pub keep_size: Option<u64>,
     /// Editions read from the selected Windows ISO's `install.wim` / `install.esd`.
     pub windows_editions: Vec<hitch_core::wim::WimEdition>,
     /// Selected 1-based Windows WIM/ESD edition index.
@@ -301,6 +329,7 @@ impl Wizard {
             work_free: None,
             direct_to_drive: true,
             keep_existing: false,
+            keep_size: None,
             windows_editions: Vec::new(),
             windows_edition: None,
             show_passwords: false,
@@ -447,6 +476,7 @@ impl Wizard {
 
     pub fn pick(&mut self, id: &str) {
         if self.catalog.get(id).is_some() {
+            self.keep_size = None;
             self.picked = Some(id.to_string());
             self.image = None;
             // Windows To Go, and systems without a download source, need the user's ISO.
@@ -486,6 +516,7 @@ impl Wizard {
     }
 
     pub fn toggle(&mut self, id: &DriveId) {
+        self.keep_size = None;
         if let Some(i) = self.selected.iter().position(|s| s == id) {
             self.selected.remove(i);
         } else if self
@@ -677,37 +708,69 @@ impl Wizard {
                 d.model.trim()
             ));
         }
-        let need = Self::keep_need(e);
-        if layout.largest_free_bytes < need && layout.largest_ntfs_bytes < need + SHRINK_KEEP {
+        let room = Self::room_on(e, layout, self.keep_size);
+        if room.max < room.min {
             return Some(format!(
                 "{} has {} of unallocated space; {} needs about {}. Free some space on it first, or erase it.",
                 d.model.trim(),
                 human_bytes(layout.largest_free_bytes),
                 e.name,
-                human_bytes(need)
+                human_bytes(room.min)
             ));
         }
         None
     }
 
-    /// Space a system needs next to what is on a drive: its size plus 2 GB.
-    fn keep_need(e: &CatalogEntry) -> u64 {
-        (u64::from(e.estimated_install_gb.unwrap_or(10)) + 2) * 1_000_000_000
-    }
-
-    /// True when keeping what is on the drive means making Windows' (NTFS) partition smaller:
-    /// its free space alone is too small. Said on Review; the helper gets `--make-room`.
-    pub fn keep_shrinks(&self) -> bool {
+    /// The space the system can get next to what is on the drive, and the chosen size.
+    pub fn keep_room(&self) -> Option<KeepRoom> {
         if !self.keeps_existing() {
-            return false;
+            return None;
         }
         let drives = self.selected_drives();
         let (Some(e), [d]) = (self.picked_entry(), drives.as_slice()) else {
-            return false;
+            return None;
         };
-        d.layout
-            .as_ref()
-            .is_some_and(|l| l.largest_free_bytes < Self::keep_need(e))
+        Some(Self::room_on(e, d.layout.as_ref()?, self.keep_size))
+    }
+
+    fn room_on(e: &CatalogEntry, l: &hitch_core::drive::Layout, chosen: Option<u64>) -> KeepRoom {
+        let min = Self::keep_need(e);
+        let free = l.largest_free_bytes;
+        // What Windows can give: all but what it holds plus its margin. Unknown use (an
+        // unmounted partition on Linux): half of it, for the helper to check.
+        let give = match l.largest_ntfs_used_bytes {
+            _ if l.largest_ntfs_bytes == 0 => 0,
+            Some(used) => l
+                .largest_ntfs_bytes
+                .saturating_sub(used + WINDOWS_MARGIN.max(used * 15 / 100)),
+            None => l.largest_ntfs_bytes / 2,
+        };
+        let max = (free + give) / GB * GB;
+        let default = if free >= min {
+            free.min(KEEP_DEFAULT).max(min)
+        } else {
+            KEEP_DEFAULT.max(min).min(max)
+        };
+        let size = chosen.unwrap_or(default).clamp(min, max.max(min));
+        KeepRoom {
+            free,
+            ntfs: l.largest_ntfs_bytes,
+            ntfs_used: l.largest_ntfs_used_bytes,
+            min,
+            max,
+            size,
+        }
+    }
+
+    /// Space a system needs next to what is on a drive: its size plus 2 GB.
+    fn keep_need(e: &CatalogEntry) -> u64 {
+        (u64::from(e.estimated_install_gb.unwrap_or(10)) + 2) * GB
+    }
+
+    /// True when keeping what is on the drive means making Windows' (NTFS) partition smaller:
+    /// the chosen size is more than the free space. Said on Review; the helper gets `--make-room`.
+    pub fn keep_shrinks(&self) -> bool {
+        self.keep_room().is_some_and(|r| r.size > r.free)
     }
 
     /// True when the system is added next to what is on the drive.
@@ -1070,6 +1133,7 @@ pub(crate) mod tests {
             table,
             largest_free_bytes: free_gb * 1_000_000_000,
             largest_ntfs_bytes: 0,
+            largest_ntfs_used_bytes: None,
         });
         d
     }
@@ -1099,6 +1163,13 @@ pub(crate) mod tests {
         );
 
         assert!(!w.keep_shrinks(), "100 GB free: nothing to shrink");
+        // The size: 25 GB unless dragged, never past the free space without NTFS to shrink.
+        let r = w.keep_room().unwrap();
+        assert_eq!((r.size, r.max), (25 * GB, 100 * GB));
+        w.keep_size = Some(500 * GB);
+        assert_eq!(w.keep_room().unwrap().size, 100 * GB);
+        w.keep_size = Some(GB);
+        assert_eq!(w.keep_room().unwrap().size, r.min);
 
         // Too little free space, an MBR drive: said in words.
         w.toggle(&DriveId("/dev/sdb".into()));
@@ -1129,6 +1200,15 @@ pub(crate) mod tests {
         w3.keep_existing = true;
         assert_eq!(w3.blocker(), None);
         assert!(w3.keep_shrinks());
+        // Windows' use unknown: up to half of it, for the helper to check.
+        assert_eq!(w3.keep_room().unwrap().max, 100 * GB);
+        // Known: all but what it holds plus 4 GiB (or 15%).
+        let mut w4 = w3.clone();
+        let d = w4.drives.iter_mut().find(|d| d.id.0 == "/dev/sdb").unwrap();
+        d.layout.as_mut().unwrap().largest_ntfs_used_bytes = Some(60 * GB);
+        let r = w4.keep_room().unwrap();
+        assert_eq!(r.max, 131 * GB, "200 - 60 - 9");
+        assert_eq!(r.taken_from_ntfs(), 25 * GB);
         // An NTFS partition too small to give the room: refused in words.
         w3.toggle(&DriveId("/dev/sdb".into()));
         w3.toggle(&DriveId("/dev/sdc".into()));

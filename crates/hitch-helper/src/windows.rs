@@ -37,6 +37,9 @@ pub struct Disk {
     /// The largest NTFS partition's size, in bytes (0: none).
     #[serde(default)]
     pub ntfs: u64,
+    /// What that partition's file system holds, in bytes.
+    #[serde(default)]
+    pub ntfs_used: Option<u64>,
     #[serde(default)]
     pub letters: Vec<String>,
     #[serde(default)]
@@ -51,6 +54,13 @@ $ErrorActionPreference = 'Stop'
 $out = foreach ($d in Get-Disk) {
     $parts = @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue)
     $vols = @($parts | Get-Volume -ErrorAction SilentlyContinue)
+    $ntfs = @($parts | ForEach-Object {
+        $p = $_
+        $v = $p | Get-Volume -ErrorAction SilentlyContinue
+        if ($v -and $v.FileSystem -eq 'NTFS') {
+            [pscustomobject]@{ Size = [uint64]$p.Size; Used = [uint64]($v.Size - $v.SizeRemaining) }
+        }
+    } | Sort-Object Size -Descending | Select-Object -First 1)
     [pscustomobject]@{
         Number      = [int]$d.Number
         Name        = [string]$d.FriendlyName
@@ -62,7 +72,8 @@ $out = foreach ($d in Get-Disk) {
         Partitions  = $parts.Count
         Style       = "$($d.PartitionStyle)"
         Free        = [uint64]$d.LargestFreeExtent
-        Ntfs        = [uint64](@($parts | Where-Object { ($_ | Get-Volume -ErrorAction SilentlyContinue).FileSystem -eq 'NTFS' } | ForEach-Object { [uint64]$_.Size }) + @([uint64]0) | Measure-Object -Maximum).Maximum
+        Ntfs        = $(if ($ntfs) { $ntfs[0].Size } else { [uint64]0 })
+        NtfsUsed    = $(if ($ntfs) { $ntfs[0].Used } else { $null })
         Letters     = @($parts | Where-Object { $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter })
         Volumes     = @($parts | ForEach-Object { $_.AccessPaths } | Where-Object { $_ -like '\\?\Volume*' })
         FileSystems = @($vols | ForEach-Object { [string]$_.FileSystem } | Where-Object { $_ })
@@ -190,6 +201,7 @@ fn layout_of(d: &Disk) -> Option<Layout> {
         table,
         largest_free_bytes: free / (1 << 20) * (1 << 20),
         largest_ntfs_bytes: d.ntfs,
+        largest_ntfs_used_bytes: d.ntfs_used,
     })
 }
 

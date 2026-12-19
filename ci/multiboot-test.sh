@@ -23,6 +23,9 @@
 #             first system is added with `--make-room`, which shrinks Windows' NTFS; every
 #             Windows file must read the same afterwards (ntfs-3g), then system 1 and Windows
 #             must start from the menu.
+#   windows-sized  the Windows To Go drive with 16 GiB more; the first system is added with
+#             `--size` (its image plus 2 GiB): after its first start its root file system must
+#             fill exactly that, the rest must still be free, and Windows must start.
 #   solo      no menu: the first system's own drive (for comparison)
 # The drive is then booted once per system, picking it in the menu, and each must run its own
 # first start (ci/boot-test.sh with HITCH_STAGE=boot): hostname, fstab pinned to its own
@@ -308,6 +311,39 @@ windows)
     detach
     start_windows windows
     detach
+    ;;
+windows-sized)
+    say "Layout windows-sized: a system given a size next to Windows To Go"
+    [[ -f ${MB_WINDOWS_IMG:-} ]] || { echo "MB_WINDOWS_IMG: a Windows To Go os.img" >&2; exit 2; }
+    rm -f drive.img
+    cp --sparse=always "$MB_WINDOWS_IMG" drive.img
+    truncate -s +16G drive.img
+    sgdisk -e drive.img >/dev/null
+    win_num=$(parts drive.img | awk -F'\t' '$5 == "hitch-win" {print NR}')
+    size=$((($(image_sectors s1/os.img) + 2 * 1024 * 2048) * 512))
+    ADD_ARGS="--size 1=$size" helper_add 1
+    sgdisk -p drive.img
+    set_default "$(entry_of 1)"
+    boot_system windows-sized 1
+    sgdisk -p drive.img
+    root_num=$(parts drive.img | awk -F'\t' '$5 == "hitch-root" {print NR}')
+    esp_start=$(parts drive.img | awk -F'\t' -v n=$((root_num - 1)) 'NR == n {print $1}')
+    read -r root_start root_size < <(parts drive.img | awk -F'\t' -v n="$root_num" 'NR == n {print $1, $2}')
+    given=$(((root_start + root_size - esp_start) * 512))
+    free=$(sgdisk -p drive.img | sed -n 's/^Total free space is \([0-9]*\) sectors.*/\1/p')
+    attach
+    fs=$(sudo dumpe2fs -h "${loop}p$root_num" 2>/dev/null |
+        awk -F: '/^Block count/ {c = $2} /^Block size/ {b = $2} END {print c * b}')
+    detach
+    echo "given $given bytes (asked $size), root partition $((root_size * 512)), file system $fs, free $((free * 512))"
+    if ((given >= size && given < size + 2 * 1048576 && fs > root_size * 512 - 2 * 1048576 &&
+        free * 512 > 4 * 1024 * 1048576)); then
+        echo "ok:   layout windows-sized: the system grew to its size and no further; the rest is free" | tee -a results.txt
+    else
+        echo "FAIL: layout windows-sized: sizes as above" | tee -a results.txt
+        fail=1
+    fi
+    start_windows windows-sized
     ;;
 windows-full)
     say "Layout windows-full: a system added next to Windows To Go that fills its drive"

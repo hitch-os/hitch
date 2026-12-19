@@ -6,7 +6,7 @@
 //!                [--firstboot /dev/sdb=lab-1.conf ...]
 //!   hitch-helper personalize --image-file os.img [--firstboot lab-1.conf]
 //!   hitch-helper add --target /dev/sdb --system a.img --system b.img [--firstboot 1=a.conf]
-//!                [--name 1="Ubuntu 26.04"] [--menu-loader DIR] [--verify]
+//!                [--name 1="Ubuntu 26.04"] [--size 1=BYTES] [--menu-loader DIR] [--verify]
 //!
 //! Every written drive gets its own GPT GUIDs, and its firstboot.conf if one is given;
 //! with `--exact` it stays a byte-for-byte copy of the image (copying a disk image someone
@@ -98,6 +98,10 @@ enum Cmd {
         /// N=TEXT: system N's name in the start menu.
         #[arg(long = "name")]
         names: Vec<String>,
+        /// N=BYTES: the space system N gets on the drive (whole MiB). Its first start grows it
+        /// to that and no further; what is left stays free. Default: a share of the free space.
+        #[arg(long = "size")]
+        sizes: Vec<String>,
         /// A folder with the menu's signed loader (shimx64.efi, grubx64.efi, mmx64.efi).
         #[arg(long)]
         menu_loader: Option<PathBuf>,
@@ -250,11 +254,13 @@ fn run(cli: Cli) -> Result<ExitCode> {
             systems,
             firstboot,
             names,
+            sizes,
             menu_loader,
             fallback_loader,
             verify,
             make_room,
         } => {
+            let sizes = indexed_args(&sizes, systems.len(), "--size")?;
             let confs = indexed_args(&firstboot, systems.len(), "--firstboot")?;
             let names = indexed_args(&names, systems.len(), "--name")?;
             let loader = menu_loader.as_deref().map(read_loader).transpose()?;
@@ -271,10 +277,15 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 });
                 let f = std::fs::File::open(path)
                     .with_context(|| format!("opening {}", path.display()))?;
-                opened.push(
-                    multiboot::NewSystem::open(f, conf, name)
-                        .with_context(|| format!("{}", path.display()))?,
-                );
+                let mut sys = multiboot::NewSystem::open(f, conf, name)
+                    .with_context(|| format!("{}", path.display()))?;
+                if let Some(v) = sizes.get(&(i + 1)) {
+                    let bytes: u64 = v
+                        .parse()
+                        .map_err(|_| anyhow!("--size {}={v:?}: not a number of bytes", i + 1))?;
+                    sys.size = Some(bytes / 512 / multiboot::ALIGN * multiboot::ALIGN);
+                }
+                opened.push(sys);
             }
             if let Some(file) = drive_file {
                 let meta = std::fs::metadata(&file)?;
@@ -415,7 +426,9 @@ fn make_room_on<D: std::io::Read + std::io::Write + std::io::Seek>(
     };
     let mut table = multiboot::open_table(disk, sectors)?;
     table.reach_end(sectors)?;
-    let (need, want) = room::amounts(need, systems.len());
+    // Only systems without a size grow into extra room.
+    let growing = systems.iter().filter(|s| s.size.is_none()).count();
+    let (need, want) = room::amounts(need, growing);
     let mut ntfs = std::collections::HashMap::new();
     for p in table.partitions() {
         ntfs.insert(p.number, room::is_ntfs(disk, &p)?);

@@ -103,6 +103,8 @@ pub fn show(app: &mut App, n: usize) -> Task<Message> {
             w.accounts = Accounts::AskOnFirstBoot;
             w.toggle(&hitch_core::DriveId("/dev/sdc".into()));
             w.keep_existing = true;
+            // Dragged past the free space: Windows' partition is made smaller.
+            w.keep_size = Some(150_000_000_000);
             w.screen = Screen::Drives;
         }
         7 => {

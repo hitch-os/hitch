@@ -30,6 +30,9 @@ struct Dev {
     mountpoints: Vec<Option<String>>,
     #[serde(default)]
     fstype: Option<String>,
+    /// Bytes its file system holds; only while it is mounted.
+    #[serde(default)]
+    fsused: Option<u64>,
     /// The partition table type ("gpt", "dos"), on disks.
     #[serde(default)]
     pttype: Option<String>,
@@ -57,16 +60,18 @@ fn bool_or_int<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error>
 }
 
 pub fn list_drives() -> Result<Vec<Drive>> {
-    let out = Command::new("lsblk")
-        .args([
-            "--json",
-            "--bytes",
-            "--tree",
-            "--output",
-            "PATH,TYPE,SIZE,MODEL,TRAN,RM,MOUNTPOINTS,FSTYPE,PTTYPE,START",
-        ])
-        .output()
-        .context("running lsblk")?;
+    const COLUMNS: &str = "PATH,TYPE,SIZE,MODEL,TRAN,RM,MOUNTPOINTS,FSTYPE,PTTYPE,START";
+    let run = |columns: &str| {
+        Command::new("lsblk")
+            .args(["--json", "--bytes", "--tree", "--output", columns])
+            .output()
+            .context("running lsblk")
+    };
+    // FSUSED needs util-linux 2.33 (2019); without it, listing goes on without.
+    let mut out = run(&format!("{COLUMNS},FSUSED"))?;
+    if !out.status.success() {
+        out = run(COLUMNS)?;
+    }
     if !out.status.success() {
         bail!(
             "lsblk failed: {}",
@@ -159,17 +164,16 @@ fn layout_of(d: &Dev) -> Option<Layout> {
     for c in &d.children {
         parts.push((c.start? * 512, c.size?));
     }
-    let largest_ntfs_bytes = d
+    let ntfs = d
         .children
         .iter()
-        .filter(|c| c.fstype.as_deref() == Some("ntfs"))
-        .filter_map(|c| c.size)
-        .max()
-        .unwrap_or(0);
+        .filter(|c| c.fstype.as_deref() == Some("ntfs") && c.size.is_some())
+        .max_by_key(|c| c.size);
     Some(Layout {
         table,
         largest_free_bytes: hitch_core::drive::largest_free(size, &parts),
-        largest_ntfs_bytes,
+        largest_ntfs_bytes: ntfs.and_then(|c| c.size).unwrap_or(0),
+        largest_ntfs_used_bytes: ntfs.and_then(|c| c.fsused),
     })
 }
 
@@ -268,7 +272,7 @@ mod tests {
            "children":[
              {"path":"/dev/sdc1","type":"part","size":536870912,"start":2048,"mountpoints":[null],"fstype":"vfat"},
              {"path":"/dev/sdc2","type":"part","size":10737418240,"start":1050624,"mountpoints":[null],"fstype":"ext4"},
-             {"path":"/dev/sdc3","type":"part","size":4294967296,"start":22022144,"mountpoints":[null],"fstype":"ntfs"}
+             {"path":"/dev/sdc3","type":"part","size":4294967296,"start":22022144,"mountpoints":["/media/x"],"fstype":"ntfs","fsused":1000000000}
            ]},
           {"path":"/dev/sdd","type":"disk","size":16106127360,"model":"Blank","tran":"usb","rm":true,"mountpoints":[null]},
           {"path":"/dev/sde","type":"disk","size":16106127360,"model":"Old","tran":"usb","rm":true,"mountpoints":[null],"pttype":"dos",
@@ -283,6 +287,7 @@ mod tests {
             32212254720 - (1 << 20) - 536870912 - 10737418240 - 4294967296 - (1 << 20)
         );
         assert_eq!(l.largest_ntfs_bytes, 4294967296);
+        assert_eq!(l.largest_ntfs_used_bytes, Some(1000000000));
         assert_eq!(d[1].layout.as_ref().unwrap().table, PartitionTable::None);
         assert_eq!(d[2].layout.as_ref().unwrap().table, PartitionTable::Mbr);
         assert_eq!(d[2].layout.as_ref().unwrap().largest_free_bytes, 0);

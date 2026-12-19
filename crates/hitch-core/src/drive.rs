@@ -47,6 +47,10 @@ pub struct Layout {
     /// shrink. How much it can give depends on what Windows uses; the helper finds out.
     #[serde(default)]
     pub largest_ntfs_bytes: u64,
+    /// What its file system holds, when known (on Linux only while it is mounted): for
+    /// estimating how much it can give. The helper finds the exact amount when writing.
+    #[serde(default)]
+    pub largest_ntfs_used_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
