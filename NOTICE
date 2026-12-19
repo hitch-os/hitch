@@ -10,6 +10,8 @@ Third-party components (added as the project grows):
 - Hitch builder VM — a small Linux system built from Debian packages
   (Linux kernel, busybox, mmdebstrap and others, mostly GPLv2+).
   Source code for the exact package versions is published with each release.
+- cryoglyph 0.1.0 (MIT OR Apache-2.0 OR Zlib), iced's text renderer — a copy in
+  vendor/cryoglyph with one change (glyph atlas growth), described in its PATCHED.md.
 
 Distribution and product names mentioned by Hitch are trademarks of their
 respective owners. Hitch is not affiliated with or endorsed by any of them.

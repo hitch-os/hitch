@@ -31,3 +31,7 @@ tokio = { version = "1", features = ["process", "io-util", "rt", "macros"] }
 # app stuttered. Optimise dependencies in dev builds; our own crates stay quick to compile.
 [profile.dev.package."*"]
 opt-level = 2
+
+# iced's GPU text renderer, with glyph-atlas growth fixed (vendor/cryoglyph/PATCHED.md).
+[patch.crates-io]
+cryoglyph = { path = "vendor/cryoglyph" }
