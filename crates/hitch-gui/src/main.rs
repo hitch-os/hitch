@@ -42,6 +42,8 @@ pub struct App {
     /// A drive listing is under way (on Windows one takes seconds): don't start another.
     pub listing: bool,
     pub progress: Option<Progress>,
+    /// The running job: dropping it stops the job (its stream is dropped, which kills its tools).
+    pub job: Option<iced::task::Handle>,
     pub show_log: bool,
     pub keep_image: bool,
     pub work: PathBuf,
@@ -198,6 +200,7 @@ impl App {
             },
             listing: true, // the first listing starts with the app
             progress: None,
+            job: None,
             show_log: false,
             keep_image: true,
             work,
@@ -591,8 +594,10 @@ impl App {
             Message::ToggleLog => self.show_log = !self.show_log,
             Message::Frame(_) => {} // handled in `update`
             Message::Cancel => {
-                // Dropping the job's task kills the tools (kill_on_drop); the helper leaves a
-                // half-written drive that simply has to be written again.
+                // Dropping the job's handle aborts its task, which kills its tools
+                // (kill_on_drop); the helper leaves a half-written drive that simply has to be
+                // written again.
+                self.job = None;
                 self.progress = None;
                 self.wizard.screen = Screen::Review;
                 self.wizard.backed_up = false;
@@ -713,6 +718,7 @@ impl App {
                 if !self.keep_image {
                     let _ = std::fs::remove_file(self.work.join("os.img"));
                 }
+                self.job = None;
                 self.progress = None;
                 self.wizard.backed_up = false;
                 self.wizard.selected.clear();
@@ -803,7 +809,7 @@ impl App {
         self.progress = Some(progress);
         self.show_log = false;
         self.wizard.screen = Screen::Progress;
-        Task::run(jobs::run(job), Message::Job)
+        self.run_job(job)
     }
 
     /// "Copy a disk image": every picked drive gets an exact copy of `img`.
@@ -836,7 +842,15 @@ impl App {
         self.progress = Some(progress);
         self.show_log = false;
         self.wizard.screen = Screen::Progress;
-        Task::run(jobs::run(job), Message::Job)
+        self.run_job(job)
+    }
+
+    /// Start `job`; a job still running (cancelled, or left on a finished screen) is stopped
+    /// first, so its events never reach this one's screen.
+    fn run_job(&mut self, job: jobs::Job) -> Task<Message> {
+        let (task, handle) = Task::run(jobs::run(job), Message::Job).abortable();
+        self.job = Some(handle.abort_on_drop());
+        task
     }
 
     fn subscription(&self) -> Subscription<Message> {
