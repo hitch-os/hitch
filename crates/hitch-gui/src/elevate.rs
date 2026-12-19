@@ -59,9 +59,18 @@ impl Elevated {
 
 #[cfg(windows)]
 impl Drop for Elevated {
+    /// A helper still running when this is dropped (the job was cancelled) is stopped, as the
+    /// app's other tools are (kill_on_drop). Changes it started in other processes (Windows'
+    /// own Resize-Partition) finish on their own.
     fn drop(&mut self) {
-        // SAFETY: closing the process handle we own.
-        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0 as _) };
+        let running = self.exit_code().is_none();
+        // SAFETY: the process handle we own; terminated at most, then closed once.
+        unsafe {
+            if running {
+                windows_sys::Win32::System::Threading::TerminateProcess(self.0 as _, 1);
+            }
+            windows_sys::Win32::Foundation::CloseHandle(self.0 as _);
+        }
     }
 }
 
