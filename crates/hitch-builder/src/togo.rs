@@ -42,12 +42,20 @@ pub fn image_size_bytes_with_extra(used_bytes: u64, esp_mib: u64, extra_mib: u64
     total.div_ceil(256 * MIB) * 256 * MIB
 }
 
+/// `/boot/efi` until the first start: by label, `noauto` and never checked. Every Hitch system
+/// has a `hitch-esp`, so on a drive with several (or with two Hitch drives in a PC) the label
+/// can name another system's EFI partition; systemd would mount it and run `fsck -a` on it
+/// (found 2026-12-19: a first start left another system's ESP dirty, with a renamed entry).
+/// hitch-firstboot mounts this system's own, and pinning fstab to its PARTUUID turns the
+/// entry into an ordinary one (mounted at boot, checked).
+pub const ESP_LINE_OPTIONS: &str = "umask=0077,nofail,noauto\t0\t0";
+
 pub fn fstab() -> String {
     format!(
         "# Written by Hitch. hitch-firstboot replaces the labels with this drive's own\n\
          # PARTUUIDs on the first boot.\n\
          PARTLABEL={ROOT_LABEL}\t/\text4\terrors=remount-ro\t0\t1\n\
-         PARTLABEL={ESP_LABEL}\t/boot/efi\tvfat\tumask=0077,nofail\t0\t1\n"
+         PARTLABEL={ESP_LABEL}\t/boot/efi\tvfat\t{ESP_LINE_OPTIONS}\n"
     )
 }
 
@@ -57,7 +65,7 @@ pub fn fstab_with_recovery() -> String {
         "# Written by Hitch. hitch-firstboot replaces the labels with this drive's own\n\
          # PARTUUIDs on the first boot.\n\
          PARTLABEL={ROOT_LABEL}\t/\text4\terrors=remount-ro\t0\t1\n\
-         PARTLABEL={ESP_LABEL}\t/boot/efi\tvfat\tumask=0077,nofail\t0\t1\n\
+         PARTLABEL={ESP_LABEL}\t/boot/efi\tvfat\t{ESP_LINE_OPTIONS}\n\
          PARTLABEL={RECOVERY_LABEL}\t/recovery\tvfat\tumask=0077,nofail\t0\t0\n"
     )
 }
@@ -500,8 +508,11 @@ submenu 'Advanced options' {
     fn fstab_uses_labels_not_uuids() {
         let f = fstab();
         assert!(f.contains("PARTLABEL=hitch-root\t/\text4"));
-        assert!(f.contains("PARTLABEL=hitch-esp\t/boot/efi\tvfat"));
+        assert!(
+            f.contains("PARTLABEL=hitch-esp\t/boot/efi\tvfat\tumask=0077,nofail,noauto\t0\t0\n")
+        );
         assert!(!f.contains("UUID="));
+        assert!(fstab_with_recovery().contains("nofail,noauto\t0\t0\nPARTLABEL=hitch-recovery"));
     }
 
     #[test]

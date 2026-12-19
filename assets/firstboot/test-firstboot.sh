@@ -55,12 +55,13 @@ root_uuid=0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0
 esp_uuid=11111111-2222-3333-4444-555555555555
 check valid_partuuid "$root_uuid"
 check_not valid_partuuid "not-a-uuid"
-printf 'PARTLABEL=hitch-root\t/\text4\terrors=remount-ro\t0\t1\nPARTLABEL=hitch-esp\t/boot/efi\tvfat\tumask=0077,nofail\t0\t1\nPARTLABEL=hitch-rootfs\t/srv\text4\tdefaults\t0\t2\n' > "$fstab"
+printf 'PARTLABEL=hitch-root\t/\text4\terrors=remount-ro\t0\t1\nPARTLABEL=hitch-esp\t/boot/efi\tvfat\tumask=0077,nofail,noauto\t0\t0\nPARTLABEL=hitch-rootfs\t/srv\text4\tdefaults\t0\t2\n' > "$fstab"
 check_not rewrite_fstab "$fstab" "$root_uuid" ""
 check grep -q '^PARTLABEL=hitch-root	/' "$fstab"
 check rewrite_fstab "$fstab" "$root_uuid" "$esp_uuid"
 check grep -q "^PARTUUID=$root_uuid	/	ext4" "$fstab"
-check grep -q "^PARTUUID=$esp_uuid	/boot/efi	vfat" "$fstab"
+check grep -q "^PARTUUID=$esp_uuid	/boot/efi	vfat	umask=0077,nofail	0	1\$" "$fstab"
+check_not grep -q noauto "$fstab"
 check grep -q '^PARTLABEL=hitch-rootfs	/srv' "$fstab"
 
 # Several systems on one drive: each takes the hitch-esp nearest before its own root.

@@ -135,13 +135,16 @@ set_hostname() {
 }
 
 # Point fstab's hitch-root, hitch-esp, and (optional) hitch-recovery label entries at the given PARTUUIDs.
+# The image's /boot/efi entry is noauto and unchecked until then (the label may name another
+# system's EFI partition); pinned, it is mounted at boot and checked like any other.
 rewrite_fstab() {
     local fstab=$1 root_uuid=$2 esp_uuid=$3 rec_uuid=${4:-}
     if ! valid_partuuid "$root_uuid" || ! valid_partuuid "$esp_uuid"; then
         return 1
     fi
     sed -i -e "s|^PARTLABEL=hitch-root\([[:space:]]\)|PARTUUID=$root_uuid\1|" \
-        -e "s|^PARTLABEL=hitch-esp\([[:space:]]\)|PARTUUID=$esp_uuid\1|" "$fstab"
+        -e "s|^PARTLABEL=hitch-esp\([[:space:]]\)|PARTUUID=$esp_uuid\1|" \
+        -e "/^PARTUUID=${esp_uuid}[[:space:]]/{s/,noauto//;s/[[:space:]]0[[:space:]]*\$/\t1/}" "$fstab"
     if [[ -n $rec_uuid ]] && valid_partuuid "$rec_uuid"; then
         sed -i -e "s|^PARTLABEL=hitch-recovery\([[:space:]]\)|PARTUUID=$rec_uuid\1|" "$fstab"
     fi
@@ -351,11 +354,17 @@ log_language() {
 # missing. Either way, put this drive's own there.
 mount_own_esp() {
     local src dev disk esp cur
+    # The partitions' labels come from udev (the ESP's fstab entry no longer makes systemd
+    # wait for them).
+    udevadm settle --timeout=30 >/dev/null 2>&1 || true
     src=$(root_source) || return 0
     dev=$(readlink -f "$src")
     disk="/dev/$(lsblk -no PKNAME "$dev" | head -n1)"
     esp=$(own_part hitch-esp "$disk" "$dev")
-    [[ -n $esp ]] || return 0
+    if [[ -z $esp ]]; then
+        log "found no hitch-esp partition on $disk"
+        return 0
+    fi
     if cur=$(findmnt -no SOURCE /boot/efi 2>/dev/null); then
         [[ $(readlink -f "$cur") == "$(readlink -f "$esp")" ]] && return 0
         if umount /boot/efi; then

@@ -191,6 +191,17 @@ win_files() { # output file
     detach
 }
 
+# sha256 of every hitch-esp partition on the drive, one line each, in drive order.
+esp_hashes() {
+    local num
+    attach
+    while IFS= read -r num; do
+        sudo sha256sum "${loop}p$num" | cut -d' ' -f1
+    done < <(sfdisk --json drive.img | jq -r '.partitiontable.partitions[] |
+        select(.name == "hitch-esp") | .node | match("[0-9]+$").string')
+    detach
+}
+
 # The menu starts entry $1 by default (the test cannot press keys in time).
 set_default() {
     local num cfg
@@ -235,7 +246,17 @@ blank)
     sgdisk -p drive.img
     for ((i = 1; i <= n; i++)); do
         set_default "$(entry_of "$i")"
+        esp_hashes >esps-before.txt
         boot_system blank "$i"
+        # Its first start must leave the other systems' EFI partitions alone (each system's
+        # fstab names /boot/efi by label until it is pinned).
+        esp_hashes >esps-after.txt
+        if diff <(sed "${i}d" esps-before.txt) <(sed "${i}d" esps-after.txt) >/dev/null; then
+            echo "ok:   layout blank: system $i left the other systems' EFI partitions unchanged" | tee -a results.txt
+        else
+            echo "FAIL: layout blank: system $i changed another system's EFI partition" | tee -a results.txt
+            fail=1
+        fi
     done
     ;;
 existing)
