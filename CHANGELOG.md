@@ -4,6 +4,30 @@ All notable changes to Hitch are documented in this file.
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-20
+
+### Added
+- **Keep what's on a drive and add a system next to it.** On the Drives screen, "Keep it" (one
+  GPT drive that already holds partitions) puts the new system in the drive's free space, with a
+  start menu to pick a system at boot. Nothing already on the drive is erased.
+- When there isn't enough free space, Hitch can make room by shrinking the partition before it:
+  Windows (NTFS) from both Windows and Linux, and ext4 or btrfs from Linux. Drag the handle on the
+  drive bar to choose the new system's size. The partition keeps what it uses plus at least 4 GB.
+  Its file system is checked first, and Hitch stops and changes nothing if it has errors (or, for
+  Windows, if it is hibernated or uses Fast Startup).
+- On an internal drive in "This PC only" mode, the start menu gets its own entry in the PC's
+  boot menu.
+
+### Fixed
+- Text could turn into symbols after the app had been open a while (release builds). iced's text
+  renderer could overwrite cached letters when its glyph atlas grew; the atlas is now copied on
+  the GPU instead (`vendor/cryoglyph`, one change).
+- Cancel didn't stop the job: the download, build or drive write went on in the background, and
+  its messages could show up on the next job's screen. Cancel now stops it, including the helper
+  that writes the drive.
+- A system's first start no longer mounts or checks another system's EFI partition when several
+  Hitch systems (or two Hitch drives) are in one PC.
+
 ## [0.2.3] - 2026-12-18
 
 ### Changed
