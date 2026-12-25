@@ -233,7 +233,7 @@ jobs:
       - name: Install packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm file xvfb xauth libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0
+          sudo apt-get install -y --no-install-recommends rpm file zsync xvfb xauth libgl1 libegl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libwayland-client0
       - name: Build
         run: |
           if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
@@ -352,7 +352,14 @@ jobs:
           done
           install -m 644 LICENSE NOTICE "$appdir/"
           install -m 644 assets/linux/hitch-os.desktop "$appdir/hitch-os.desktop"
-          install -m 644 assets/linux/hitch-os.desktop "$appdir/usr/share/applications/hitch-os.desktop"
+          cat >> "$appdir/hitch-os.desktop" <<EOF
+          X-AppImage-Homepage=https://hitch-os.github.io
+          X-AppImage-Name=Hitch
+          X-AppImage-Version=${ver}
+          X-AppImage-Arch=x86_64
+          X-AppImage-UpdateURL=https://github.com/hitch-os/hitch
+          EOF
+          install -m 644 "$appdir/hitch-os.desktop" "$appdir/usr/share/applications/hitch-os.desktop"
           install -m 644 assets/brand/linux/hicolor/256x256/apps/hitch-os.png "$appdir/hitch-os.png"
           cp -r assets/brand/linux/hicolor "$appdir/usr/share/icons/"
           cat > "$appdir/AppRun" <<'APPRUN'
@@ -366,10 +373,16 @@ jobs:
           curl -fLsS --retry 5 --retry-all-errors -o dist/appimagetool \
             https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
           chmod +x dist/appimagetool
-          ARCH=x86_64 dist/appimagetool --appimage-extract-and-run "$appdir" "dist/Hitch-${ver}-x86_64.AppImage"
+          (
+            cd dist
+            ARCH=x86_64 ./appimagetool --appimage-extract-and-run \
+              -u "gh-releases-zsync|hitch-os|hitch|latest|Hitch-*-x86_64.AppImage.zsync" \
+              "../$appdir" "Hitch-${ver}-x86_64.AppImage"
+          )
           rm -f dist/appimagetool
+          test -s "dist/Hitch-${ver}-x86_64.AppImage.zsync"
 
-          ls -lh dist/*.tar.gz dist/*.deb dist/*.rpm dist/*.AppImage
+          ls -lh dist/*.tar.gz dist/*.deb dist/*.rpm dist/*.AppImage dist/*.AppImage.zsync
       - name: Smoke-test .deb (install, run GUI headless, uninstall)
         run: |
           set -euxo pipefail
@@ -415,6 +428,7 @@ jobs:
             dist/hitch_*_all.deb
             dist/hitch-os-*.rpm
             dist/Hitch-*-x86_64.AppImage
+            dist/Hitch-*-x86_64.AppImage.zsync
           retention-days: 14
 
   publish:
